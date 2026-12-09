@@ -1,33 +1,46 @@
-import { Engine } from "@babylonjs/core";
+import { Engine } from "@babylonjs/core/Engines/engine";
+// Side effects the deep imports rely on: pointer picking and GUI textures.
+import "@babylonjs/core/Culling/ray";
+import "@babylonjs/core/Engines/Extensions/engine.dynamicTexture";
 
-import { SceneManager } from "./core/SceneManager";
+import type { IGameScene } from "./core/SceneManager";
 import { createStrategicScene } from "./strategic/StrategicScene";
-import { applyMissionRewardToSave } from "./strategic/save";
-import { createMissionScene } from "./mission/MissionScene";
 import type { MissionContext, MissionResult } from "./mission/missions";
 
 const canvas = document.getElementById("renderCanvas") as HTMLCanvasElement;
 const engine = new Engine(canvas, true);
 
-const sceneManager = new SceneManager(engine);
+const strategic = createStrategicScene(engine, launchMission);
+let mission: IGameScene | null = null;
 
-function goStrategic() {
-  sceneManager.switchTo(createStrategicScene(engine, goMission));
+async function launchMission(context: MissionContext) {
+  // Suspended first, so a second click can't start another mission while the code loads.
+  strategic.setSuspended(true);
+  try {
+    // The on-foot phase is only downloaded the first time it is played.
+    const { createMissionScene } = await import("./mission/MissionScene");
+    mission = createMissionScene(engine, context, endMission);
+  } catch (err) {
+    console.error("[Mission] Failed to start.", err);
+    strategic.setSuspended(false);
+  }
 }
 
-function goMission(context: MissionContext) {
-  sceneManager.switchTo(createMissionScene(engine, context, onMissionEnd));
+function endMission(result: MissionResult) {
+  mission?.dispose();
+  mission = null;
+  strategic.setSuspended(false);
+  strategic.finishMission(result);
 }
-
-function onMissionEnd(result: MissionResult) {
-  applyMissionRewardToSave(result.reward);
-  goStrategic();
-}
-
-goStrategic();
 
 engine.runRenderLoop(() => {
-  sceneManager.render();
+  if (!mission) {
+    strategic.scene.render();
+    return;
+  }
+  // The map keeps living while the player is on foot.
+  strategic.update(engine.getDeltaTime() / 1000);
+  mission.scene.render();
 });
 
 window.addEventListener("resize", () => {

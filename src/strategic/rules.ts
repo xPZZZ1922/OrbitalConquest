@@ -43,6 +43,7 @@ export function createDefaultStats(): GameStats {
     raidsRepelled: 0,
     raidsTakenDamage: 0,
     aiBasesDestroyed: 0,
+    missionsWon: 0,
   };
 }
 

@@ -1,16 +1,15 @@
-import type { Engine, Scene } from "@babylonjs/core";
-import {
-  AdvancedDynamicTexture,
-  Button,
-  Control,
-  Ellipse,
-  Image,
-  Rectangle,
-  ScrollViewer,
-  Slider,
-  StackPanel,
-  TextBlock,
-} from "@babylonjs/gui";
+import type { Engine } from "@babylonjs/core/Engines/engine";
+import type { Scene } from "@babylonjs/core/scene";
+import { AdvancedDynamicTexture } from "@babylonjs/gui/2D/advancedDynamicTexture";
+import { Button } from "@babylonjs/gui/2D/controls/button";
+import { Control } from "@babylonjs/gui/2D/controls/control";
+import { Ellipse } from "@babylonjs/gui/2D/controls/ellipse";
+import { Image } from "@babylonjs/gui/2D/controls/image";
+import { Rectangle } from "@babylonjs/gui/2D/controls/rectangle";
+import { ScrollViewer } from "@babylonjs/gui/2D/controls/scrollViewers/scrollViewer";
+import { Slider } from "@babylonjs/gui/2D/controls/sliders/slider";
+import { StackPanel } from "@babylonjs/gui/2D/controls/stackPanel";
+import { TextBlock } from "@babylonjs/gui/2D/controls/textBlock";
 import { getMasterVolume, isMuted, playSfx, setMasterVolume, setMuted } from "../core/AudioManager";
 import type { GameStats, JournalEntry } from "./types";
 
@@ -95,7 +94,7 @@ export function createSidePanel(ui: AdvancedDynamicTexture, name: string, title:
 }
 
 export function createStatsPanel(ui: AdvancedDynamicTexture, stats: GameStats) {
-  const { panel, body } = createSidePanel(ui, "statsPanel", "Bilan de l'empire", 300);
+  const { panel, body } = createSidePanel(ui, "statsPanel", "Bilan de l'empire", 324);
   function refresh() {
     body.clearControls();
     const rows: Array<[string, number]> = [
@@ -107,6 +106,7 @@ export function createStatsPanel(ui: AdvancedDynamicTexture, stats: GameStats) {
       ["Raids repoussés", stats.raidsRepelled],
       ["Raids ayant fait des dégâts", stats.raidsTakenDamage],
       ["Bases ennemies détruites", stats.aiBasesDestroyed],
+      ["Missions réussies", stats.missionsWon],
     ];
     rows.forEach(([label, value]) => body.addControl(createText(`stat-${label}`, `${label} : ${value}`, "#c9d6e8", 13, 18)));
   }

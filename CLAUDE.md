@@ -6,7 +6,7 @@ This file provides guidance to Claude Code (claude.ai/code) when working with co
 
 Orbital Conquest is a browser-based (WebApp) sci-fi game combining a top-down RTS/grand-strategy galactic map phase (à la OGame/Stellaris) with a third-person on-foot action/exploration phase (TPS), Solo vs AI only (no multiplayer, no backend). Full design spec: `context.md`.
 
-This is an early scaffold — currently just a bootable Babylon.js scene (camera, light, ground, placeholder box) proving the toolchain works. None of the RTS or TPS gameplay systems exist yet.
+The game is playable: a galactic map (economy, eras, colonies, fleets, enemy raids, objectives) and on-foot missions (expeditions, incursions, base assaults). The in-game interface is in French; code and comments are in English.
 
 ## Stack
 
@@ -24,16 +24,17 @@ npm run typecheck        # tsc -b --noEmit only
 npm test                 # node --test on tests/ (Node 22.18+, no extra dependency)
 ```
 
-Tests cover the pure modules only (`rules.ts`, `save.ts`, `missions.ts`); keep those free of Babylon imports.
+Tests cover the pure modules only (see Architecture); keep those free of Babylon imports.
 
 ## Architecture
 
-The design (`context.md`) calls for two complementary, loading-isolated gameplay loops sharing economy/progression state:
+- `src/main.ts` — render loop. The strategic scene is created once and lives as long as the page; a mission scene is created on top of it and disposed afterwards. While a mission is on screen the map is suspended (no input) but `update()` and its timers keep running, so nothing in progress is lost.
+- `src/strategic/StrategicScene.ts` — map, ships, AI, develop panel, save/load wiring. `ui.ts` holds the self-contained panels, `config.ts` the constants.
+- Pure modules (`rules.ts`, `save.ts`, `incursions.ts`, `objectives.ts`, `mission/missions.ts`) hold the testable game rules.
+- `src/mission/MissionScene.ts` — third-person phase, loaded lazily; `characters.ts` builds the articulated low-poly figures.
+- Saves live in `localStorage` (version 1). New fields must be optional with a fallback so older saves keep loading. The production queue is stored as data (`ProductionOrder`), never as callbacks.
 
-- **Phase Stratégique (RTS)** — top-down galactic map: resource management (extraction, energy, population), planetary/orbital construction, fleet movement, tech research. Triggers a mission → transitions to the TPS phase.
-- **Phase d'Action (TPS)** — shoulder-cam third-person exploration/combat on a planetary surface; objective completion returns rewards to the strategic phase's economy.
-
-Neither phase's systems are implemented yet — `src/main.ts` is currently just an engine bootstrap. When building these out, the natural seam is a scene/state manager that owns which of the two phases is active and carries resource/progression state across the transition (no `ServerTravel`/GameInstance equivalent needed since this is a single-process client — a plain global game-state object is enough).
+Import Babylon from deep paths (`@babylonjs/core/Meshes/meshBuilder`), not the package root, which would pull the whole engine into the bundle. Some features also need a side-effect import; a missing one only fails at runtime, so play the screen you changed.
 
 ## Tooling conventions for this repo
 

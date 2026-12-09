@@ -1,4 +1,4 @@
-import { Vector3 } from "@babylonjs/core";
+import { Vector3 } from "@babylonjs/core/Maths/math.vector";
 import type { PlanetSpecialization, SavedBody, SolarBody } from "./types";
 
 const PLANET_NAME_POOL = [

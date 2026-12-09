@@ -1,36 +1,46 @@
-import {
-  AbstractMesh,
-  Color3,
-  Color4,
-  DefaultRenderingPipeline,
-  DirectionalLight,
-  DynamicTexture,
-  Engine,
-  GlowLayer,
-  HemisphericLight,
-  ImageProcessingConfiguration,
-  LinesMesh,
-  Mesh,
-  MeshBuilder,
-  PBRMaterial,
-  Scalar,
-  Scene,
-  SceneLoader,
-  ShadowGenerator,
-  StandardMaterial,
-  Texture,
-  UniversalCamera,
-  Vector3,
-} from "@babylonjs/core";
-import "@babylonjs/loaders/glTF";
-import { SkyMaterial } from "@babylonjs/materials";
-import { AdvancedDynamicTexture, Button, Control, Rectangle, StackPanel, TextBlock } from "@babylonjs/gui";
+import { Engine } from "@babylonjs/core/Engines/engine";
+import { UniversalCamera } from "@babylonjs/core/Cameras/universalCamera";
+import { GlowLayer } from "@babylonjs/core/Layers/glowLayer";
+import { DirectionalLight } from "@babylonjs/core/Lights/directionalLight";
+import { HemisphericLight } from "@babylonjs/core/Lights/hemisphericLight";
+import { ShadowGenerator } from "@babylonjs/core/Lights/Shadows/shadowGenerator";
+import { SceneLoader } from "@babylonjs/core/Loading/sceneLoader";
+import { ImageProcessingConfiguration } from "@babylonjs/core/Materials/imageProcessingConfiguration";
+import { StandardMaterial } from "@babylonjs/core/Materials/standardMaterial";
+import { DynamicTexture } from "@babylonjs/core/Materials/Textures/dynamicTexture";
+import { Texture } from "@babylonjs/core/Materials/Textures/texture";
+import { Color3, Color4 } from "@babylonjs/core/Maths/math.color";
+import { Scalar } from "@babylonjs/core/Maths/math.scalar";
+import { Vector3 } from "@babylonjs/core/Maths/math.vector";
+import type { AbstractMesh } from "@babylonjs/core/Meshes/abstractMesh";
+import type { LinesMesh } from "@babylonjs/core/Meshes/linesMesh";
+import type { Mesh } from "@babylonjs/core/Meshes/mesh";
+import { MeshBuilder } from "@babylonjs/core/Meshes/meshBuilder";
+import { DefaultRenderingPipeline } from "@babylonjs/core/PostProcesses/RenderPipeline/Pipelines/defaultRenderingPipeline";
+import { Scene } from "@babylonjs/core/scene";
+// Side effects that register the features used below.
+import "@babylonjs/core/Lights/Shadows/shadowGeneratorSceneComponent";
+import "@babylonjs/core/Layers/effectLayerSceneComponent";
+import "@babylonjs/core/PostProcesses/RenderPipeline/postProcessRenderPipelineManagerSceneComponent";
+import "@babylonjs/loaders/glTF/2.0";
+import { SkyMaterial } from "@babylonjs/materials/sky/skyMaterial";
+import { AdvancedDynamicTexture } from "@babylonjs/gui/2D/advancedDynamicTexture";
+import { Button } from "@babylonjs/gui/2D/controls/button";
+import { Control } from "@babylonjs/gui/2D/controls/control";
+import { Rectangle } from "@babylonjs/gui/2D/controls/rectangle";
+import { StackPanel } from "@babylonjs/gui/2D/controls/stackPanel";
+import { TextBlock } from "@babylonjs/gui/2D/controls/textBlock";
 import type { IGameScene } from "../core/SceneManager";
 import { playSfx } from "../core/AudioManager";
+import { createCharacter, createLook, type Character } from "./characters";
 import { MissionContext, MissionResult, planMission } from "./missions";
 
 interface Enemy {
   mesh: Mesh;
+  body: Character;
+  kind: "melee" | "ranged" | "boss";
+  size: number;
+  nextShotMs: number;
   health: number;
   maxHealth: number;
   lastAttackTimeMs: number;
@@ -55,6 +65,17 @@ const MIN_PITCH = -0.9;
 const START_PITCH = 0.2; // slightly downward, so the crosshair sits at enemy height
 const PICKUP_RADIUS = 1.6;
 const ARENA_HALF_SIZE = 38;
+const RANGED_DISTANCE = 9; // ranged enemies hold this far from the player
+const RANGED_SHOT_INTERVAL_MS = 2200;
+const BOSS_SHOT_INTERVAL_MS = 2800;
+const BOSS_ATTACK_DAMAGE = 16;
+const PROJECTILE_SPEED = 11; // slow enough to step aside
+const PROJECTILE_DAMAGE = 9;
+const PROJECTILE_HIT_RADIUS = 0.75;
+const DASH_SPEED = 22;
+const DASH_MS = 180;
+const DASH_SAFE_MS = 350; // no damage during this window after a dodge
+const DASH_COOLDOWN_MS = 1200;
 
 const SPACE_KIT_ROOT = "/assets/space-kit/";
 
@@ -211,35 +232,14 @@ export function createMissionScene(
   });
 
   // ---- Player ----
-  const player = MeshBuilder.CreateCapsule("player", { height: 2, radius: 0.5 }, scene);
+  const playerBody = createCharacter(
+    scene,
+    "player",
+    createLook(scene, "player", new Color3(0.15, 0.45, 0.75), new Color3(0.1, 0.85, 1.0)),
+    true
+  );
+  const player = playerBody.hitbox;
   player.position.set(0, 1, 0);
-  const playerMat = new PBRMaterial("playerMat", scene);
-  playerMat.albedoColor = new Color3(0.15, 0.45, 0.75);
-  playerMat.metallic = 0.4;
-  playerMat.roughness = 0.45;
-  playerMat.emissiveColor = new Color3(0.02, 0.05, 0.08);
-  player.material = playerMat;
-  player.isVisible = true;
-  player.receiveShadows = true;
-
-  const playerAccentMat = new StandardMaterial("playerAccentMat", scene);
-  playerAccentMat.diffuseColor = Color3.Black();
-  playerAccentMat.specularColor = Color3.Black();
-  playerAccentMat.emissiveColor = new Color3(0.1, 0.85, 1.0);
-  playerAccentMat.disableLighting = true;
-
-  const playerVisor = MeshBuilder.CreateSphere("playerVisor", { diameter: 0.4, segments: 8 }, scene);
-  playerVisor.position.set(0, 0.85, 0.32);
-  playerVisor.material = playerAccentMat;
-  playerVisor.parent = player;
-  playerVisor.isPickable = false;
-
-  const playerPack = MeshBuilder.CreateBox("playerPack", { width: 0.5, height: 0.7, depth: 0.25 }, scene);
-  playerPack.position.set(0, 0.2, -0.4);
-  playerPack.material = playerMat;
-  playerPack.parent = player;
-  playerPack.isPickable = false;
-
   shadowGenerator.addShadowCaster(player, true);
 
   let playerHealth = PLAYER_MAX_HEALTH;
@@ -273,17 +273,9 @@ export function createMissionScene(
   glowLayer.intensity = 0.6;
 
   // ---- Enemies ----
-  const enemyMat = new PBRMaterial("enemyMat", scene);
-  enemyMat.albedoColor = new Color3(0.45, 0.08, 0.08);
-  enemyMat.metallic = 0.25;
-  enemyMat.roughness = 0.55;
-  enemyMat.emissiveColor = new Color3(0.06, 0.01, 0.01);
-
-  const enemyAccentMat = new StandardMaterial("enemyAccentMat", scene);
-  enemyAccentMat.diffuseColor = Color3.Black();
-  enemyAccentMat.specularColor = Color3.Black();
-  enemyAccentMat.emissiveColor = new Color3(1.0, 0.25, 0.05);
-  enemyAccentMat.disableLighting = true;
+  const meleeLook = createLook(scene, "melee", new Color3(0.45, 0.08, 0.08), new Color3(1.0, 0.25, 0.05));
+  const rangedLook = createLook(scene, "ranged", new Color3(0.3, 0.1, 0.45), new Color3(0.85, 0.3, 1.0));
+  const bossLook = createLook(scene, "boss", new Color3(0.22, 0.18, 0.16), new Color3(1.0, 0.75, 0.1));
 
   const enemyStartPositions: Array<[number, number]> = [
     [10, 0],
@@ -294,29 +286,21 @@ export function createMissionScene(
     [13, 11],
   ];
   const ui = AdvancedDynamicTexture.CreateFullscreenUI("MissionHUD", true, scene);
-  const enemies: Enemy[] = enemyStartPositions.slice(0, plan.enemyCount).map(([x, z], i) => {
-    const mesh = MeshBuilder.CreateCapsule(`enemy${i}`, { height: 2, radius: 0.5 }, scene);
-    mesh.position.set(x, 1, z);
-    mesh.material = enemyMat;
-    mesh.receiveShadows = true;
-
-    const core = MeshBuilder.CreateSphere(`enemyCore${i}`, { diameter: 0.35, segments: 8 }, scene);
-    core.position.set(0, 0.85, 0.3);
-    core.material = enemyAccentMat;
-    core.parent = mesh;
-    core.isPickable = false;
-
-    const spike = MeshBuilder.CreateBox(`enemySpike${i}`, { width: 0.15, height: 0.5, depth: 0.15 }, scene);
-    spike.position.set(0, 1.15, 0);
-    spike.rotation.x = Math.PI / 10;
-    spike.material = enemyMat;
-    spike.parent = mesh;
-    spike.isPickable = false;
-
+  const kinds: Enemy["kind"][] = Array.from({ length: plan.enemyCount }, (_, i) => (i < plan.rangedCount ? "ranged" : "melee"));
+  if (plan.bossHealth > 0) kinds.push("boss");
+  const enemies: Enemy[] = kinds.map((kind, i) => {
+    const [x, z] = kind === "boss" ? [0, 18] : enemyStartPositions[i];
+    const size = kind === "boss" ? 1.8 : 1;
+    const look = kind === "boss" ? bossLook : kind === "ranged" ? rangedLook : meleeLook;
+    const body = createCharacter(scene, `enemy${i}`, look, kind !== "melee");
+    const mesh = body.hitbox;
+    mesh.scaling.setAll(size);
+    mesh.position.set(x, size, z);
     shadowGenerator.addShadowCaster(mesh, true);
+    const health = kind === "boss" ? plan.bossHealth : plan.enemyHealth;
 
     const healthBar = new Rectangle(`enemyBar${i}`);
-    healthBar.widthInPixels = 52;
+    healthBar.widthInPixels = kind === "boss" ? 110 : 52;
     healthBar.heightInPixels = 7;
     healthBar.thickness = 1;
     healthBar.color = "#000000";
@@ -324,7 +308,7 @@ export function createMissionScene(
     healthBar.isHitTestVisible = false;
     ui.addControl(healthBar);
     healthBar.linkWithMesh(mesh);
-    healthBar.linkOffsetY = -60;
+    healthBar.linkOffsetY = kind === "boss" ? -105 : -60;
 
     const healthFill = new Rectangle(`enemyBarFill${i}`);
     healthFill.width = 1;
@@ -333,7 +317,7 @@ export function createMissionScene(
     healthFill.horizontalAlignment = Control.HORIZONTAL_ALIGNMENT_LEFT;
     healthBar.addControl(healthFill);
 
-    return { mesh, health: plan.enemyHealth, maxHealth: plan.enemyHealth, lastAttackTimeMs: 0, healthBar, healthFill };
+    return { mesh, body, kind, size, nextShotMs: 1200 + i * 350, health, maxHealth: health, lastAttackTimeMs: 0, healthBar, healthFill };
   });
 
   // ---- Objective pickups ----
@@ -393,7 +377,7 @@ export function createMissionScene(
   centerMsg.heightInPixels = 150;
   centerMsg.topInPixels = -110;
   centerMsg.isHitTestVisible = false;
-  const controlsHelp = "ZQSD / WASD : se déplacer · souris : viser\nClic : tirer · Échap : pause";
+  const controlsHelp = "ZQSD / WASD : se déplacer · souris : viser\nClic : tirer · Espace : esquiver · Échap : pause";
   centerMsg.text = `${context.planetName} : ${plan.briefing}\nCliquez pour commencer.\n${controlsHelp}`;
   ui.addControl(centerMsg);
 
@@ -405,6 +389,39 @@ export function createMissionScene(
   let survivedMs = 0;
   let tracer: LinesMesh | null = null;
   let tracerMs = 0;
+  let dashMs = 0;
+  let dashSafeMs = 0;
+  let dashCooldownMs = 0;
+  const dashDirection = Vector3.Zero();
+  const projectiles: Array<{ mesh: Mesh; velocity: Vector3; ttlMs: number }> = [];
+
+  const dashText = new TextBlock("dashText", "");
+  dashText.color = "#9fd0ff";
+  dashText.fontSize = 15;
+  dashText.resizeToFit = true;
+  dashText.horizontalAlignment = 0;
+  dashText.verticalAlignment = 0;
+  dashText.paddingLeft = "16px";
+  dashText.paddingTop = "74px";
+  ui.addControl(dashText);
+
+  function fireProjectile(enemy: Enemy, angleOffset: number) {
+    const origin = enemy.mesh.position.add(new Vector3(0, 0.3 * enemy.size, 0));
+    const aim = player.position.subtract(origin);
+    const angle = Math.atan2(aim.x, aim.z) + angleOffset;
+    const flat = Math.hypot(aim.x, aim.z) || 1;
+    const velocity = new Vector3(Math.sin(angle), aim.y / flat, Math.cos(angle)).scaleInPlace(PROJECTILE_SPEED);
+    const mesh = MeshBuilder.CreateSphere("projectile", { diameter: 0.35, segments: 6 }, scene);
+    mesh.position.copyFrom(origin);
+    mesh.material = enemy.kind === "boss" ? bossLook.glow : rangedLook.glow;
+    mesh.isPickable = false;
+    projectiles.push({ mesh, velocity, ttlMs: 4000 });
+  }
+
+  function damagePlayer(amount: number) {
+    if (dashSafeMs > 0) return;
+    playerHealth -= amount;
+  }
 
   function pause() {
     if (paused || missionEnded) return;
@@ -462,6 +479,16 @@ export function createMissionScene(
   const onKeyDown = (e: KeyboardEvent) => {
     keys[e.code] = true;
     if (e.key === "Escape") pause();
+    if (e.code === "Space") {
+      e.preventDefault();
+      if (!paused && !missionEnded && dashCooldownMs <= 0) {
+        dashMs = DASH_MS;
+        dashSafeMs = DASH_SAFE_MS;
+        dashCooldownMs = DASH_COOLDOWN_MS;
+        dashDirection.setAll(0); // filled from the movement keys on the next frame
+        playSfx("click");
+      }
+    }
   };
   const onKeyUp = (e: KeyboardEvent) => {
     keys[e.code] = false;
@@ -526,7 +553,7 @@ export function createMissionScene(
       enemy.healthBar.dispose();
       enemy.mesh.dispose();
     } else {
-      enemy.mesh.scaling.setAll(1.18); // eased back in the main loop as a hit flinch
+      enemy.mesh.scaling.setAll(enemy.size * 1.15); // eased back in the main loop as a hit flinch
     }
   }
 
@@ -554,9 +581,20 @@ export function createMissionScene(
     if (keys["KeyS"]) move.subtractInPlace(forward);
     if (keys["KeyD"]) move.addInPlace(right);
     if (keys["KeyA"]) move.subtractInPlace(right);
-    if (!paused && move.lengthSquared() > 0) {
-      move.normalize();
-      player.position.addInPlace(move.scale(PLAYER_MOVE_SPEED * dt));
+    const walking = !paused && move.lengthSquared() > 0;
+    if (walking) move.normalize();
+    playerBody.animate(dt, walking);
+    if (!paused) {
+      dashCooldownMs -= dtMs;
+      dashSafeMs -= dtMs;
+      if (dashMs > 0) {
+        // Dodges along the movement keys, or straight back when standing still.
+        if (dashDirection.lengthSquared() === 0) dashDirection.copyFrom(walking ? move : forward.scale(-1));
+        player.position.addInPlace(dashDirection.scale(DASH_SPEED * (Math.min(dtMs, dashMs) / 1000)));
+        dashMs -= dtMs;
+      } else if (walking) {
+        player.position.addInPlace(move.scale(PLAYER_MOVE_SPEED * dt));
+      }
       player.position.x = Scalar.Clamp(player.position.x, -ARENA_HALF_SIZE, ARENA_HALF_SIZE);
       player.position.z = Scalar.Clamp(player.position.z, -ARENA_HALF_SIZE, ARENA_HALF_SIZE);
     }
@@ -573,19 +611,45 @@ export function createMissionScene(
     // Enemy AI
     for (const enemy of enemies) {
       if (paused || enemy.mesh.isDisposed() || enemy.health <= 0) continue;
-      enemy.mesh.scaling.setAll(Scalar.Lerp(enemy.mesh.scaling.x, 1, Math.min(1, dt * 12)));
-      const dist = Vector3.Distance(enemy.mesh.position, player.position);
-      if (dist <= ENEMY_ATTACK_RADIUS) {
-        if (nowMs - enemy.lastAttackTimeMs >= ENEMY_ATTACK_INTERVAL_MS) {
-          enemy.lastAttackTimeMs = nowMs;
-          playerHealth -= ENEMY_ATTACK_DAMAGE;
+      enemy.mesh.scaling.setAll(Scalar.Lerp(enemy.mesh.scaling.x, enemy.size, Math.min(1, dt * 12)));
+      const dir = player.position.subtract(enemy.mesh.position);
+      dir.y = 0;
+      const dist = dir.length();
+      dir.normalize();
+      const awake = plan.objective === "survive" || enemy.kind === "boss" || dist <= ENEMY_CHASE_RADIUS;
+      const stopAt = enemy.kind === "ranged" ? RANGED_DISTANCE : ENEMY_ATTACK_RADIUS;
+      const walkingEnemy = awake && dist > stopAt;
+      if (walkingEnemy) {
+        const speed = enemy.kind === "boss" ? ENEMY_MOVE_SPEED * 0.7 : ENEMY_MOVE_SPEED;
+        enemy.mesh.position.addInPlace(dir.scale(speed * dt));
+      }
+      if (awake) enemy.mesh.rotation.y = Math.atan2(dir.x, dir.z);
+      enemy.body.animate(dt, walkingEnemy);
+
+      if (enemy.kind !== "ranged" && dist <= ENEMY_ATTACK_RADIUS && nowMs - enemy.lastAttackTimeMs >= ENEMY_ATTACK_INTERVAL_MS) {
+        enemy.lastAttackTimeMs = nowMs;
+        damagePlayer(enemy.kind === "boss" ? BOSS_ATTACK_DAMAGE : ENEMY_ATTACK_DAMAGE);
+      }
+      if (enemy.kind !== "melee" && awake && (enemy.nextShotMs -= dtMs) <= 0) {
+        enemy.nextShotMs = enemy.kind === "boss" ? BOSS_SHOT_INTERVAL_MS : RANGED_SHOT_INTERVAL_MS;
+        if (enemy.kind === "boss") [-0.25, 0, 0.25].forEach((offset) => fireProjectile(enemy, offset));
+        else fireProjectile(enemy, 0);
+      }
+    }
+
+    if (!paused) {
+      for (let i = projectiles.length - 1; i >= 0; i--) {
+        const shot = projectiles[i];
+        shot.mesh.position.addInPlace(shot.velocity.scale(dt));
+        shot.ttlMs -= dtMs;
+        const hit =
+          Math.hypot(shot.mesh.position.x - player.position.x, shot.mesh.position.z - player.position.z) <= PROJECTILE_HIT_RADIUS &&
+          Math.abs(shot.mesh.position.y - player.position.y) <= 1.2;
+        if (hit) damagePlayer(PROJECTILE_DAMAGE);
+        if (hit || shot.ttlMs <= 0) {
+          shot.mesh.dispose();
+          projectiles.splice(i, 1);
         }
-      } else if (plan.objective === "survive" || dist <= ENEMY_CHASE_RADIUS) {
-        const dir = player.position.subtract(enemy.mesh.position);
-        dir.y = 0;
-        dir.normalize();
-        enemy.mesh.position.addInPlace(dir.scale(ENEMY_MOVE_SPEED * dt));
-        enemy.mesh.rotation.y = Math.atan2(dir.x, dir.z);
       }
     }
 
@@ -603,6 +667,7 @@ export function createMissionScene(
     }
 
     healthText.text = `Santé : ${Math.max(0, Math.ceil(playerHealth))}`;
+    dashText.text = dashCooldownMs <= 0 ? "Esquive prête (Espace)" : "Esquive en recharge…";
     const aliveCount = enemies.filter((en) => en.health > 0).length;
     const collected = pickups.filter((c) => c.isDisposed()).length;
     const secondsLeft = Math.max(0, Math.ceil(plan.surviveSeconds - survivedMs / 1000));

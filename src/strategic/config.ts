@@ -34,7 +34,10 @@ export const AI_BASE_RAID_COOLDOWN_MS = 45000;
 export const AI_RAID_STAGGER_MS = 22000;
 export const AI_CONTACT_RANGE = 0.6;
 export const AI_DEFENSE_RANGE = 3;
-export const AI_LATE_WARNING_RANGE = AI_DEFENSE_RANGE * 3;
+/** Without radar, a raid is announced this long before impact. */
+export const AI_WARNING_SECONDS = 25;
+export const AI_LATE_WARNING_RANGE = AI_RAIDER_SPEED * AI_WARNING_SECONDS;
+export const ASSAULTS_TO_DESTROY_BASE = 2;
 export const AI_TICK_MS = 2000;
 export const COLONY_GRACE_MS = 120000;
 export const COMBAT_SHIP_MAX_HP = 30;

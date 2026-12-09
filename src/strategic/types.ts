@@ -1,6 +1,8 @@
-import type { Vector3 } from "@babylonjs/core";
-import type { Control, Ellipse } from "@babylonjs/gui";
+import type { Vector3 } from "@babylonjs/core/Maths/math.vector";
+import type { Control } from "@babylonjs/gui/2D/controls/control";
+import type { Ellipse } from "@babylonjs/gui/2D/controls/ellipse";
 import type { ResourceCost } from "../core/GameState";
+import type { IncursionState } from "./incursions";
 
 export type PlanetSpecialization = "mining" | "energy" | "industrial" | "agricultural" | "balanced";
 
@@ -81,6 +83,8 @@ export interface AiBase {
   ring: Ellipse;
   badge: Control;
   raidCooldownMs: number;
+  /** Successful ground assaults suffered. */
+  assaults: number;
 }
 
 export interface AiRaider extends ColonistShip {
@@ -101,14 +105,19 @@ export interface ShipDef {
   buildMs: number;
 }
 
+/** What a queue entry produces: plain data, so the queue survives a reload. */
+export type ProductionOrder =
+  | { type: "era" }
+  | { type: "building"; targetKey: string; buildingId: string }
+  | { type: "ship"; targetKey: string; kind: ShipKind };
+
 /** One entry in the production queue; only the front entry actively counts down. */
 export interface ProductionItem {
   id: number;
   label: string;
   totalMs: number;
   remainingMs: number;
-  buildingId?: string;
-  onComplete: () => void;
+  order: ProductionOrder;
 }
 
 export interface SolarBody {
@@ -138,6 +147,7 @@ export interface GameStats {
   raidsRepelled: number;
   raidsTakenDamage: number;
   aiBasesDestroyed: number;
+  missionsWon: number;
 }
 
 export interface JournalEntry {
@@ -194,10 +204,13 @@ export interface SaveData {
   cargoShips?: Array<{ x: number; z: number }>;
   combatShips?: Array<{ x: number; z: number; hp?: number }>;
   radarShips?: Array<{ x: number; z: number }>;
-  aiBases?: Array<{ planetIndex: number; alive: boolean; power: number }>;
+  aiBases?: Array<{ planetIndex: number; alive: boolean; power: number; assaults?: number }>;
   homeIntegrity?: number;
   stats?: GameStats;
   reinforcementSpawned?: boolean;
   journal?: JournalEntry[];
   missionReadyAt?: number;
+  productionQueue?: Array<Omit<ProductionItem, "id">>;
+  incursion?: IncursionState;
+  objectiveIndex?: number;
 }
