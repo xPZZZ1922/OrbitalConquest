@@ -1,0 +1,203 @@
+import type { Vector3 } from "@babylonjs/core";
+import type { Control, Ellipse } from "@babylonjs/gui";
+import type { ResourceCost } from "../core/GameState";
+
+export type PlanetSpecialization = "mining" | "energy" | "industrial" | "agricultural" | "balanced";
+
+/** Each planet keeps its own stock of raw materials — nothing is shared automatically. */
+export interface PlanetStorage {
+  minerals: number;
+  energy: number;
+  alloys: number;
+  tools: number;
+}
+
+export interface PlanetBuilding {
+  id: string;
+  name: string;
+  icon: string;
+  level: number;
+  baseCost: number;
+  costGrowth: number;
+}
+
+export interface DevelopTarget {
+  key: string;
+  getName: () => string;
+  /** Only colonized planets can be renamed, not the home Town Center. */
+  rename?: (newName: string) => void;
+  buildings: PlanetBuilding[];
+  storage: PlanetStorage;
+  /** Max amount of any single resource this planet's warehouses can hold. */
+  capacity: number;
+  mapPosition: Vector3;
+  population: number;
+  populationCap: number;
+  /** Fractional accumulator for passive citizen growth. */
+  growthProgress: number;
+  specialization: PlanetSpecialization;
+  /** Raid-damage pool for colonies — Home uses the scene's separate `homeIntegrity`. */
+  integrity: number;
+  /** Remaining time during which raiders leave this freshly sacked colony alone. */
+  graceMs: number;
+}
+
+export interface ColonistShip {
+  image: Control;
+  ring: Ellipse;
+  mapPosition: Vector3;
+  target: Vector3 | null;
+}
+
+/** An in-flight resource haul: pick up `resource` at `from`, carry it, drop it at `to`. */
+export interface CargoJob {
+  from: DevelopTarget;
+  to: DevelopTarget;
+  resource: keyof PlanetStorage;
+  amount: number;
+  carrying: number;
+  phase: "toPickup" | "toDropoff";
+}
+
+export interface CargoShip extends ColonistShip {
+  job: CargoJob | null;
+}
+
+export interface CombatShip extends ColonistShip {
+  hp: number;
+  /** Rally-point waypoints queued via shift-click. */
+  queue: Vector3[];
+}
+
+export interface RadarShip extends ColonistShip {
+  queue: Vector3[];
+}
+
+export interface AiBase {
+  planetIndex: number;
+  pos: Vector3;
+  power: number;
+  alive: boolean;
+  ring: Ellipse;
+  badge: Control;
+  raidCooldownMs: number;
+}
+
+export interface AiRaider extends ColonistShip {
+  power: number;
+  /** Without radar coverage of the launching base, the alert only comes once the raider is close. */
+  warned: boolean;
+  targetPlanet: DevelopTarget;
+}
+
+export type ShipKind = "transport" | "cargo" | "combat" | "radar";
+
+export interface ShipDef {
+  kind: ShipKind;
+  label: string;
+  icon: string;
+  color: string;
+  cost: ResourceCost;
+  buildMs: number;
+}
+
+/** One entry in the production queue; only the front entry actively counts down. */
+export interface ProductionItem {
+  id: number;
+  label: string;
+  totalMs: number;
+  remainingMs: number;
+  buildingId?: string;
+  onComplete: () => void;
+}
+
+export interface SolarBody {
+  pos: Vector3;
+  mineable: boolean;
+  name: string;
+  kind: "planet" | "moon";
+  yieldType: "minerals" | "tools";
+  specialization: PlanetSpecialization;
+}
+
+export interface Era {
+  name: string;
+  cost: { minerals: number; energy?: number; alloys?: number; tools?: number };
+  durationMs: number;
+  discoversAlloys?: boolean;
+  requiredOwnedPlanets?: number;
+  requiredBuildings?: Array<{ id: string; level: number }>;
+}
+
+export interface GameStats {
+  nodesClaimed: number;
+  planetsColonized: number;
+  shipsBuilt: number;
+  buildingsUpgraded: number;
+  erasCompleted: number;
+  raidsRepelled: number;
+  raidsTakenDamage: number;
+  aiBasesDestroyed: number;
+}
+
+export interface JournalEntry {
+  at: number;
+  text: string;
+}
+
+export interface SavedBody {
+  x: number;
+  z: number;
+  mineable: boolean;
+  name: string;
+  kind: "planet" | "moon";
+  yieldType: "minerals" | "tools";
+  specialization?: PlanetSpecialization;
+}
+
+export interface SavedPlanetState {
+  index: number;
+  colonized: boolean;
+  name: string;
+  buildings: PlanetBuilding[];
+  storage: PlanetStorage;
+  capacity: number;
+  population?: number;
+  populationCap?: number;
+  integrity?: number;
+  graceMs?: number;
+}
+
+export interface SavedMineableState {
+  index: number;
+  owned: boolean;
+  remaining?: number;
+}
+
+/** Fields added after v1 are optional so older saves keep loading. */
+export interface SaveData {
+  version: 1;
+  currentEraIndex: number;
+  alloysDiscovered: boolean;
+  discovered: boolean[];
+  solarSystem: SavedBody[];
+  home: {
+    buildings: PlanetBuilding[];
+    storage: PlanetStorage;
+    capacity: number;
+    population?: number;
+    populationCap?: number;
+  };
+  planets: SavedPlanetState[];
+  mineables: SavedMineableState[];
+  colonistShips: Array<{ x: number; z: number }>;
+  cargoShips?: Array<{ x: number; z: number }>;
+  combatShips?: Array<{ x: number; z: number; hp?: number }>;
+  radarShips?: Array<{ x: number; z: number }>;
+  aiBases?: Array<{ planetIndex: number; alive: boolean; power: number }>;
+  homeIntegrity?: number;
+  stats?: GameStats;
+  reinforcementSpawned?: boolean;
+  journal?: JournalEntry[];
+  missionReadyAt?: number;
+}

@@ -21,9 +21,10 @@ npm run dev           # start Vite dev server (http://localhost:5173)
 npm run build          # typecheck (tsc -b) + production build to dist/
 npm run preview         # serve the production build locally
 npm run typecheck        # tsc -b --noEmit only
+npm test                 # node --test on tests/ (Node 22.18+, no extra dependency)
 ```
 
-There is no test runner configured yet.
+Tests cover the pure modules only (`rules.ts`, `save.ts`, `missions.ts`); keep those free of Babylon imports.
 
 ## Architecture
 

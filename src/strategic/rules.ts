@@ -1,0 +1,122 @@
+// Pure game rules: no Babylon, no DOM, and only type imports, so `node --test` can load this file.
+import type { ResourceCost } from "../core/GameState";
+import type { GameStats, PlanetBuilding, PlanetSpecialization, PlanetStorage } from "./types";
+
+export const COMBAT_SHIP_POWER = 10;
+export const FLAK_POWER_PER_LEVEL = 6;
+export const SHIELD_ABSORB_PER_LEVEL = 10;
+export const MINEFIELD_REDUCTION_PER_LEVEL = 4;
+export const MISSILE_DAMAGE_PER_LEVEL = 3;
+export const SACK_LOSS_RATIO = 0.3;
+export const MISSION_COOLDOWN_MS = 180_000;
+
+export function emptyStorage(): PlanetStorage {
+  return { minerals: 0, energy: 0, alloys: 0, tools: 0 };
+}
+
+export function canAffordFrom(storage: PlanetStorage, cost: ResourceCost): boolean {
+  const { minerals = 0, energy = 0, alloys = 0, tools = 0 } = cost;
+  return storage.minerals >= minerals && storage.energy >= energy && storage.alloys >= alloys && storage.tools >= tools;
+}
+
+export function spendFrom(storage: PlanetStorage, cost: ResourceCost): boolean {
+  if (!canAffordFrom(storage, cost)) return false;
+  storage.minerals -= cost.minerals ?? 0;
+  storage.energy -= cost.energy ?? 0;
+  storage.alloys -= cost.alloys ?? 0;
+  storage.tools -= cost.tools ?? 0;
+  return true;
+}
+
+/** Adds up to `capacity`; a stock already above the cap is never reduced. */
+export function depositTo(storage: PlanetStorage, resource: keyof PlanetStorage, amount: number, capacity: number) {
+  storage[resource] = Math.max(storage[resource], Math.min(capacity, storage[resource] + amount));
+}
+
+export function createDefaultStats(): GameStats {
+  return {
+    nodesClaimed: 0,
+    planetsColonized: 0,
+    shipsBuilt: 0,
+    buildingsUpgraded: 0,
+    erasCompleted: 0,
+    raidsRepelled: 0,
+    raidsTakenDamage: 0,
+    aiBasesDestroyed: 0,
+  };
+}
+
+export function buildingCost(b: PlanetBuilding): number {
+  return Math.round(b.baseCost * Math.pow(b.costGrowth, b.level));
+}
+
+/** The first level only needs minerals; further levels also need Tools. */
+export function buildingToolsCost(b: PlanetBuilding): number {
+  return b.level >= 1 ? 5 + b.level * 3 : 0;
+}
+
+export function buildingLevel(buildings: PlanetBuilding[], id: string): number {
+  return buildings.find((b) => b.id === id)?.level ?? 0;
+}
+
+/** Passive output per tick, shared by the economy tick and the displayed rates. */
+export function computeProduction(
+  buildings: PlanetBuilding[],
+  specialization: PlanetSpecialization,
+  alloysDiscovered: boolean
+): PlanetStorage {
+  const extractor = buildingLevel(buildings, "extractor");
+  const miningMult = specialization === "mining" ? 1.5 : 1;
+  const energyMult = specialization === "energy" ? 1.5 : 1;
+  const toolsMult = specialization === "industrial" ? 1.5 : 1;
+  const factoryMult = 1 + buildingLevel(buildings, "factory") * 0.5;
+  return {
+    minerals: Math.ceil(extractor * 4 * miningMult),
+    energy:
+      Math.ceil(buildingLevel(buildings, "generator") * 3 * energyMult) +
+      Math.ceil(buildingLevel(buildings, "powerplant") * 5 * energyMult),
+    alloys: alloysDiscovered ? Math.ceil(extractor * 1.5 * miningMult) : 0,
+    tools: extractor > 0 ? Math.max(1, Math.ceil(extractor * 0.8 * factoryMult * toolsMult)) : 0,
+  };
+}
+
+/** Focus fire: drains one ship before the next. A resulting HP of 0 means destroyed. */
+export function distributeDamage(hps: number[], damage: number): number[] {
+  let remaining = Math.max(0, damage);
+  return hps.map((hp) => {
+    const dealt = Math.min(hp, remaining);
+    remaining -= dealt;
+    return hp - dealt;
+  });
+}
+
+export function raidOutcome(input: {
+  raiderPower: number;
+  minefield: number;
+  flak: number;
+  shield: number;
+  defenders: number;
+}) {
+  const effectivePower = Math.max(0, input.raiderPower - input.minefield * MINEFIELD_REDUCTION_PER_LEVEL);
+  const defensePower = input.defenders * COMBAT_SHIP_POWER + input.flak * FLAK_POWER_PER_LEVEL;
+  const repelled = defensePower >= effectivePower;
+  const damage = repelled
+    ? 0
+    : Math.max(0, effectivePower - defensePower - input.shield * SHIELD_ABSORB_PER_LEVEL);
+  return { effectivePower, repelled, damage };
+}
+
+export function sackStorage(storage: PlanetStorage) {
+  for (const resource of ["minerals", "energy", "alloys", "tools"] as const) {
+    storage[resource] = Math.floor(storage[resource] * (1 - SACK_LOSS_RATIO));
+  }
+}
+
+export function missionCooldownRemaining(readyAt: number, now: number): number {
+  return Math.max(0, readyAt - now);
+}
+
+export function formatMs(ms: number): string {
+  const totalSec = Math.max(0, Math.ceil(ms / 1000));
+  return `${Math.floor(totalSec / 60)}:${(totalSec % 60).toString().padStart(2, "0")}`;
+}

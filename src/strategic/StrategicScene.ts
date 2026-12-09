@@ -9,635 +9,138 @@ import {
   InputText,
   Rectangle,
   ScrollViewer,
-  Slider,
   StackPanel,
   TextBlock,
 } from "@babylonjs/gui";
 
-import { ResourceCost } from "../core/GameState";
 import { IGameScene } from "../core/SceneManager";
-import { getMasterVolume, isMuted, playSfx, setMasterVolume, setMuted } from "../core/AudioManager";
+import { playSfx } from "../core/AudioManager";
+import type { MissionContext } from "../mission/missions";
+import {
+  ARRIVE_EPSILON,
+  MINERALS_PER_TICK,
+  NODE_RESERVE_BASE,
+  PASSIVE_TICK_MS,
+  COLONIST_SPEED,
+  COLONIZE_RANGE,
+  BUILDING_BASE_DURATION_MS,
+  BUILDING_DURATION_PER_LEVEL_MS,
+  HOME_STORAGE_CAPACITY,
+  PLANET_STORAGE_CAPACITY,
+  MOON_STORAGE_CAPACITY,
+  CARGO_SPEED,
+  CARGO_TRIP_AMOUNT,
+  COMBAT_SPEED,
+  RADAR_SPEED,
+  RADAR_SCAN_RANGE,
+  CREW_PER_SHIP,
+  AI_BASE_COUNT,
+  AI_BASE_INITIAL_POWER,
+  AI_BASE_MAX_POWER,
+  AI_BASE_POWER_REGEN_PER_TICK,
+  AI_RAIDER_POWER,
+  AI_RAIDER_SPEED,
+  AI_BASE_RAID_COOLDOWN_MS,
+  AI_RAID_STAGGER_MS,
+  AI_CONTACT_RANGE,
+  AI_DEFENSE_RANGE,
+  AI_LATE_WARNING_RANGE,
+  AI_TICK_MS,
+  COLONY_GRACE_MS,
+  COMBAT_SHIP_MAX_HP,
+  COMBAT_SHIP_HP_REGEN_PER_TICK,
+  HOME_INTEGRITY_MAX,
+  COLONY_INTEGRITY_MAX,
+  HOME_BASE_POPULATION,
+  HOME_BASE_POPULATION_CAP,
+  COLONY_BASE_POPULATION,
+  COLONY_BASE_POPULATION_CAP,
+  POPULATION_GROWTH_PER_TICK,
+  BASE_SCALE,
+  MAX_ZOOM,
+  DRAG_THRESHOLD_PX,
+  JOURNAL_MAX_ENTRIES,
+  PLANET_ICON,
+  COLONIST_ICON,
+  MINERALS_ICON,
+  ENERGY_ICON,
+  POPULATION_ICON,
+  PLANETS_STAT_ICON,
+  ALLOYS_ICON,
+  TOOLS_ICON,
+  CARGO_ICON,
+  COMBAT_ICON,
+  RADAR_ICON,
+  AI_BASE_ICON,
+  AI_RAIDER_ICON,
+  HOME_INTEGRITY_ICON,
+  STAR_ICONS,
+  PLANET_VARIANT_ICONS,
+  RESOURCE_LABELS,
+  SHIP_DEFS,
+  SPECIALIZATION_INFO,
+  createDefaultBuildings,
+  buildingDisplayName,
+  reconcileBuildings,
+  SPACE_AGE_ERA_INDEX,
+  ERAS,
+  ERA_NAMES,
+  SHIP_UNLOCK_ERA_INDEX,
+  formatCost,
+} from "./config";
+import { generateGalaxy, reconstructSolarSystem } from "./galaxy";
+import {
+  buildingCost,
+  buildingLevel,
+  buildingToolsCost,
+  canAffordFrom,
+  COMBAT_SHIP_POWER,
+  computeProduction,
+  createDefaultStats,
+  depositTo,
+  distributeDamage,
+  emptyStorage,
+  FLAK_POWER_PER_LEVEL,
+  formatMs,
+  MINEFIELD_REDUCTION_PER_LEVEL,
+  MISSILE_DAMAGE_PER_LEVEL,
+  MISSION_COOLDOWN_MS,
+  missionCooldownRemaining,
+  raidOutcome,
+  sackStorage,
+  SHIELD_ABSORB_PER_LEVEL,
+  spendFrom,
+} from "./rules";
+import { loadSaveData, SAVE_KEY } from "./save";
+import type {
+  AiBase,
+  AiRaider,
+  CargoShip,
+  ColonistShip,
+  CombatShip,
+  DevelopTarget,
+  GameStats,
+  JournalEntry,
+  PlanetBuilding,
+  PlanetStorage,
+  ProductionItem,
+  RadarShip,
+  SaveData,
+  ShipDef,
+  ShipKind,
+} from "./types";
+import {
+  createButton,
+  createIconBadge,
+  createJournalPanel,
+  createSettingsPanel,
+  createSidePanel,
+  createStatsPanel,
+  showEndOfGame,
+  showTutorial,
+} from "./ui";
 
-/** Distance (map units) within which a ship is considered "arrived" at its target. */
-const ARRIVE_EPSILON = 0.1;
-/** Passive yield per claimed resource node, applied once per PASSIVE_TICK_MS. */
-const MINERALS_PER_TICK = 10;
-const COLONIST_COST_MINERALS = 90;
-const COLONIST_COST_ENERGY = 30;
-const COLONIST_BUILD_MS = 9000;
-const COLONIST_SPEED = 4;
-/** How close (map units) a colonist ship must be to a planet to "occupy" it for colonization. */
-const COLONIZE_RANGE = 0.6;
-const BUILDING_BASE_DURATION_MS = 8000;
-const BUILDING_DURATION_PER_LEVEL_MS = 2000;
-/** Per-resource storage ceiling, by planet size — bigger planets hold more before overflowing. */
-const HOME_STORAGE_CAPACITY = 900;
-const PLANET_STORAGE_CAPACITY = 300;
-const MOON_STORAGE_CAPACITY = 120;
-
-/** Cargo ships replace instant click-to-teleport transfers: a real unit flies to the source
- * planet, loads up, then flies to the destination and unloads — transfer has travel time now. */
-const CARGO_COST_MINERALS = 70;
-const CARGO_COST_TOOLS = 10;
-const CARGO_BUILD_MS = 7000;
-const CARGO_SPEED = 4.5;
-/** Max units of a single resource a cargo ship can carry per run. */
-const CARGO_TRIP_AMOUNT = 120;
-
-const COMBAT_COST_MINERALS = 120;
-const COMBAT_COST_ALLOYS = 20;
-const COMBAT_COST_TOOLS = 20;
-const COMBAT_BUILD_MS = 12000;
-const COMBAT_SPEED = 5;
-
-const RADAR_COST_MINERALS = 100;
-const RADAR_COST_ENERGY = 40;
-const RADAR_COST_TOOLS = 15;
-const RADAR_BUILD_MS = 10000;
-const RADAR_SPEED = 3.5;
-/** Map-unit radius around a radar ship's live position within which fog-of-war is revealed —
- * independent of camera view, so sending one into the dark genuinely explores. */
-const RADAR_SCAN_RANGE = 11;
-
-/** Every ship (transport/cargo/combat/radar) needs one citizen aboard as crew. */
-const CREW_PER_SHIP = 1;
-
-/** AI empire: a couple of pre-placed hostile bases that periodically raid Home. Destroying a
- * base (combat ships vs. its power) turns it into an ordinary colonizable planet; losing too
- * much Home Integrity to unanswered raids ends the game. */
-const AI_BASE_COUNT = 2;
-const AI_BASE_INITIAL_POWER = 30;
-const AI_BASE_MAX_POWER = 30;
-const AI_BASE_POWER_REGEN_PER_TICK = 1;
-const AI_RAIDER_POWER = 12;
-const AI_RAIDER_SPEED = 4;
-const AI_BASE_RAID_COOLDOWN_MS = 16000;
-/** How close a raider or an attacking combat ship needs to be to actually resolve combat. */
-const AI_CONTACT_RANGE = 0.6;
-/** How far from Home a combat ship still counts as "defending" against an incoming raid. */
-const AI_DEFENSE_RANGE = 3;
-const COMBAT_SHIP_POWER = 10;
-const COMBAT_SHIP_MAX_HP = 30;
-const COMBAT_SHIP_HP_REGEN_PER_TICK = 2;
-const HOME_INTEGRITY_MAX = 100;
-const AI_TICK_MS = 2000;
-
-/** Starting citizens & housing for Home vs. a freshly colonized planet. */
-const HOME_BASE_POPULATION = 3;
-const HOME_BASE_POPULATION_CAP = 6;
-const COLONY_BASE_POPULATION = 1;
-const COLONY_BASE_POPULATION_CAP = 3;
-/** Base fractional citizens/tick regained while under the housing cap; Farm levels speed this up. */
-const POPULATION_GROWTH_PER_TICK = 0.15;
-
-/** Pixels-per-map-unit at zoom scale 1, used to project 2D map coordinates onto the flat GUI map. */
-const BASE_SCALE = 26;
-const MAX_ZOOM = 2.4;
-const DRAG_THRESHOLD_PX = 4;
-
-const ASSET_BASE = "/assets";
-const PLANET_ICON = `${ASSET_BASE}/planets/planet00.png`;
-const COLONIST_ICON = `${ASSET_BASE}/simple-space/PNG/Default/ship_A.png`;
-const MINERALS_ICON = `${ASSET_BASE}/simple-space/PNG/Default/meteor_small.png`;
-const ENERGY_ICON = `${ASSET_BASE}/simple-space/PNG/Default/effect_yellow.png`;
-const POPULATION_ICON = `${ASSET_BASE}/simple-space/PNG/Default/station_B.png`;
-const PLANETS_STAT_ICON = `${ASSET_BASE}/planets/planet03.png`;
-const ALLOYS_ICON = `${ASSET_BASE}/simple-space/PNG/Default/effect_purple.png`;
-const TOOLS_ICON = `${ASSET_BASE}/simple-space/PNG/Default/icon_plusLarge.png`;
-// Real illustrated building sprites (Kenney "Sci-Fi RTS", CC0) — unlike the icons above, these
-// are genuine multi-colored artwork, not white silhouettes, so they're shown directly rather
-// than wrapped in a tint badge.
-const SCIFI_RTS_BASE = `${ASSET_BASE}/sci-fi-rts/building-icons`;
-const EXTRACTOR_ICON = `${SCIFI_RTS_BASE}/scifiStructure_13.png`;
-const GENERATOR_ICON = `${SCIFI_RTS_BASE}/scifiStructure_08.png`;
-const HABITAT_ICON = `${SCIFI_RTS_BASE}/scifiStructure_07.png`;
-const FARM_ICON = `${SCIFI_RTS_BASE}/scifiStructure_12.png`;
-const FACTORY_ICON = `${SCIFI_RTS_BASE}/scifiStructure_05.png`;
-const POWERPLANT_ICON = `${SCIFI_RTS_BASE}/scifiStructure_02.png`;
-const WAREHOUSE_ICON = `${SCIFI_RTS_BASE}/scifiStructure_15.png`;
-const SHIELD_ICON = `${SCIFI_RTS_BASE}/scifiStructure_01.png`;
-const FLAK_ICON = `${SCIFI_RTS_BASE}/scifiStructure_04.png`;
-const MINEFIELD_ICON = `${SCIFI_RTS_BASE}/scifiStructure_06.png`;
-const MISSILE_BATTERY_ICON = `${SCIFI_RTS_BASE}/scifiStructure_10.png`;
-const CARGO_ICON = `${ASSET_BASE}/simple-space/PNG/Default/ship_E.png`;
-const COMBAT_ICON = `${ASSET_BASE}/simple-space/PNG/Default/ship_H.png`;
-const RADAR_ICON = `${ASSET_BASE}/simple-space/PNG/Default/satellite_C.png`;
-const AI_BASE_ICON = `${ASSET_BASE}/simple-space/PNG/Default/enemy_C.png`;
-const AI_RAIDER_ICON = `${ASSET_BASE}/simple-space/PNG/Default/enemy_A.png`;
-const HOME_INTEGRITY_ICON = `${ASSET_BASE}/simple-space/PNG/Default/icon_exclamationLarge.png`;
-const STAR_ICONS = [
-  `${ASSET_BASE}/simple-space/PNG/Default/star_tiny.png`,
-  `${ASSET_BASE}/simple-space/PNG/Default/star_small.png`,
-  `${ASSET_BASE}/simple-space/PNG/Default/star_medium.png`,
-];
-const PLANET_VARIANT_ICONS = Array.from({ length: 9 }, (_, i) => `${ASSET_BASE}/planets/planet0${i + 1}.png`);
-
-interface ColonistShip {
-  /** Actually an icon badge (Ellipse) now, not a plain Image — see createIconBadge. */
-  image: Control;
-  ring: Ellipse;
-  mapPosition: Vector3;
-  target: Vector3 | null;
-}
-
-/** An in-flight resource haul: pick up `resource` at `from`, carry it, drop it at `to`. */
-interface CargoJob {
-  from: DevelopTarget;
-  to: DevelopTarget;
-  resource: keyof PlanetStorage;
-  amount: number;
-  carrying: number;
-  phase: "toPickup" | "toDropoff";
-}
-
-interface CargoShip {
-  image: Control;
-  ring: Ellipse;
-  mapPosition: Vector3;
-  target: Vector3 | null;
-  job: CargoJob | null;
-}
-
-/** Stationed defense unit — there's no combat/enemy system yet, so today this just tracks a
- * garrison per planet; it's the hook a future combat pass hangs off of. */
-interface CombatShip {
-  image: Control;
-  ring: Ellipse;
-  mapPosition: Vector3;
-  target: Vector3 | null;
-  /** Ships now absorb partial damage across multiple engagements instead of always surviving
-   * untouched or dying outright — see applyDamageToFleet. Regenerates slowly over time. */
-  hp: number;
-  /** Rally-point waypoints queued via shift-click — consumed one at a time as `target` clears. */
-  queue: Vector3[];
-}
-
-/** Passively reveals fog-of-war around its live position (see RADAR_SCAN_RANGE) — independent
- * of what the camera happens to be looking at, unlike the view-based reveal. */
-interface RadarShip {
-  image: Control;
-  ring: Ellipse;
-  mapPosition: Vector3;
-  target: Vector3 | null;
-  /** Rally-point waypoints queued via shift-click — consumed one at a time as `target` clears. */
-  queue: Vector3[];
-}
-
-/** An enemy-held decorative planet. Destroying it (combat ships vs. power) turns it back into
- * an ordinary uncolonized planet, so the whole colonization flow already handles the aftermath. */
-interface AiBase {
-  planetIndex: number;
-  pos: Vector3;
-  power: number;
-  alive: boolean;
-  ring: Ellipse;
-  badge: Control;
-  /** Counts down to the next raider launch; reset to AI_BASE_RAID_COOLDOWN_MS after each spawn. */
-  raidCooldownMs: number;
-}
-
-/** A one-shot raid: flies to its target planet (Home or a colony), resolves against any
- * defenders there, then is consumed either way. */
-interface AiRaider {
-  image: Control;
-  ring: Ellipse;
-  mapPosition: Vector3;
-  target: Vector3 | null;
-  power: number;
-  /** Whether the player has already been alerted to this raider — a Radar Ship stationed near
-   * its home base gives the full early warning at spawn; without one, the alert is delayed until
-   * the raider closes to AI_LATE_WARNING_RANGE of its target, giving far less time to react. */
-  warned: boolean;
-  targetPlanet: DevelopTarget;
-}
-
-const AI_LATE_WARNING_RANGE = AI_DEFENSE_RANGE * 3;
-
-type ShipKind = "transport" | "cargo" | "combat" | "radar";
-
-interface ShipDef {
-  kind: ShipKind;
-  label: string;
-  icon: string;
-  color: string;
-  cost: ResourceCost;
-  buildMs: number;
-}
-
-const SHIP_DEFS: ShipDef[] = [
-  {
-    kind: "transport",
-    label: "Transport Ship",
-    icon: COLONIST_ICON,
-    color: "#4a90e2",
-    cost: { minerals: COLONIST_COST_MINERALS, energy: COLONIST_COST_ENERGY },
-    buildMs: COLONIST_BUILD_MS,
-  },
-  {
-    kind: "cargo",
-    label: "Cargo Ship",
-    icon: CARGO_ICON,
-    color: "#e2b24a",
-    cost: { minerals: CARGO_COST_MINERALS, tools: CARGO_COST_TOOLS },
-    buildMs: CARGO_BUILD_MS,
-  },
-  {
-    kind: "combat",
-    label: "Combat Ship",
-    icon: COMBAT_ICON,
-    color: "#e24a4a",
-    cost: { minerals: COMBAT_COST_MINERALS, alloys: COMBAT_COST_ALLOYS, tools: COMBAT_COST_TOOLS },
-    buildMs: COMBAT_BUILD_MS,
-  },
-  {
-    kind: "radar",
-    label: "Radar Ship",
-    icon: RADAR_ICON,
-    color: "#4ae2d0",
-    cost: { minerals: RADAR_COST_MINERALS, energy: RADAR_COST_ENERGY, tools: RADAR_COST_TOOLS },
-    buildMs: RADAR_BUILD_MS,
-  },
-];
-
-/** One entry in the production queue; only the front entry actively counts down. */
-interface ProductionItem {
-  id: number;
-  label: string;
-  totalMs: number;
-  remainingMs: number;
-  /** Set for building upgrades, so at most one upgrade per building is ever queued at once. */
-  buildingId?: string;
-  onComplete: () => void;
-}
-
-/** A single body in the procedurally generated solar system. */
-interface SolarBody {
-  pos: Vector3;
-  /** Mineable bodies can be claimed by clicking them, then yield passively; others are decorative. */
-  mineable: boolean;
-  name: string;
-  kind: "planet" | "moon";
-  /** Only meaningful when mineable: what this body passively yields once claimed. */
-  yieldType: "minerals" | "tools";
-  /** Only meaningful when !mineable: the colony bonus it'll have once colonized. Rolled once at
-   * generation (not at colonization) so scouting a planet's specialization before colonizing it
-   * shows something stable, not something that would reroll on the next page load. */
-  specialization: PlanetSpecialization;
-}
-
-const PLANET_NAME_POOL = [
-  "Kepler", "Xenara", "Thalos", "Vyrn", "Caldera", "Nyxis", "Orrin", "Zephyra",
-  "Draven", "Myrrah", "Solace", "Ithaka", "Vornak", "Celestine", "Draxis", "Halyx",
-  "Ashar", "Belmara", "Corvex", "Dynara", "Ergos", "Fennir", "Galvex", "Helyx",
-  "Irithia", "Jorvane", "Kyrion", "Lunessa", "Morvax", "Nebryx", "Orvalis", "Pyralis",
-];
-
-/** Unique names for any count — once the hand-authored pool is exhausted, suffixes keep names distinct. */
-function pickUniqueNames(count: number): string[] {
-  const shuffled = [...PLANET_NAME_POOL].sort(() => Math.random() - 0.5);
-  const names: string[] = [];
-  for (let i = 0; i < count; i++) {
-    const base = shuffled[i % shuffled.length];
-    const cycle = Math.floor(i / shuffled.length);
-    names.push(cycle === 0 ? base : `${base}-${cycle + 1}`);
-  }
-  return names;
-}
-
-/** Rolled once per colonizable planet at system generation; Home is always "balanced". */
-type PlanetSpecialization = "mining" | "energy" | "industrial" | "agricultural" | "balanced";
-
-const SPECIALIZATION_INFO: Record<PlanetSpecialization, { label: string; bonus: string }> = {
-  mining: { label: "Mining Colony", bonus: "+50% minerals & alloys" },
-  energy: { label: "Energy Colony", bonus: "+50% energy" },
-  industrial: { label: "Industrial Colony", bonus: "+50% tools" },
-  agricultural: { label: "Agricultural Colony", bonus: "+50% population growth" },
-  balanced: { label: "Balanced Colony", bonus: "no bonus, no penalty" },
-};
-const SPECIALIZATION_KINDS: PlanetSpecialization[] = ["mining", "energy", "industrial", "agricultural", "balanced"];
-function rollSpecialization(): PlanetSpecialization {
-  return SPECIALIZATION_KINDS[Math.floor(Math.random() * SPECIALIZATION_KINDS.length)];
-}
-
-interface PlanetBuilding {
-  id: string;
-  name: string;
-  icon: string;
-  level: number;
-  baseCost: number;
-  costGrowth: number;
-}
-
-/** A planet's own independent building levels — the home planet and every colonized planet each get one. */
-/** Each planet keeps its own stock of raw materials — nothing is shared automatically. */
-export interface PlanetStorage {
-  minerals: number;
-  energy: number;
-  alloys: number;
-  tools: number;
-}
-
-function emptyStorage(): PlanetStorage {
-  return { minerals: 0, energy: 0, alloys: 0, tools: 0 };
-}
-
-// ---------------------------------------------------------------------
-// Save / load: everything needed to reconstruct this exact system (not just
-// regenerate a new random one) and every planet's individual progress.
-// Production queue contents are deliberately NOT saved (a minor simplification —
-// anything mid-construction resets, nothing already-built is lost).
-// ---------------------------------------------------------------------
-const SAVE_KEY = "orbitalConquest.save.v1";
-
-interface SavedBody {
-  x: number;
-  z: number;
-  mineable: boolean;
-  name: string;
-  kind: "planet" | "moon";
-  yieldType: "minerals" | "tools";
-  specialization?: PlanetSpecialization;
-}
-
-interface SavedPlanetState {
-  index: number;
-  colonized: boolean;
-  name: string;
-  buildings: PlanetBuilding[];
-  storage: PlanetStorage;
-  capacity: number;
-  population?: number;
-  populationCap?: number;
-  integrity?: number;
-}
-
-interface SavedMineableState {
-  index: number;
-  owned: boolean;
-  remaining?: number;
-}
-
-interface SaveData {
-  version: 1;
-  currentEraIndex: number;
-  alloysDiscovered: boolean;
-  discovered: boolean[];
-  solarSystem: SavedBody[];
-  home: {
-    buildings: PlanetBuilding[];
-    storage: PlanetStorage;
-    capacity: number;
-    population?: number;
-    populationCap?: number;
-  };
-  planets: SavedPlanetState[];
-  mineables: SavedMineableState[];
-  colonistShips: Array<{ x: number; z: number }>;
-  cargoShips?: Array<{ x: number; z: number }>;
-  combatShips?: Array<{ x: number; z: number; hp?: number }>;
-  radarShips?: Array<{ x: number; z: number }>;
-  aiBases?: Array<{ planetIndex: number; alive: boolean; power: number }>;
-  homeIntegrity?: number;
-  stats?: GameStats;
-  reinforcementSpawned?: boolean;
-}
-
-interface GameStats {
-  nodesClaimed: number;
-  planetsColonized: number;
-  shipsBuilt: number;
-  buildingsUpgraded: number;
-  erasCompleted: number;
-  raidsRepelled: number;
-  raidsTakenDamage: number;
-  aiBasesDestroyed: number;
-}
-
-function createDefaultStats(): GameStats {
-  return {
-    nodesClaimed: 0,
-    planetsColonized: 0,
-    shipsBuilt: 0,
-    buildingsUpgraded: 0,
-    erasCompleted: 0,
-    raidsRepelled: 0,
-    raidsTakenDamage: 0,
-    aiBasesDestroyed: 0,
-  };
-}
-
-function loadSaveData(): SaveData | null {
-  try {
-    const raw = window.localStorage.getItem(SAVE_KEY);
-    if (!raw) return null;
-    const data = JSON.parse(raw) as SaveData;
-    if (data.version !== 1) return null;
-    return data;
-  } catch (err) {
-    console.warn("[SaveGame] Failed to load save data, starting fresh.", err);
-    return null;
-  }
-}
-
-function reconstructSolarSystem(saved: SavedBody[]): SolarBody[] {
-  return saved.map((b) => ({
-    pos: new Vector3(b.x, 0, b.z),
-    mineable: b.mineable,
-    name: b.name,
-    kind: b.kind,
-    yieldType: b.yieldType,
-    // Fallback for saves made before specializations existed — rerolled once, then stable from then on.
-    specialization: b.specialization ?? rollSpecialization(),
-  }));
-}
-
-function canAffordFrom(storage: PlanetStorage, cost: ResourceCost): boolean {
-  const { minerals = 0, energy = 0, alloys = 0, tools = 0 } = cost;
-  return storage.minerals >= minerals && storage.energy >= energy && storage.alloys >= alloys && storage.tools >= tools;
-}
-
-function spendFrom(storage: PlanetStorage, cost: ResourceCost): boolean {
-  if (!canAffordFrom(storage, cost)) return false;
-  storage.minerals -= cost.minerals ?? 0;
-  storage.energy -= cost.energy ?? 0;
-  storage.alloys -= cost.alloys ?? 0;
-  storage.tools -= cost.tools ?? 0;
-  return true;
-}
-
-function depositTo(storage: PlanetStorage, resource: keyof PlanetStorage, amount: number, capacity: number) {
-  storage[resource] = Math.min(capacity, storage[resource] + amount);
-}
-
-interface DevelopTarget {
-  key: string;
-  getLabel: () => string;
-  /** Only colonized planets can be renamed, not the home Town Center. */
-  rename?: (newName: string) => void;
-  buildings: PlanetBuilding[];
-  storage: PlanetStorage;
-  /** Max amount of any single resource this planet's warehouses can hold — bigger planets hold more. */
-  capacity: number;
-  /** Where this planet sits on the map — ships route here (cargo pickup/dropoff, shipyard launches). */
-  mapPosition: Vector3;
-  /** Citizens currently living here, available to crew any new ship. */
-  population: number;
-  /** Housing ceiling, raised by Habitat Dome and Farm levels. */
-  populationCap: number;
-  /** Fractional accumulator for passive citizen growth — only ever matters internally. */
-  growthProgress: number;
-  specialization: PlanetSpecialization;
-  /** Raid-damage pool for colonies — Home keeps using the separate `homeIntegrity` variable
-   * (unchanged, still the only one that can end the game); this field is only read/written for
-   * colonized planets. Present on Home's object too just to keep the type simple. */
-  integrity: number;
-}
-
-const COLONY_INTEGRITY_MAX = 60;
-
-function createDefaultBuildings(): PlanetBuilding[] {
-  return [
-    { id: "extractor", name: "Mineral Extractor", icon: EXTRACTOR_ICON, level: 0, baseCost: 60, costGrowth: 1.6 },
-    { id: "generator", name: "Energy Generator", icon: GENERATOR_ICON, level: 0, baseCost: 50, costGrowth: 1.6 },
-    { id: "habitat", name: "Habitat Dome", icon: HABITAT_ICON, level: 0, baseCost: 80, costGrowth: 1.7 },
-    { id: "farm", name: "Farm", icon: FARM_ICON, level: 0, baseCost: 70, costGrowth: 1.5 },
-    { id: "factory", name: "Factory", icon: FACTORY_ICON, level: 0, baseCost: 140, costGrowth: 1.65 },
-    { id: "powerplant", name: "Power Plant", icon: POWERPLANT_ICON, level: 0, baseCost: 180, costGrowth: 1.7 },
-    { id: "warehouse", name: "Warehouse", icon: WAREHOUSE_ICON, level: 0, baseCost: 100, costGrowth: 1.5 },
-    // Defense buildings — their combat effect is only read from Home's levels (see resolveRaid
-    // and the AI tick), since Home is the only planet AI raids currently target.
-    { id: "shield", name: "Shield Dome", icon: SHIELD_ICON, level: 0, baseCost: 150, costGrowth: 1.7 },
-    { id: "flak", name: "Flak Battery", icon: FLAK_ICON, level: 0, baseCost: 110, costGrowth: 1.6 },
-    { id: "minefield", name: "Minefield", icon: MINEFIELD_ICON, level: 0, baseCost: 90, costGrowth: 1.5 },
-    { id: "missileBattery", name: "Missile Battery", icon: MISSILE_BATTERY_ICON, level: 0, baseCost: 200, costGrowth: 1.75 },
-  ];
-}
-
-/** Some buildings change name as they tier up — real infrastructure progression, not just a number. */
-function buildingDisplayName(b: PlanetBuilding): string {
-  if (b.id === "powerplant") {
-    if (b.level >= 4) return "Nuclear Plant";
-    if (b.level >= 2) return "Coal Plant";
-    return "Dam";
-  }
-  if (b.id === "factory") {
-    return b.level >= 3 ? "Giga Factory" : "Factory";
-  }
-  if (b.id === "warehouse") {
-    return b.level >= 3 ? "Mega Warehouse" : "Warehouse";
-  }
-  return b.name;
-}
-
-/** Merges a saved building list against the current default set — so a save made before a new
- * building type existed doesn't crash on load, it just starts that building at level 0. Only
- * `level` is actually restored from the save; icon/name/cost fields always come from the current
- * code, so a save made under an older icon path or balance pass never freezes in stale data
- * (e.g. a since-renamed/moved icon URL rendering as a broken image forever). */
-function reconcileBuildings(saved: PlanetBuilding[]): PlanetBuilding[] {
-  return createDefaultBuildings().map((def) => {
-    const s = saved.find((x) => x.id === def.id);
-    return s ? { ...def, level: s.level ?? def.level } : def;
-  });
-}
-
-/** The Kenney icon set here is plain white silhouettes meant to be tinted at runtime — Babylon's
- * GUI Image control has no built-in tint, so instead each icon sits on a small colored badge,
- * which is what actually gives every resource/building its own readable identity. */
-function createIconBadge(name: string, iconUrl: string, color: string, size: number): Ellipse {
-  const badge = new Ellipse(`badge-${name}`);
-  badge.widthInPixels = size;
-  badge.heightInPixels = size;
-  badge.thickness = 0;
-  badge.background = color;
-  badge.isHitTestVisible = false;
-  const icon = new Image(`badgeIcon-${name}`, iconUrl);
-  icon.widthInPixels = Math.round(size * 0.6);
-  icon.heightInPixels = Math.round(size * 0.6);
-  badge.addControl(icon);
-  return badge;
-}
-
-/** This system's bodies today — designed so additional systems can be generated the same way later. */
-const SOLAR_SYSTEM_BODY_COUNT = 50;
-
-/** Minimum map-unit distance enforced between any two bodies, so icons (which stay a fixed
- * readable pixel size regardless of zoom) don't land on top of each other. */
-const MIN_BODY_SEPARATION = 5.5;
-const PLACEMENT_ATTEMPTS = 30;
-
-/** Generates one system's worth of bodies, continuing the outward radius from `startRadius` —
- * calling this again with the previous call's `endRadius` (plus a gap) lays out an additional,
- * farther-out system on the same continuous map, reusing every existing pan/zoom/fog-of-war/
- * colonization mechanic as-is instead of needing a separate scene or state layer. `nameSuffix`
- * keeps the two systems' planet names from colliding (both calls draw from the same name pool). */
-function generateSolarSystem(bodyCount: number, startRadius: number, nameSuffix: string): { bodies: SolarBody[]; endRadius: number } {
-  const names = pickUniqueNames(bodyCount).map((n) => `${n}${nameSuffix}`);
-  const bodies: SolarBody[] = [];
-  let radius = startRadius;
-  for (let i = 0; i < bodyCount; i++) {
-    radius += 3.4 + Math.random() * 2.6;
-    let pos = new Vector3(radius, 0, 0);
-    for (let attempt = 0; attempt < PLACEMENT_ATTEMPTS; attempt++) {
-      const angle = Math.random() * Math.PI * 2;
-      const candidate = new Vector3(Math.cos(angle) * radius, 0, Math.sin(angle) * radius);
-      if (!bodies.some((b) => Vector3.Distance(b.pos, candidate) < MIN_BODY_SEPARATION)) {
-        pos = candidate;
-        break;
-      }
-      pos = candidate; // last attempt's position is used even if still a bit close
-    }
-    bodies.push({
-      pos,
-      mineable: false,
-      name: names[i],
-      kind: Math.random() < 0.35 ? "planet" : "moon",
-      yieldType: "minerals",
-      specialization: rollSpecialization(),
-    });
-  }
-  // A handful of this system's bodies are actually claimable resource nodes; the rest are backdrop.
-  // Proportional (not a flat count) so a smaller second system doesn't skew disproportionately mineable.
-  const mineableCount = Math.min(bodies.length, Math.round(bodies.length * 0.22) + Math.floor(Math.random() * 5));
-  const order = bodies.map((_, idx) => idx).sort(() => Math.random() - 0.5);
-  order.slice(0, mineableCount).forEach((idx, pos) => {
-    bodies[idx].mineable = true;
-    // Roughly a third of this system's mineable bodies hold tools instead of plain minerals —
-    // the rare materials each planet needs to be surveyed for before you can act on them.
-    bodies[idx].yieldType = pos % 3 === 0 ? "tools" : "minerals";
-  });
-  return { bodies, endRadius: radius };
-}
-
-/** A second, farther-out system — the first taste of a wider galaxy beyond the home system,
- * laid out immediately past it on the same map (see generateSolarSystem's doc comment). */
-const SECOND_SYSTEM_BODY_COUNT = 24;
-const SECOND_SYSTEM_GAP = 25;
-
-function generateGalaxy(): SolarBody[] {
-  const system1 = generateSolarSystem(SOLAR_SYSTEM_BODY_COUNT, 6, "");
-  const system2 = generateSolarSystem(SECOND_SYSTEM_BODY_COUNT, system1.endRadius + SECOND_SYSTEM_GAP, " II");
-  return [...system1.bodies, ...system2.bodies];
-}
-
-/** Reads the reward fields off a completed mission and writes them straight into the saved
- * game's Home storage, matching the SaveData shape — used from main.ts after a mission ends,
- * when no live StrategicScene instance exists to deposit into directly (it was disposed when
- * the player launched the mission). Mirrors loadSaveData()'s own tolerant error handling. */
-export function applyMissionRewardToSave(mineralsReward: number, energyReward: number) {
-  try {
-    const raw = window.localStorage.getItem(SAVE_KEY);
-    if (!raw) return;
-    const data = JSON.parse(raw) as SaveData;
-    data.home.storage.minerals = (data.home.storage.minerals ?? 0) + mineralsReward;
-    data.home.storage.energy = (data.home.storage.energy ?? 0) + energyReward;
-    window.localStorage.setItem(SAVE_KEY, JSON.stringify(data));
-  } catch (err) {
-    console.warn("[Mission] Failed to apply mission reward.", err);
-  }
-}
-
-export function createStrategicScene(engine: Engine, onLaunchMission?: () => void): IGameScene {
+export function createStrategicScene(engine: Engine, onLaunchMission?: (context: MissionContext) => void): IGameScene {
   const savedData = loadSaveData();
 
   const scene = new Scene(engine);
@@ -710,11 +213,13 @@ export function createStrategicScene(engine: Engine, onLaunchMission?: () => voi
     if (ui.focusedControl) return;
     switch (e.key.toLowerCase()) {
       case "t":
-        techTreePanel.isVisible = !techTreePanel.isVisible;
-        if (techTreePanel.isVisible) rebuildTechTreeRows();
+        toggleSidePanel(techTree.panel, rebuildTechTreeRows);
         break;
       case "g":
-        settingsPanel.isVisible = !settingsPanel.isVisible;
+        toggleSidePanel(settings.panel);
+        break;
+      case "j":
+        toggleSidePanel(journalView!.panel, journalView!.refresh);
         break;
       case "c":
         selectedRadars.forEach((s) => setRadarSelected(s, false));
@@ -737,9 +242,7 @@ export function createStrategicScene(engine: Engine, onLaunchMission?: () => voi
         });
         break;
       case "escape":
-        techTreePanel.isVisible = false;
-        settingsPanel.isVisible = false;
-        statsPanel.isVisible = false;
+        sidePanels.forEach((p) => (p.isVisible = false));
         developPanel.isVisible = false;
         selectedCombats.forEach((s) => setCombatSelected(s, false));
         selectedCombats.clear();
@@ -842,7 +345,7 @@ export function createStrategicScene(engine: Engine, onLaunchMission?: () => voi
   mapRoot.addControl(townCenterIcon);
   zoomIndependentControls.push(townCenterIcon);
 
-  const townCenterLabel = new TextBlock("townCenterLabel", "Town Center");
+  const townCenterLabel = new TextBlock("townCenterLabel", "Base");
   townCenterLabel.color = "#cfe8ff";
   townCenterLabel.fontSize = 14;
   townCenterLabel.horizontalAlignment = Control.HORIZONTAL_ALIGNMENT_CENTER;
@@ -868,7 +371,7 @@ export function createStrategicScene(engine: Engine, onLaunchMission?: () => voi
   const stats: GameStats = { ...createDefaultStats(), ...savedData?.stats };
   const homeTarget: DevelopTarget = {
     key: "home",
-    getLabel: () => "Develop: Town Center",
+    getName: () => "Base",
     buildings: savedData ? reconcileBuildings(savedData.home.buildings) : createDefaultBuildings(),
     storage: savedData?.home.storage ?? { minerals: 300, energy: 150, alloys: 0, tools: 0 },
     capacity: savedData?.home.capacity ?? HOME_STORAGE_CAPACITY,
@@ -878,7 +381,10 @@ export function createStrategicScene(engine: Engine, onLaunchMission?: () => voi
     growthProgress: 0,
     specialization: "balanced",
     integrity: HOME_INTEGRITY_MAX,
+    graceMs: 0,
   };
+  const journal: JournalEntry[] = savedData?.journal ?? [];
+  let missionReadyAt = savedData?.missionReadyAt ?? 0;
   const allDevelopTargets: DevelopTarget[] = [homeTarget];
   let currentDevelopTarget: DevelopTarget = homeTarget;
 
@@ -951,7 +457,6 @@ export function createStrategicScene(engine: Engine, onLaunchMission?: () => voi
     number,
     { claim: () => void; isOwned: () => boolean; getRemaining: () => number; setRemaining: (value: number) => void; depleteOne: () => number }
   >();
-  const NODE_RESERVE_BASE = 3000;
   /** Populated once decorativePlanets is complete (see "AI empire" section below); the click
    * handler below only reads from it once clicked, long after this closure captures it. */
   const aiBaseByIndex = new Map<number, AiBase>();
@@ -1034,7 +539,7 @@ export function createStrategicScene(engine: Engine, onLaunchMission?: () => voi
         nameLabel,
         developTarget: {
           key: `planet-${i}`,
-          getLabel: () => `Develop: ${planetState.name}`,
+          getName: () => planetState.name,
           rename: (newName: string) => {
             planetState.name = newName;
             planetState.nameLabel.text = newName;
@@ -1049,6 +554,7 @@ export function createStrategicScene(engine: Engine, onLaunchMission?: () => voi
           growthProgress: 0,
           specialization: body.specialization,
           integrity: COLONY_INTEGRITY_MAX,
+          graceMs: 0,
         },
       };
 
@@ -1114,7 +620,7 @@ export function createStrategicScene(engine: Engine, onLaunchMission?: () => voi
       claimedRing.isVisible = true;
       ownedPlanetsCount++;
       refreshPlanetsStat();
-      notify(`${body.name} claimed — now yielding ${body.yieldType} passively.`);
+      notify(`${body.name} revendiqué : il produit des ${RESOURCE_LABELS[body.yieldType]}.`);
       playSfx("claim");
       stats.nodesClaimed++;
     };
@@ -1136,7 +642,7 @@ export function createStrategicScene(engine: Engine, onLaunchMission?: () => voi
         if (remaining <= 0) {
           icon.background = "#2a2a2a";
           icon.color = "#4a4a4a";
-          notify(`${body.name}'s resource node has run dry.`);
+          notify(`Le gisement de ${body.name} est épuisé.`);
         }
         return amount;
       },
@@ -1196,7 +702,7 @@ export function createStrategicScene(engine: Engine, onLaunchMission?: () => voi
       alive: true,
       ring,
       badge,
-      raidCooldownMs: AI_BASE_RAID_COOLDOWN_MS,
+      raidCooldownMs: AI_BASE_RAID_COOLDOWN_MS + aiBases.length * AI_RAID_STAGGER_MS,
     };
     aiBases.push(base);
     aiBaseByIndex.set(planet.index, base);
@@ -1230,7 +736,7 @@ export function createStrategicScene(engine: Engine, onLaunchMission?: () => voi
       .sort((a, b) => b.pos.length() - a.pos.length())[0];
     if (!candidate) return;
     spawnAiBase(candidate);
-    notify(`A second hostile faction has fortified a base at ${candidate.name}!`);
+    notify(`Une seconde faction hostile s'installe sur ${candidate.name} !`);
   }
 
   function destroyCombatShip(ship: CombatShip) {
@@ -1246,23 +752,18 @@ export function createStrategicScene(engine: Engine, onLaunchMission?: () => voi
     ship.ring.dispose();
   }
 
-  /** Focus-fire damage distribution: drains one ship's HP fully before moving to the next,
-   * destroying only as many as the incoming power actually warrants, instead of an all-or-
-   * nothing fleet wipe. Returns how many ships were destroyed. */
+  /** Returns how many ships were destroyed. */
   function applyDamageToFleet(ships: CombatShip[], totalDamage: number): number {
-    let remaining = totalDamage;
+    const fleet = ships.slice();
+    const after = distributeDamage(fleet.map((ship) => ship.hp), totalDamage);
     let destroyedCount = 0;
-    for (const ship of ships.slice()) {
-      if (remaining <= 0) break;
-      if (remaining >= ship.hp) {
-        remaining -= ship.hp;
+    fleet.forEach((ship, i) => {
+      ship.hp = after[i];
+      if (ship.hp <= 0) {
         destroyCombatShip(ship);
         destroyedCount++;
-      } else {
-        ship.hp -= remaining;
-        remaining = 0;
       }
-    }
+    });
     return destroyedCount;
   }
 
@@ -1283,7 +784,7 @@ export function createStrategicScene(engine: Engine, onLaunchMission?: () => voi
     base.alive = false;
     base.ring.isVisible = false;
     base.badge.isVisible = false;
-    notify(`Enemy base at ${decorativePlanets.find((p) => p.index === base.planetIndex)?.name ?? "?"} destroyed!`);
+    notify(`Base ennemie de ${decorativePlanets.find((p) => p.index === base.planetIndex)?.name ?? "?"} détruite !`);
     stats.aiBasesDestroyed++;
     if (aiBases.length > 0 && aiBases.every((b) => !b.alive)) triggerVictory();
   }
@@ -1314,7 +815,7 @@ export function createStrategicScene(engine: Engine, onLaunchMission?: () => voi
 
     const hasRadarCoverage = radarShips.some((s) => Vector3.Distance(s.mapPosition, base.pos) <= RADAR_SCAN_RANGE);
     // Colonies are now also fair game — not just Home — though Home stays the more likely target.
-    const colonizedTargets = allDevelopTargets.filter((t) => t !== homeTarget);
+    const colonizedTargets = allDevelopTargets.filter((t) => t !== homeTarget && t.graceMs <= 0);
     const targetPlanet =
       colonizedTargets.length > 0 && Math.random() < 0.5
         ? colonizedTargets[Math.floor(Math.random() * colonizedTargets.length)]
@@ -1338,7 +839,7 @@ export function createStrategicScene(engine: Engine, onLaunchMission?: () => voi
     ring.topInPixels = p.top;
     aiRaiders.push(raider);
     if (hasRadarCoverage) {
-      notify(`Radar detected an enemy raider launching — it's approaching ${targetLabel(targetPlanet)}!`);
+      notify(`Radar : un raid part vers ${targetPlanet.getName()} !`);
       playSfx("raidWarning");
     }
   }
@@ -1351,56 +852,42 @@ export function createStrategicScene(engine: Engine, onLaunchMission?: () => voi
     raider.ring.topInPixels = p.top;
   }
 
-  function targetLabel(target: DevelopTarget): string {
-    return target === homeTarget ? "Home" : target.getLabel().replace("Develop: ", "");
-  }
-
-  /** A colony that loses all its integrity is sacked rather than lost outright — unlike Home,
-   * raiding a colony to zero can't end the game, it just costs stockpile and population. */
-  function sackColony(target: DevelopTarget, label: string) {
-    (["minerals", "energy", "alloys", "tools"] as const).forEach((resource) => {
-      target.storage[resource] = Math.floor(target.storage[resource] * 0.7);
-    });
+  /** A colony at zero integrity is sacked, not lost: only Home can end the game. */
+  function sackColony(target: DevelopTarget) {
+    sackStorage(target.storage);
     const populationLoss = Math.min(target.population, 1 + Math.floor(Math.random() * 2));
-    target.population = Math.max(0, target.population - populationLoss);
+    target.population -= populationLoss;
     target.integrity = COLONY_INTEGRITY_MAX;
-    notify(`${label} was sacked! Lost 30% of its stockpile and ${populationLoss} citizen(s).`);
-    if (currentDevelopTarget === target) refreshDevelopPanel();
+    target.graceMs = COLONY_GRACE_MS;
+    notify(`${target.getName()} a été pillée : 30 % du stock et ${populationLoss} citoyen(s) perdus.`);
     refreshHud();
   }
 
-  /** A raider that reaches its target (Home or a colony) is always consumed — abstracted as a
-   * single-shot raid rather than tracking per-ship damage, to keep the outcome legible: either
-   * the defense fully holds (no losses) or it's overwhelmed (ships take focus-fire damage, the
-   * target's integrity takes the rest). Minefield weakens the raider before anything else; Flak
-   * adds static defense power alongside combat ships; Shield Dome absorbs damage that still gets
-   * through after ships are resolved — all three read off whichever planet is actually raided. */
+  /** A raider is consumed on arrival. Defenses are read from whichever planet is raided. */
   function resolveRaid(raider: AiRaider) {
     const target = raider.targetPlanet;
-    const minefield = target.buildings.find((b) => b.id === "minefield")!;
-    const flak = target.buildings.find((b) => b.id === "flak")!;
-    const shield = target.buildings.find((b) => b.id === "shield")!;
-    const label = targetLabel(target);
-
-    const effectivePower = Math.max(0, raider.power - minefield.level * 4);
+    if (target.graceMs > 0) return; // sacked while this raider was in flight
+    const label = target.getName();
     const defenders = combatShips.filter((s) => Vector3.Distance(s.mapPosition, target.mapPosition) <= AI_DEFENSE_RANGE);
-    const defensePower = defenders.length * COMBAT_SHIP_POWER + flak.level * 6;
+    const { effectivePower, repelled, damage } = raidOutcome({
+      raiderPower: raider.power,
+      minefield: buildingLevel(target.buildings, "minefield"),
+      flak: buildingLevel(target.buildings, "flak"),
+      shield: buildingLevel(target.buildings, "shield"),
+      defenders: defenders.length,
+    });
 
-    if (defensePower >= effectivePower) {
-      notify(minefield.level > 0 && effectivePower < raider.power ? `Minefield weakened the raider — repelled at ${label}!` : `Raid repelled at ${label}!`);
+    if (repelled) {
+      notify(`Raid repoussé à ${label}.`);
       playSfx("raidRepelled");
       stats.raidsRepelled++;
       return;
     }
 
-    // Overwhelmed — the raider's power hits the defending fleet focus-fire style (destroying only
-    // as many ships as that damage actually warrants, not the whole fleet), then whatever's left
-    // over carries through to the target's integrity.
     const destroyedCount = applyDamageToFleet(defenders, effectivePower);
-
-    const damage = Math.max(0, effectivePower - defensePower - shield.level * 10);
+    const losses = destroyedCount > 0 ? ` ${destroyedCount} chasseur(s) perdu(s).` : "";
     if (damage <= 0) {
-      notify(destroyedCount > 0 ? `Defenders took losses (${destroyedCount}) at ${label}, but the Shield Dome absorbed the rest of the raid.` : `Shield Dome absorbed the raid at ${label}.`);
+      notify(`Le dôme bouclier a absorbé le raid à ${label}.${losses}`);
       return;
     }
     playSfx("raidDamage");
@@ -1408,19 +895,16 @@ export function createStrategicScene(engine: Engine, onLaunchMission?: () => voi
 
     if (target === homeTarget) {
       homeIntegrity = Math.max(0, homeIntegrity - damage);
-      notify(destroyedCount > 0 ? `Home raided! Lost ${destroyedCount} combat ship(s) — Home Integrity -${damage}.` : `Home raided! Home Integrity -${damage}.`);
+      notify(`La base est attaquée : intégrité -${damage}.${losses}`);
       refreshHomeIntegrityStat();
       if (homeIntegrity <= 0) triggerDefeat();
       return;
     }
 
     target.integrity = Math.max(0, target.integrity - damage);
+    if (target.integrity <= 0) sackColony(target);
+    else notify(`${label} attaquée : intégrité -${damage}.${losses}`);
     if (currentDevelopTarget === target) refreshDevelopPanel();
-    if (target.integrity <= 0) {
-      sackColony(target, label);
-    } else {
-      notify(destroyedCount > 0 ? `${label} raided! Lost ${destroyedCount} combat ship(s) — Colony Integrity -${damage}.` : `${label} raided! Colony Integrity -${damage}.`);
-    }
   }
 
   const aiIntervalId = window.setInterval(() => {
@@ -1428,6 +912,7 @@ export function createStrategicScene(engine: Engine, onLaunchMission?: () => voi
     // otherwise a raid could land before there's any way to defend against it.
     if (gameOver || !isSpaceProgramUnlocked()) return;
     maybeSpawnReinforcementBase();
+    for (const target of allDevelopTargets) target.graceMs = Math.max(0, target.graceMs - AI_TICK_MS);
     for (const base of aiBases) {
       if (!base.alive) continue;
       if (base.power < AI_BASE_MAX_POWER) {
@@ -1450,19 +935,20 @@ export function createStrategicScene(engine: Engine, onLaunchMission?: () => voi
         const destroyedCount = applyDamageToFleet(attackers, counterDamage);
         notify(
           destroyedCount > 0
-            ? `Attack on enemy base repelled — lost ${destroyedCount} combat ship${destroyedCount > 1 ? "s" : ""}.`
-            : "Attack on enemy base repelled — fleet took damage but held."
+            ? `Assaut repoussé : ${destroyedCount} chasseur(s) perdu(s).`
+            : "Assaut repoussé : la flotte est endommagée mais tient."
         );
       }
     }
 
-    // Missile Battery: bombards the nearest alive base from afar, no ships required.
-    const missileBattery = homeTarget.buildings.find((b) => b.id === "missileBattery")!;
-    if (missileBattery.level > 0) {
-      const aliveBases = aiBases.filter((b) => b.alive).sort((a, b) => Vector3.Distance(a.pos, townCenterPos) - Vector3.Distance(b.pos, townCenterPos));
-      const target = aliveBases[0];
+    // Missile batteries on every owned planet bombard the enemy base closest to Home.
+    const missileLevels = allDevelopTargets.reduce((sum, t) => sum + buildingLevel(t.buildings, "missileBattery"), 0);
+    if (missileLevels > 0) {
+      const target = aiBases
+        .filter((b) => b.alive)
+        .sort((a, b) => Vector3.Distance(a.pos, townCenterPos) - Vector3.Distance(b.pos, townCenterPos))[0];
       if (target) {
-        target.power = Math.max(0, target.power - missileBattery.level * 3);
+        target.power = Math.max(0, target.power - missileLevels * MISSILE_DAMAGE_PER_LEVEL);
         if (target.power <= 0) destroyAiBase(target);
       }
     }
@@ -1478,35 +964,35 @@ export function createStrategicScene(engine: Engine, onLaunchMission?: () => voi
     () => {
       const amount = 80 + Math.floor(Math.random() * 120);
       depositTo(homeTarget.storage, "minerals", amount, homeTarget.capacity);
-      notify(`Mineral Rush! Home gained ${amount} minerals.`);
+      notify(`Filon découvert : la base gagne ${amount} minerais.`);
     },
     () => {
       const amount = 60 + Math.floor(Math.random() * 90);
       depositTo(homeTarget.storage, "energy", amount, homeTarget.capacity);
-      notify(`Energy Surge! Home gained ${amount} energy.`);
+      notify(`Sursaut solaire : la base gagne ${amount} énergie.`);
     },
     () => {
       const tools = 10 + Math.floor(Math.random() * 20);
       depositTo(homeTarget.storage, "tools", tools, homeTarget.capacity);
-      notify(`A trade caravan passed through — Home gained ${tools} tools.`);
+      notify(`Une caravane marchande laisse ${tools} outils à la base.`);
     },
     () => {
       const resources: Array<keyof PlanetStorage> = ["minerals", "energy", "tools"];
       const resource = resources[Math.floor(Math.random() * resources.length)];
       const loss = Math.min(homeTarget.storage[resource], 20 + Math.floor(Math.random() * 30));
       homeTarget.storage[resource] -= loss;
-      notify(`Micrometeorite storm damaged Home's stores — lost ${loss} ${resource}.`);
+      notify(`Pluie de micrométéorites : ${loss} ${RESOURCE_LABELS[resource]} perdus.`);
     },
     () => {
       if (homeTarget.population >= homeTarget.populationCap) {
         const amount = 50;
         depositTo(homeTarget.storage, "minerals", amount, homeTarget.capacity);
-        notify(`Refugees sought shelter at Home, but housing is full — they left supplies instead (+${amount} minerals).`);
+        notify(`Des réfugiés, faute de place, laissent des vivres (+${amount} minerais).`);
         return;
       }
       const gained = Math.min(homeTarget.populationCap - homeTarget.population, 1 + Math.floor(Math.random() * 2));
       homeTarget.population += gained;
-      notify(`Refugees arrived at Home! +${gained} citizen${gained > 1 ? "s" : ""}.`);
+      notify(`Des réfugiés arrivent à la base : +${gained} citoyen(s).`);
     },
   ];
   let randomEventTimeoutId: number | null = null;
@@ -1757,7 +1243,7 @@ export function createStrategicScene(engine: Engine, onLaunchMission?: () => voi
   function dispatchCargoShip(from: DevelopTarget, to: DevelopTarget, resource: keyof PlanetStorage, amount: number) {
     const ship = findIdleCargoShip(from.mapPosition);
     if (!ship) {
-      console.log("No idle cargo ship available — build one in this planet's Shipyard.");
+      notify("Aucun cargo libre : construisez-en un au chantier spatial.");
       return;
     }
     ship.job = { from, to, resource, amount, carrying: 0, phase: "toPickup" };
@@ -2028,7 +1514,7 @@ export function createStrategicScene(engine: Engine, onLaunchMission?: () => voi
         }
         if (!raider.warned && Vector3.Distance(pos, raider.targetPlanet.mapPosition) <= AI_LATE_WARNING_RANGE) {
           raider.warned = true;
-          notify(`An enemy raider is closing in on ${targetLabel(raider.targetPlanet)}!`);
+          notify(`Un raid approche de ${raider.targetPlanet.getName()} !`);
           playSfx("raidWarning");
         }
         const step = Math.min(AI_RAIDER_SPEED * dt, distance);
@@ -2065,7 +1551,7 @@ export function createStrategicScene(engine: Engine, onLaunchMission?: () => voi
     allDevelopTargets.push(planet.developTarget);
     ownedPlanetsCount++;
     refreshPlanetsStat();
-    notify(`${planet.name} colonized!`);
+    notify(`${planet.name} colonisée !`);
     playSfx("colonize");
     stats.planetsColonized++;
   }
@@ -2195,6 +1681,8 @@ export function createStrategicScene(engine: Engine, onLaunchMission?: () => voi
   notificationStack.isHitTestVisible = false;
   ui.addControl(notificationStack);
   const notificationTimeouts: number[] = [];
+  // Assigned once the side panels exist; events raised before that still reach the journal array.
+  let journalView: ReturnType<typeof createJournalPanel> | undefined;
   /** Suppressed while replaying a save on load — those events already happened, nothing "new" to announce. */
   let suppressNotifications = false;
 
@@ -2211,9 +1699,12 @@ export function createStrategicScene(engine: Engine, onLaunchMission?: () => voi
 
   function notify(message: string) {
     if (suppressNotifications) return;
+    journal.push({ at: Date.now(), text: message });
+    if (journal.length > JOURNAL_MAX_ENTRIES) journal.shift();
+    journalView?.refresh();
     const row = new Rectangle(`notify-${Date.now()}-${Math.random().toString(36).slice(2)}`);
-    row.widthInPixels = 360;
-    row.heightInPixels = 32;
+    row.widthInPixels = 400;
+    row.heightInPixels = 36;
     row.cornerRadius = 6;
     row.thickness = 1;
     row.color = "#3a4a66";
@@ -2222,6 +1713,7 @@ export function createStrategicScene(engine: Engine, onLaunchMission?: () => voi
     const text = new TextBlock(`${row.name}-text`, message);
     text.color = "#e8edf7";
     text.fontSize = 13;
+    text.textWrapping = true;
     row.addControl(text);
     notificationStack.addControl(row);
     const timeoutId = window.setTimeout(() => {
@@ -2272,64 +1764,18 @@ export function createStrategicScene(engine: Engine, onLaunchMission?: () => voi
   // ---------------------------------------------------------------------
   // GUI: victory/defeat overlay
   // ---------------------------------------------------------------------
+  function restartGame() {
+    window.localStorage.removeItem(SAVE_KEY);
+    window.location.reload();
+  }
   function showGameOverOverlay(won: boolean) {
-    const backdrop = new Rectangle("gameOverBackdrop");
-    backdrop.width = "100%";
-    backdrop.height = "100%";
-    backdrop.thickness = 0;
-    backdrop.background = "rgba(0,0,0,0.75)";
-    backdrop.isPointerBlocker = true;
-    ui.addControl(backdrop);
-
-    const panel = new Rectangle("gameOverPanel");
-    panel.width = "420px";
-    panel.height = "220px";
-    panel.cornerRadius = 10;
-    panel.thickness = 1;
-    panel.color = won ? "#2a6f3a" : "#7a2a2a";
-    panel.background = "#0a0e18";
-    panel.horizontalAlignment = Control.HORIZONTAL_ALIGNMENT_CENTER;
-    panel.verticalAlignment = Control.VERTICAL_ALIGNMENT_CENTER;
-    backdrop.addControl(panel);
-
-    const stack = new StackPanel("gameOverStack");
-    stack.isVertical = true;
-    stack.spacing = 14;
-    stack.paddingTop = "20px";
-    panel.addControl(stack);
-
-    const title = new TextBlock("gameOverTitle", won ? "VICTORY" : "DEFEAT");
-    title.color = won ? "#4ae2a0" : "#e24a4a";
-    title.fontSize = 32;
-    title.height = "48px";
-    stack.addControl(title);
-
-    const subtitle = new TextBlock(
-      "gameOverSubtitle",
-      won ? "Every enemy base has been destroyed." : "Home Integrity has fallen to zero."
-    );
-    subtitle.color = "#c9d6e8";
-    subtitle.fontSize = 14;
-    subtitle.textWrapping = true;
-    subtitle.height = "40px";
-    stack.addControl(subtitle);
-
-    const restartButton = Button.CreateSimpleButton("gameOverRestart", "New Game");
-    restartButton.width = "160px";
-    restartButton.height = "42px";
-    restartButton.color = "white";
-    restartButton.background = "#2a4a6f";
-    restartButton.cornerRadius = 6;
-    restartButton.thickness = 1;
-    restartButton.onPointerUpObservable.add(() => {
-      try {
-        window.localStorage.removeItem(SAVE_KEY);
-      } catch (err) {
-        console.warn("[SaveGame] Failed to clear save.", err);
-      }
-      window.location.reload();
+    showEndOfGame(ui, {
+      title: won ? "VICTOIRE" : "DÉFAITE",
+      text: won ? "Toutes les bases ennemies sont détruites." : "L'intégrité de la base est tombée à zéro.",
+      color: won ? "#4ae2a0" : "#e24a4a",
+      buttonLabel: "Nouvelle partie",
+      onClick: restartGame,
     });
-    stack.addControl(restartButton);
   }
 
   function triggerVictory() {
@@ -2365,13 +1811,6 @@ export function createStrategicScene(engine: Engine, onLaunchMission?: () => voi
   const productionQueue: ProductionItem[] = [];
   let nextProductionId = 0;
 
-  function formatMs(ms: number): string {
-    const totalSec = Math.max(0, Math.ceil(ms / 1000));
-    const m = Math.floor(totalSec / 60);
-    const s = totalSec % 60;
-    return `${m}:${s.toString().padStart(2, "0")}`;
-  }
-
   const productionPanel = new Rectangle("productionPanel");
   productionPanel.width = "260px";
   productionPanel.height = "140px";
@@ -2379,10 +1818,11 @@ export function createStrategicScene(engine: Engine, onLaunchMission?: () => voi
   productionPanel.thickness = 1;
   productionPanel.color = "#3a4a66";
   productionPanel.background = "rgba(5, 8, 18, 0.72)";
-  productionPanel.horizontalAlignment = Control.HORIZONTAL_ALIGNMENT_RIGHT;
-  productionPanel.verticalAlignment = Control.VERTICAL_ALIGNMENT_TOP;
-  productionPanel.leftInPixels = -16;
-  productionPanel.topInPixels = 12;
+  // Bottom-left, beside the minimap, so it never covers the button column.
+  productionPanel.horizontalAlignment = Control.HORIZONTAL_ALIGNMENT_LEFT;
+  productionPanel.verticalAlignment = Control.VERTICAL_ALIGNMENT_BOTTOM;
+  productionPanel.leftInPixels = 196;
+  productionPanel.topInPixels = -16;
   productionPanel.isVisible = false;
   ui.addControl(productionPanel);
 
@@ -2392,7 +1832,7 @@ export function createStrategicScene(engine: Engine, onLaunchMission?: () => voi
   productionOuterStack.paddingTop = "10px";
   productionPanel.addControl(productionOuterStack);
 
-  const productionTitle = new TextBlock("productionTitle", "Production Queue");
+  const productionTitle = new TextBlock("productionTitle", "File de construction");
   productionTitle.color = "#9fd0ff";
   productionTitle.fontSize = 14;
   productionTitle.height = "20px";
@@ -2457,97 +1897,18 @@ export function createStrategicScene(engine: Engine, onLaunchMission?: () => voi
   // home planet's civilization has advanced through every prior age, discovering
   // new raw materials (Alloys, from the Bronze Age on) along the way.
   // ---------------------------------------------------------------------
-  interface Era {
-    name: string;
-    cost: { minerals: number; energy?: number; alloys?: number; tools?: number };
-    durationMs: number;
-    discoversAlloys?: boolean;
-    /** These later eras aren't just researched — they're earned by actually conquering your system. */
-    requiredOwnedPlanets?: number;
-    /** Real infrastructure you must have actually built on the Town Center, not just resources banked. */
-    requiredBuildings?: Array<{ id: string; level: number }>;
-  }
-
-  /** Index into ERAS at which Space Age (and colonist ships) is complete — fixed regardless of
-   * how many further empire-accomplishment eras get appended after it. */
-  const SPACE_AGE_ERA_INDEX = 4;
-
-  const ERAS: Era[] = [
-    {
-      name: "Bronze Age",
-      cost: { minerals: 150, tools: 20 },
-      durationMs: 10000,
-      discoversAlloys: true,
-      requiredBuildings: [{ id: "farm", level: 1 }],
-    },
-    {
-      name: "Industrial Age",
-      cost: { minerals: 320, alloys: 40, tools: 60 },
-      durationMs: 14000,
-      requiredBuildings: [
-        { id: "factory", level: 1 },
-        { id: "warehouse", level: 1 },
-      ],
-    },
-    {
-      name: "Aviation Age",
-      cost: { minerals: 480, alloys: 90, energy: 120, tools: 110 },
-      durationMs: 18000,
-      requiredBuildings: [{ id: "powerplant", level: 2 }], // Coal Plant tier
-    },
-    {
-      name: "Space Age",
-      cost: { minerals: 650, alloys: 160, energy: 220, tools: 180 },
-      durationMs: 24000,
-      requiredBuildings: [
-        { id: "powerplant", level: 4 }, // Nuclear Plant tier
-        { id: "factory", level: 3 }, // Giga Factory tier
-      ],
-    },
-    // Beyond here, progress is framed as empire accomplishments — conquering your own system —
-    // rather than pure research, so each one also demands you've actually colonized enough of it.
-    {
-      name: "Colonial Era",
-      cost: { minerals: 400, alloys: 120, tools: 90 },
-      durationMs: 20000,
-      requiredOwnedPlanets: 5,
-      requiredBuildings: [{ id: "warehouse", level: 3 }], // Mega Warehouse tier
-    },
-    {
-      name: "Galactic Dominion",
-      cost: { minerals: 700, alloys: 240, tools: 160, energy: 180 },
-      durationMs: 28000,
-      requiredOwnedPlanets: 15,
-    },
-    {
-      name: "Intergalactic Empire",
-      cost: { minerals: 1000, alloys: 380, tools: 260, energy: 300 },
-      durationMs: 36000,
-      requiredOwnedPlanets: 30,
-    },
-  ];
-  const CURRENT_ERA_NAMES = ["Stone Age", ...ERAS.map((e) => e.name)];
-  // index into CURRENT_ERA_NAMES; ERAS[currentEraIndex] is the next one to research
+  // index into ERA_NAMES; ERAS[currentEraIndex] is the next one to research
   let currentEraIndex = savedData?.currentEraIndex ?? 0;
 
   function isSpaceProgramUnlocked(): boolean {
     return currentEraIndex >= SPACE_AGE_ERA_INDEX;
   }
 
-  /** Ship kinds unlock progressively across the era roadmap instead of all at once at Space Age —
-   * Cargo logistics fits the Industrial Age, Combat/Radar the Aviation Age (military aircraft era),
-   * and only the actual colonization ship waits for Space Age. */
-  const SHIP_UNLOCK_ERA_INDEX: Record<ShipKind, number> = {
-    cargo: 2, // current era becomes "Industrial Age" once currentEraIndex reaches 2
-    combat: 3, // "Aviation Age"
-    radar: 3, // "Aviation Age"
-    transport: SPACE_AGE_ERA_INDEX, // "Space Age" (4)
-  };
   function isShipUnlocked(kind: ShipKind): boolean {
     return currentEraIndex >= SHIP_UNLOCK_ERA_INDEX[kind];
   }
   function shipUnlockEraName(kind: ShipKind): string {
-    return CURRENT_ERA_NAMES[SHIP_UNLOCK_ERA_INDEX[kind]] ?? "Space Age";
+    return ERA_NAMES[SHIP_UNLOCK_ERA_INDEX[kind]];
   }
 
   function tryAdvanceEra() {
@@ -2555,7 +1916,7 @@ export function createStrategicScene(engine: Engine, onLaunchMission?: () => voi
     if (!nextEra) return;
     if (productionQueue.some((item) => item.buildingId === "era-advance")) return;
     if (nextEra.requiredOwnedPlanets && ownedPlanetsCount < nextEra.requiredOwnedPlanets) {
-      console.log(`${nextEra.name} requires ${nextEra.requiredOwnedPlanets} owned planets (have ${ownedPlanetsCount}).`);
+      notify(`${nextEra.name} : il faut ${nextEra.requiredOwnedPlanets} planètes (vous en avez ${ownedPlanetsCount}).`);
       return;
     }
     const missingBuilding = (nextEra.requiredBuildings ?? []).find((req) => {
@@ -2563,13 +1924,13 @@ export function createStrategicScene(engine: Engine, onLaunchMission?: () => voi
       return !b || b.level < req.level;
     });
     if (missingBuilding) {
-      console.log(`${nextEra.name} requires ${missingBuilding.id} at level ${missingBuilding.level}.`);
+      notify(`${nextEra.name} : ${buildingName(missingBuilding.id)} niveau ${missingBuilding.level} requis.`);
       return;
     }
     if (!spendFrom(homeTarget.storage, nextEra.cost)) return;
     refreshHud();
     queueProduction(
-      `Research: ${nextEra.name}`,
+      `Recherche : ${nextEra.name}`,
       nextEra.durationMs,
       () => {
         currentEraIndex++;
@@ -2584,14 +1945,9 @@ export function createStrategicScene(engine: Engine, onLaunchMission?: () => voi
     if (currentDevelopTarget === homeTarget) rebuildDevelopRows();
   }
 
-  function buildingCost(b: PlanetBuilding): number {
-    return Math.round(b.baseCost * Math.pow(b.costGrowth, b.level));
-  }
-
-  // The first level of any building just needs raw minerals — proper equipment is only
-  // needed to push it further, which is where mined Tools come in.
-  function buildingToolsCost(b: PlanetBuilding): number {
-    return b.level >= 1 ? 5 + b.level * 3 : 0;
+  function buildingName(id: string): string {
+    const found = homeTarget.buildings.find((b) => b.id === id);
+    return found ? found.name : id;
   }
 
   function upgradeBuilding(target: DevelopTarget, b: PlanetBuilding) {
@@ -2601,7 +1957,7 @@ export function createStrategicScene(engine: Engine, onLaunchMission?: () => voi
     refreshHud();
     const durationMs = BUILDING_BASE_DURATION_MS + b.level * BUILDING_DURATION_PER_LEVEL_MS;
     queueProduction(
-      `${target.getLabel().replace("Develop: ", "")}: ${b.name} → Lv.${b.level + 1}`,
+      `${target.getName()} : ${buildingDisplayName(b)} niv. ${b.level + 1}`,
       durationMs,
       () => {
         b.level++;
@@ -2616,7 +1972,7 @@ export function createStrategicScene(engine: Engine, onLaunchMission?: () => voi
         }
         refreshHud();
         if (currentDevelopTarget === target) refreshDevelopPanel();
-        notify(`${target.getLabel().replace("Develop: ", "")}: ${b.name} upgraded to Lv.${b.level}`);
+        notify(`${target.getName()} : ${buildingDisplayName(b)} passe au niveau ${b.level}.`);
         playSfx("build");
         stats.buildingsUpgraded++;
       },
@@ -2625,44 +1981,20 @@ export function createStrategicScene(engine: Engine, onLaunchMission?: () => voi
     if (currentDevelopTarget === target) refreshDevelopPanel();
   }
 
-  const PASSIVE_TICK_MS = 2000;
   const passiveIntervalId = window.setInterval(() => {
     for (const target of allDevelopTargets) {
-      const extractor = target.buildings.find((b) => b.id === "extractor")!;
-      const generator = target.buildings.find((b) => b.id === "generator")!;
-      const factory = target.buildings.find((b) => b.id === "factory");
-      const powerplant = target.buildings.find((b) => b.id === "powerplant");
-      const farm = target.buildings.find((b) => b.id === "farm");
-
-      // Specialization bonuses rolled at colonization — Home is always "balanced" (all 1x).
-      const miningMult = target.specialization === "mining" ? 1.5 : 1;
-      const energyMult = target.specialization === "energy" ? 1.5 : 1;
-      const toolsMult = target.specialization === "industrial" ? 1.5 : 1;
-      const growthMult = target.specialization === "agricultural" ? 1.5 : 1;
-
       if (target.population < target.populationCap) {
-        target.growthProgress += POPULATION_GROWTH_PER_TICK * (1 + (farm?.level ?? 0) * 0.4) * growthMult;
+        const growthMult = target.specialization === "agricultural" ? 1.5 : 1;
+        target.growthProgress += POPULATION_GROWTH_PER_TICK * (1 + buildingLevel(target.buildings, "farm") * 0.4) * growthMult;
         const gained = Math.floor(target.growthProgress);
         if (gained > 0) {
           target.population = Math.min(target.populationCap, target.population + gained);
           target.growthProgress -= gained;
         }
       }
-
-      if (extractor.level > 0) depositTo(target.storage, "minerals", Math.ceil(extractor.level * 4 * miningMult), target.capacity);
-      if (generator.level > 0) depositTo(target.storage, "energy", Math.ceil(generator.level * 3 * energyMult), target.capacity);
-      if (powerplant && powerplant.level > 0) {
-        depositTo(target.storage, "energy", Math.ceil(powerplant.level * 5 * energyMult), target.capacity);
-      }
-      if (alloysDiscovered && extractor.level > 0) {
-        depositTo(target.storage, "alloys", Math.ceil(extractor.level * 1.5 * miningMult), target.capacity);
-      }
-      // A slow baseline trickle so you're never fully dependent on finding a Tools-yielding
-      // resource node nearby — claiming one is still the faster way to stock up. Factory levels
-      // multiply this (and effectively claimed nodes too, since both feed the same stockpile).
-      if (extractor.level > 0) {
-        const factoryMultiplier = 1 + (factory?.level ?? 0) * 0.5;
-        depositTo(target.storage, "tools", Math.max(1, Math.ceil(extractor.level * 0.8 * factoryMultiplier * toolsMult)), target.capacity);
+      const output = computeProduction(target.buildings, target.specialization, alloysDiscovered);
+      for (const resource of ["minerals", "energy", "alloys", "tools"] as const) {
+        if (output[resource] > 0) depositTo(target.storage, resource, output[resource], target.capacity);
       }
     }
     // Claimed resource nodes yield passively — no unit needs to sit there mining them.
@@ -2710,7 +2042,7 @@ export function createStrategicScene(engine: Engine, onLaunchMission?: () => voi
   developPortrait.heightInPixels = 44;
   developHeaderRow.addControl(developPortrait);
 
-  const developTitle = new TextBlock("developTitle", homeTarget.getLabel());
+  const developTitle = new TextBlock("developTitle", homeTarget.getName());
   developTitle.color = "white";
   developTitle.fontSize = 18;
   developTitle.width = "320px";
@@ -2737,21 +2069,6 @@ export function createStrategicScene(engine: Engine, onLaunchMission?: () => voi
   rateText.textHorizontalAlignment = Control.HORIZONTAL_ALIGNMENT_LEFT;
   developStack.addControl(rateText);
 
-  /** Mirrors the passive-tick math exactly, so the displayed rate is never out of sync with it. */
-  function computeProductionRates(target: DevelopTarget) {
-    const extractor = target.buildings.find((b) => b.id === "extractor")!;
-    const generator = target.buildings.find((b) => b.id === "generator")!;
-    const factory = target.buildings.find((b) => b.id === "factory");
-    const powerplant = target.buildings.find((b) => b.id === "powerplant");
-    const minerals = extractor.level > 0 ? extractor.level * 4 : 0;
-    const energy =
-      (generator.level > 0 ? generator.level * 3 : 0) + (powerplant && powerplant.level > 0 ? powerplant.level * 5 : 0);
-    const alloys = alloysDiscovered && extractor.level > 0 ? Math.ceil(extractor.level * 1.5) : 0;
-    const factoryMultiplier = 1 + (factory?.level ?? 0) * 0.5;
-    const tools = extractor.level > 0 ? Math.max(1, Math.ceil(extractor.level * 0.8 * factoryMultiplier)) : 0;
-    return { minerals, energy, alloys, tools };
-  }
-
   // Transfer row — only shown for colonized planets. Resources no longer teleport instantly:
   // this dispatches the nearest idle Cargo Ship to physically fly the run.
   const transferRow = new StackPanel("transferRow");
@@ -2764,7 +2081,7 @@ export function createStrategicScene(engine: Engine, onLaunchMission?: () => voi
   const TRANSFER_RESOURCES: Array<keyof PlanetStorage> = ["minerals", "energy", "tools", "alloys"];
   let transferResourceIndex = 0;
 
-  const transferCycleButton = Button.CreateSimpleButton("transferCycleButton", "Minerals");
+  const transferCycleButton = Button.CreateSimpleButton("transferCycleButton", "Minerais");
   transferCycleButton.width = "100px";
   transferCycleButton.height = "28px";
   transferCycleButton.fontSize = 11;
@@ -2777,7 +2094,7 @@ export function createStrategicScene(engine: Engine, onLaunchMission?: () => voi
   });
   transferRow.addControl(transferCycleButton);
 
-  const transferInButton = Button.CreateSimpleButton("transferInButton", `⇦ Cargo Ship`);
+  const transferInButton = Button.CreateSimpleButton("transferInButton", "⇦ Faire venir");
   transferInButton.width = "130px";
   transferInButton.height = "28px";
   transferInButton.fontSize = 11;
@@ -2791,7 +2108,7 @@ export function createStrategicScene(engine: Engine, onLaunchMission?: () => voi
   });
   transferRow.addControl(transferInButton);
 
-  const transferOutButton = Button.CreateSimpleButton("transferOutButton", `Cargo Ship ⇨`);
+  const transferOutButton = Button.CreateSimpleButton("transferOutButton", "Envoyer ⇨");
   transferOutButton.width = "130px";
   transferOutButton.height = "28px";
   transferOutButton.fontSize = 11;
@@ -2808,7 +2125,7 @@ export function createStrategicScene(engine: Engine, onLaunchMission?: () => voi
   function refreshTransferRow() {
     const resource = TRANSFER_RESOURCES[transferResourceIndex];
     if (transferCycleButton.textBlock) {
-      transferCycleButton.textBlock.text = resource.charAt(0).toUpperCase() + resource.slice(1);
+      transferCycleButton.textBlock.text = RESOURCE_LABELS[resource].charAt(0).toUpperCase() + RESOURCE_LABELS[resource].slice(1);
     }
   }
 
@@ -2828,7 +2145,7 @@ export function createStrategicScene(engine: Engine, onLaunchMission?: () => voi
   renameInput.fontSize = 13;
   renameRow.addControl(renameInput);
 
-  const renameButton = Button.CreateSimpleButton("renameButton", "Rename");
+  const renameButton = Button.CreateSimpleButton("renameButton", "Renommer");
   renameButton.width = "90px";
   renameButton.height = "32px";
   renameButton.fontSize = 12;
@@ -2839,7 +2156,7 @@ export function createStrategicScene(engine: Engine, onLaunchMission?: () => voi
     const newName = renameInput.text.trim();
     if (newName && currentDevelopTarget.rename) {
       currentDevelopTarget.rename(newName);
-      developTitle.text = currentDevelopTarget.getLabel();
+      developTitle.text = currentDevelopTarget.getName();
     }
   });
   renameRow.addControl(renameButton);
@@ -2860,6 +2177,13 @@ export function createStrategicScene(engine: Engine, onLaunchMission?: () => voi
   colonyIntegrityText.textHorizontalAlignment = Control.HORIZONTAL_ALIGNMENT_LEFT;
   developStack.addControl(colonyIntegrityText);
 
+  const defenseText = new TextBlock("defenseText", "");
+  defenseText.color = "#9fe0c0";
+  defenseText.fontSize = 11;
+  defenseText.height = "16px";
+  defenseText.textHorizontalAlignment = Control.HORIZONTAL_ALIGNMENT_LEFT;
+  developStack.addControl(defenseText);
+
   // Era section lives outside the scroll area entirely — it's short, home-only, and multi-line
   // cost text would otherwise get clipped by the ScrollViewer's fixed viewport.
   const eraSectionStack = new StackPanel("eraSectionStack");
@@ -2878,7 +2202,7 @@ export function createStrategicScene(engine: Engine, onLaunchMission?: () => voi
 
   const developRowsScroll = new ScrollViewer("developRowsScroll");
   developRowsScroll.width = "380px";
-  developRowsScroll.height = "260px";
+  developRowsScroll.height = "220px";
   developRowsScroll.thickness = 1;
   developRowsScroll.color = "#2a3a52";
   developRowsScroll.barSize = 10;
@@ -2893,25 +2217,38 @@ export function createStrategicScene(engine: Engine, onLaunchMission?: () => voi
   developRowsStack.width = "370px";
   developRowsScroll.addControl(developRowsStack);
 
-  // Bridges to the on-foot TPS phase (MissionScene) — saves the current game, then hands off to
-  // main.ts's scene switch. Rewards get applied back to Home's storage via
-  // applyMissionRewardToSave() once the mission ends and control returns here.
-  const launchMissionButton = Button.CreateSimpleButton("launchMissionButton", "Launch Mission");
-  launchMissionButton.width = "360px";
-  launchMissionButton.height = "36px";
-  launchMissionButton.fontSize = 13;
-  launchMissionButton.color = "white";
-  launchMissionButton.background = "#4a2a7a";
-  launchMissionButton.cornerRadius = 5;
+  // Hands off to the on-foot phase; the reward is applied to the save when the mission ends.
+  const launchMissionButton = createButton(
+    "launchMissionButton",
+    "Lancer une mission",
+    { width: 360, height: 36, background: "#4a2a7a" },
+    () => {
+      if (!onLaunchMission || missionCooldownRemaining(missionReadyAt, Date.now()) > 0) return;
+      // Set before saving, so reloading mid-mission doesn't skip the cooldown.
+      missionReadyAt = Date.now() + MISSION_COOLDOWN_MS;
+      saveGame();
+      onLaunchMission({
+        planetName: currentDevelopTarget.getName(),
+        specialization: currentDevelopTarget.specialization,
+        eraIndex: currentEraIndex,
+      });
+    }
+  );
   launchMissionButton.isVisible = Boolean(onLaunchMission);
-  launchMissionButton.onPointerUpObservable.add(() => {
-    if (!onLaunchMission) return;
-    saveGame();
-    onLaunchMission();
-  });
   developStack.addControl(launchMissionButton);
 
-  const closeButton = Button.CreateSimpleButton("developCloseButton", "Close");
+  function refreshMissionButton() {
+    const remaining = missionCooldownRemaining(missionReadyAt, Date.now());
+    launchMissionButton.background = remaining > 0 ? "#3a3a3a" : "#4a2a7a";
+    if (launchMissionButton.textBlock) {
+      launchMissionButton.textBlock.text = remaining > 0 ? `Prochaine mission dans ${formatMs(remaining)}` : "Lancer une mission";
+    }
+  }
+  const missionTimerId = window.setInterval(() => {
+    if (developPanel.isVisible) refreshMissionButton();
+  }, 1000);
+
+  const closeButton = Button.CreateSimpleButton("developCloseButton", "Fermer");
   closeButton.width = "100px";
   closeButton.height = "32px";
   closeButton.fontSize = 13;
@@ -2937,7 +2274,7 @@ export function createStrategicScene(engine: Engine, onLaunchMission?: () => voi
     const shipKey = `${target.key}:ship-${def.kind}`;
     if (productionQueue.some((item) => item.buildingId === shipKey)) return; // one ship of this kind at a time per planet
     if (target.population < CREW_PER_SHIP) {
-      console.log(`Not enough citizens at ${target.getLabel()} to crew a ${def.label}.`);
+      notify(`Pas assez de citoyens à ${target.getName()} pour un équipage.`);
       return;
     }
     if (!spendFrom(target.storage, def.cost)) return;
@@ -2945,7 +2282,7 @@ export function createStrategicScene(engine: Engine, onLaunchMission?: () => voi
     refreshHud();
     if (currentDevelopTarget === target) refreshDevelopPanel();
     queueProduction(
-      `${target.getLabel().replace("Develop: ", "")}: ${def.label}`,
+      `${target.getName()} : ${def.label}`,
       def.buildMs,
       () => {
         const origin = target.mapPosition;
@@ -2954,7 +2291,7 @@ export function createStrategicScene(engine: Engine, onLaunchMission?: () => voi
         else if (def.kind === "combat") spawnCombatShip(origin);
         else if (def.kind === "radar") spawnRadarShip(origin);
         if (currentDevelopTarget === target) refreshDevelopPanel();
-        notify(`${def.label} built at ${target.getLabel().replace("Develop: ", "")}`);
+        notify(`${def.label} construit à ${target.getName()}.`);
         playSfx("build");
         stats.shipsBuilt++;
       },
@@ -2965,29 +2302,37 @@ export function createStrategicScene(engine: Engine, onLaunchMission?: () => voi
   function refreshDevelopPanel() {
     const s = currentDevelopTarget.storage;
     storageText.text =
-      `Stock (cap ${currentDevelopTarget.capacity}): ` +
-      `Min ${Math.floor(s.minerals)} · Nrg ${Math.floor(s.energy)} · Tools ${Math.floor(s.tools)}` +
-      (alloysDiscovered ? ` · Alloys ${Math.floor(s.alloys)}` : "") +
-      ` · Citizens ${Math.floor(currentDevelopTarget.population)}/${currentDevelopTarget.populationCap}`;
+      `Stock (max ${currentDevelopTarget.capacity}) : ` +
+      `min. ${Math.floor(s.minerals)} · énergie ${Math.floor(s.energy)} · outils ${Math.floor(s.tools)}` +
+      (alloysDiscovered ? ` · alliages ${Math.floor(s.alloys)}` : "") +
+      ` · citoyens ${Math.floor(currentDevelopTarget.population)}/${currentDevelopTarget.populationCap}`;
     if (currentDevelopTarget !== homeTarget) {
-      colonyIntegrityText.text = `Colony Integrity: ${Math.round(currentDevelopTarget.integrity)}/${COLONY_INTEGRITY_MAX}`;
+      const grace = currentDevelopTarget.graceMs > 0 ? ` (répit ${formatMs(currentDevelopTarget.graceMs)})` : "";
+      colonyIntegrityText.text = `Intégrité : ${Math.round(currentDevelopTarget.integrity)}/${COLONY_INTEGRITY_MAX}${grace}`;
     }
+    const defended = currentDevelopTarget.buildings;
+    defenseText.text =
+      `Défenses : tir ${buildingLevel(defended, "flak") * FLAK_POWER_PER_LEVEL}` +
+      ` · bouclier ${buildingLevel(defended, "shield") * SHIELD_ABSORB_PER_LEVEL}` +
+      ` · mines -${buildingLevel(defended, "minefield") * MINEFIELD_REDUCTION_PER_LEVEL}` +
+      ` · missiles ${buildingLevel(defended, "missileBattery") * MISSILE_DAMAGE_PER_LEVEL}`;
+    refreshMissionButton();
 
-    const rates = computeProductionRates(currentDevelopTarget);
+    const rates = computeProduction(currentDevelopTarget.buildings, currentDevelopTarget.specialization, alloysDiscovered);
     const tickSeconds = PASSIVE_TICK_MS / 1000;
     rateText.text =
-      `+${rates.minerals}/${tickSeconds}s min · +${rates.energy}/${tickSeconds}s nrg · +${rates.tools}/${tickSeconds}s tools` +
-      (alloysDiscovered ? ` · +${rates.alloys}/${tickSeconds}s alloys` : "");
+      `Toutes les ${tickSeconds} s : +${rates.minerals} min. · +${rates.energy} énergie · +${rates.tools} outils` +
+      (alloysDiscovered ? ` · +${rates.alloys} alliages` : "");
 
     buildingRows.forEach(({ b, tile, nameText, levelText, costText }) => {
       nameText.text = buildingDisplayName(b);
-      levelText.text = `Lv. ${b.level}`;
+      levelText.text = `Niv. ${b.level}`;
       const buildingKey = `${currentDevelopTarget.key}:${b.id}`;
       const inProgress = productionQueue.some((item) => item.buildingId === buildingKey);
       const cost = buildingCost(b);
       const toolsCost = buildingToolsCost(b);
       const canAfford = canAffordFrom(s, { minerals: cost, tools: toolsCost });
-      costText.text = toolsCost > 0 ? `${cost}·${toolsCost}t` : `${cost}`;
+      costText.text = toolsCost > 0 ? `${cost}·${toolsCost} o.` : `${cost}`;
       const buildingState = inProgress ? "inProgress" : canAfford ? "ok" : "no";
       tile.background = affordColor("bg", buildingState);
       tile.color = affordColor("border", buildingState);
@@ -2995,7 +2340,7 @@ export function createStrategicScene(engine: Engine, onLaunchMission?: () => voi
 
     shipyardRows.forEach(({ def, tile, costText }) => {
       if (!isShipUnlocked(def.kind)) {
-        costText.text = `Locked — unlocks at ${shipUnlockEraName(def.kind)}`;
+        costText.text = `Débloqué à : ${shipUnlockEraName(def.kind)}`;
         tile.background = "#1c1f28";
         tile.color = "#444c5c";
         return;
@@ -3004,12 +2349,7 @@ export function createStrategicScene(engine: Engine, onLaunchMission?: () => voi
       const inProgress = productionQueue.some((item) => item.buildingId === shipKey);
       const hasCrew = currentDevelopTarget.population >= CREW_PER_SHIP;
       const canAfford = hasCrew && canAffordFrom(s, def.cost);
-      const costParts: string[] = [];
-      if (def.cost.minerals) costParts.push(`${def.cost.minerals} min`);
-      if (def.cost.energy) costParts.push(`${def.cost.energy} nrg`);
-      if (def.cost.alloys) costParts.push(`${def.cost.alloys} alloys`);
-      if (def.cost.tools) costParts.push(`${def.cost.tools} tools`);
-      costText.text = `${costParts.join(" · ")} · ${CREW_PER_SHIP} crew`;
+      costText.text = `${formatCost(def.cost).join(" · ")} · ${CREW_PER_SHIP} équipage`;
       const shipTileState = inProgress ? "inProgress" : canAfford ? "ok" : "no";
       tile.background = affordColor("bg", shipTileState);
       tile.color = affordColor("border", shipTileState);
@@ -3019,7 +2359,7 @@ export function createStrategicScene(engine: Engine, onLaunchMission?: () => voi
   }
 
   function rebuildDevelopRows() {
-    developTitle.text = currentDevelopTarget.getLabel();
+    developTitle.text = currentDevelopTarget.getName();
     developPortrait.source =
       currentDevelopTarget === homeTarget
         ? PLANET_ICON
@@ -3028,7 +2368,7 @@ export function createStrategicScene(engine: Engine, onLaunchMission?: () => voi
     specializationText.isVisible = currentDevelopTarget !== homeTarget;
     if (specializationText.isVisible) {
       const info = SPECIALIZATION_INFO[currentDevelopTarget.specialization];
-      specializationText.text = `${info.label} — ${info.bonus}`;
+      specializationText.text = `${info.label} : ${info.bonus}`;
     }
     colonyIntegrityText.isVisible = currentDevelopTarget !== homeTarget;
     renameInput.text = "";
@@ -3047,7 +2387,7 @@ export function createStrategicScene(engine: Engine, onLaunchMission?: () => voi
       eraRow.width = "380px";
       eraRow.spacing = 4;
 
-      const eraNameText = new TextBlock("eraNameText", `Era: ${CURRENT_ERA_NAMES[currentEraIndex]}`);
+      const eraNameText = new TextBlock("eraNameText", `Ère : ${ERA_NAMES[currentEraIndex]}`);
       eraNameText.color = "#9fd0ff";
       eraNameText.fontSize = 14;
       eraNameText.height = "20px";
@@ -3056,18 +2396,7 @@ export function createStrategicScene(engine: Engine, onLaunchMission?: () => voi
 
       const nextEra = ERAS[currentEraIndex];
       if (nextEra) {
-        const costParts: string[] = [];
-        if (nextEra.cost.minerals) costParts.push(`${nextEra.cost.minerals} min`);
-        if (nextEra.cost.energy) costParts.push(`${nextEra.cost.energy} energy`);
-        if (nextEra.cost.alloys) costParts.push(`${nextEra.cost.alloys} alloys`);
-        if (nextEra.cost.tools) costParts.push(`${nextEra.cost.tools} tools`);
-        if (nextEra.requiredOwnedPlanets) {
-          costParts.push(`${ownedPlanetsCount}/${nextEra.requiredOwnedPlanets} planets owned`);
-        }
-        (nextEra.requiredBuildings ?? []).forEach((req) => {
-          const b = homeTarget.buildings.find((bb) => bb.id === req.id);
-          costParts.push(`${req.id} Lv.${b?.level ?? 0}/${req.level}`);
-        });
+        const costParts = eraRequirements(nextEra);
 
         const eraAdvanceRow = new StackPanel("eraAdvanceRow");
         eraAdvanceRow.isVertical = false;
@@ -3075,8 +2404,8 @@ export function createStrategicScene(engine: Engine, onLaunchMission?: () => voi
         eraAdvanceRow.height = "36px";
         eraAdvanceRow.spacing = 8;
 
-        const eraButton = Button.CreateSimpleButton("eraAdvanceButton", `Research ${nextEra.name}`);
-        eraButton.width = "180px";
+        const eraButton = Button.CreateSimpleButton("eraAdvanceButton", "Rechercher");
+        eraButton.width = "130px";
         eraButton.height = "32px";
         eraButton.fontSize = 12;
         eraButton.color = "white";
@@ -3096,7 +2425,7 @@ export function createStrategicScene(engine: Engine, onLaunchMission?: () => voi
         eraAdvanceRow.addControl(eraButton);
         eraRow.addControl(eraAdvanceRow);
 
-        const eraCostText = new TextBlock("eraCostText", eraInProgress ? "Researching…" : `Cost: ${costParts.join(", ")}`);
+        const eraCostText = new TextBlock("eraCostText", eraInProgress ? `Recherche en cours : ${nextEra.name}` : `${nextEra.name} : ${costParts.join(", ")}`);
         eraCostText.color = "#cfd8e6";
         eraCostText.fontSize = 11;
         eraCostText.width = "380px";
@@ -3105,7 +2434,7 @@ export function createStrategicScene(engine: Engine, onLaunchMission?: () => voi
         eraCostText.textHorizontalAlignment = Control.HORIZONTAL_ALIGNMENT_LEFT;
         eraRow.addControl(eraCostText);
       } else {
-        const doneText = new TextBlock("eraDoneText", "Intergalactic Empire achieved — your civilization's story here is complete.");
+        const doneText = new TextBlock("eraDoneText", "Empire intergalactique atteint : votre histoire est complète.");
         doneText.color = "#8fe08f";
         doneText.fontSize = 12;
         doneText.height = "18px";
@@ -3159,7 +2488,7 @@ export function createStrategicScene(engine: Engine, onLaunchMission?: () => voi
       nameText.textHorizontalAlignment = Control.HORIZONTAL_ALIGNMENT_CENTER;
       tileStack.addControl(nameText);
 
-      const levelText = new TextBlock(`tileLevel-${tileKey}`, `Lv. ${b.level}`);
+      const levelText = new TextBlock(`tileLevel-${tileKey}`, `Niv. ${b.level}`);
       levelText.color = "#9fd0ff";
       levelText.fontSize = 11;
       levelText.height = "14px";
@@ -3183,7 +2512,7 @@ export function createStrategicScene(engine: Engine, onLaunchMission?: () => voi
     // at which era, instead of hiding the whole section until Space Age.
     shipyardSectionStack.isVisible = true;
     {
-      const shipyardHeader = new TextBlock("shipyardHeader", "Shipyard");
+      const shipyardHeader = new TextBlock("shipyardHeader", "Chantier spatial");
       shipyardHeader.color = "#9fd0ff";
       shipyardHeader.fontSize = 13;
       shipyardHeader.height = "20px";
@@ -3246,6 +2575,15 @@ export function createStrategicScene(engine: Engine, onLaunchMission?: () => voi
     refreshDevelopPanel();
   }
 
+  function eraRequirements(era: (typeof ERAS)[number]): string[] {
+    const parts = formatCost(era.cost);
+    if (era.requiredOwnedPlanets) parts.push(`${ownedPlanetsCount}/${era.requiredOwnedPlanets} planètes`);
+    (era.requiredBuildings ?? []).forEach((req) => {
+      parts.push(`${buildingName(req.id)} ${buildingLevel(homeTarget.buildings, req.id)}/${req.level}`);
+    });
+    return parts;
+  }
+
   function openDevelopmentPanel(target: DevelopTarget) {
     currentDevelopTarget = target;
     developPanel.isVisible = true;
@@ -3265,7 +2603,7 @@ export function createStrategicScene(engine: Engine, onLaunchMission?: () => voi
   // ---------------------------------------------------------------------
   // GUI: action buttons
   // ---------------------------------------------------------------------
-  const colonizeButton = Button.CreateSimpleButton("colonizePlanetButton", "Colonize Planet");
+  const colonizeButton = Button.CreateSimpleButton("colonizePlanetButton", "Coloniser");
   colonizeButton.width = "220px";
   colonizeButton.height = "48px";
   colonizeButton.color = "white";
@@ -3283,71 +2621,45 @@ export function createStrategicScene(engine: Engine, onLaunchMission?: () => voi
   colonizeButton.isVisible = false;
   ui.addControl(colonizeButton);
 
-  // Click-based zoom, as a guaranteed fallback for scroll-wheel/trackpad gestures that don't
-  // fire a native "wheel" event reliably on every device.
-  const zoomOutButton = Button.CreateSimpleButton("zoomOutButton", "Zoom −");
-  zoomOutButton.width = "80px";
-  zoomOutButton.height = "36px";
-  zoomOutButton.fontSize = 13;
-  zoomOutButton.color = "white";
-  zoomOutButton.background = "#3a4a66";
-  zoomOutButton.cornerRadius = 6;
-  zoomOutButton.thickness = 1;
-  zoomOutButton.horizontalAlignment = Control.HORIZONTAL_ALIGNMENT_RIGHT;
-  zoomOutButton.verticalAlignment = Control.VERTICAL_ALIGNMENT_TOP;
-  zoomOutButton.leftInPixels = -106;
-  zoomOutButton.topInPixels = 116;
-  zoomOutButton.onPointerUpObservable.add(() => {
-    const newScale = Math.max(dynamicMinZoom, mapRoot.scaleX / 1.2);
-    mapRoot.scaleX = newScale;
-    mapRoot.scaleY = newScale;
-    applyZoomCounterScale(newScale);
+  const changeZoom = (scale: number) => {
+    mapRoot.scaleX = scale;
+    mapRoot.scaleY = scale;
+    applyZoomCounterScale(scale);
     revealVisibleBodies();
-  });
-  ui.addControl(zoomOutButton);
+  };
 
-  const zoomInButton = Button.CreateSimpleButton("zoomInButton", "Zoom +");
-  zoomInButton.width = "80px";
-  zoomInButton.height = "36px";
-  zoomInButton.fontSize = 13;
-  zoomInButton.color = "white";
-  zoomInButton.background = "#3a4a66";
-  zoomInButton.cornerRadius = 6;
-  zoomInButton.thickness = 1;
-  zoomInButton.horizontalAlignment = Control.HORIZONTAL_ALIGNMENT_RIGHT;
-  zoomInButton.verticalAlignment = Control.VERTICAL_ALIGNMENT_TOP;
-  zoomInButton.leftInPixels = -16;
-  zoomInButton.topInPixels = 116;
-  zoomInButton.onPointerUpObservable.add(() => {
-    const newScale = Math.min(MAX_ZOOM, mapRoot.scaleX * 1.2);
-    mapRoot.scaleX = newScale;
-    mapRoot.scaleY = newScale;
-    applyZoomCounterScale(newScale);
-    revealVisibleBodies();
-  });
-  ui.addControl(zoomInButton);
+  // One column, laid out by the StackPanel: adding a button can never overlap another.
+  const sidebar = new StackPanel("sidebar");
+  sidebar.widthInPixels = 170;
+  sidebar.spacing = 6;
+  sidebar.horizontalAlignment = Control.HORIZONTAL_ALIGNMENT_RIGHT;
+  sidebar.verticalAlignment = Control.VERTICAL_ALIGNMENT_TOP;
+  sidebar.leftInPixels = -16;
+  sidebar.topInPixels = 76;
+  ui.addControl(sidebar);
+  const addSidebarButton = (name: string, label: string, onClick: () => void, background?: string) => {
+    const button = createButton(name, label, { width: 170, height: 32, background }, onClick);
+    sidebar.addControl(button);
+    return button;
+  };
 
-  const fitViewButton = Button.CreateSimpleButton("fitViewButton", "Fit Whole System");
-  fitViewButton.width = "170px";
-  fitViewButton.height = "36px";
-  fitViewButton.fontSize = 13;
-  fitViewButton.color = "white";
-  fitViewButton.background = "#3a4a66";
-  fitViewButton.cornerRadius = 6;
-  fitViewButton.thickness = 1;
-  fitViewButton.horizontalAlignment = Control.HORIZONTAL_ALIGNMENT_RIGHT;
-  fitViewButton.verticalAlignment = Control.VERTICAL_ALIGNMENT_TOP;
-  fitViewButton.leftInPixels = -16;
-  fitViewButton.topInPixels = 160;
-  fitViewButton.onPointerUpObservable.add(() => {
+  const zoomRow = new StackPanel("zoomRow");
+  zoomRow.isVertical = false;
+  zoomRow.heightInPixels = 32;
+  zoomRow.spacing = 6;
+  sidebar.addControl(zoomRow);
+  zoomRow.addControl(
+    createButton("zoomOutButton", "Zoom −", { width: 82, height: 32 }, () => changeZoom(Math.max(dynamicMinZoom, mapRoot.scaleX / 1.2)))
+  );
+  zoomRow.addControl(
+    createButton("zoomInButton", "Zoom +", { width: 82, height: 32 }, () => changeZoom(Math.min(MAX_ZOOM, mapRoot.scaleX * 1.2)))
+  );
+  addSidebarButton("fitViewButton", "Vue d'ensemble", () => {
     mapRoot.leftInPixels = 0;
     mapRoot.topInPixels = 0;
-    mapRoot.scaleX = dynamicMinZoom;
-    mapRoot.scaleY = dynamicMinZoom;
-    applyZoomCounterScale(dynamicMinZoom);
+    changeZoom(dynamicMinZoom);
     revealAllBodies();
   });
-  ui.addControl(fitViewButton);
 
   // ---------------------------------------------------------------------
   // Planet List: a guaranteed way to see and reach every one of the system's
@@ -3359,37 +2671,13 @@ export function createStrategicScene(engine: Engine, onLaunchMission?: () => voi
     mapRoot.topInPixels = -pos.z * BASE_SCALE * mapRoot.scaleY;
   }
 
-  const planetListPanel = new Rectangle("planetListPanel");
-  planetListPanel.width = "300px";
-  planetListPanel.height = "420px";
-  planetListPanel.cornerRadius = 10;
-  planetListPanel.thickness = 1;
-  planetListPanel.color = "#3a4a66";
-  planetListPanel.background = "#0a0e18";
-  planetListPanel.horizontalAlignment = Control.HORIZONTAL_ALIGNMENT_LEFT;
-  planetListPanel.verticalAlignment = Control.VERTICAL_ALIGNMENT_TOP;
-  planetListPanel.leftInPixels = 16;
-  planetListPanel.topInPixels = 80;
-  planetListPanel.isVisible = false;
-  ui.addControl(planetListPanel);
-
-  const planetListOuter = new StackPanel("planetListOuter");
-  planetListOuter.isVertical = true;
-  planetListOuter.spacing = 8;
-  planetListOuter.paddingTop = "10px";
-  planetListPanel.addControl(planetListOuter);
-
-  const planetListTitle = new TextBlock("planetListTitle", "Discovered Bodies");
-  planetListTitle.color = "white";
-  planetListTitle.fontSize = 16;
-  planetListTitle.height = "22px";
-  planetListOuter.addControl(planetListTitle);
+  const planetList = createSidePanel(ui, "planetListPanel", "Astres découverts", 440);
 
   const planetListScroll = new ScrollViewer("planetListScroll");
   planetListScroll.width = "280px";
-  planetListScroll.height = "350px";
+  planetListScroll.height = "360px";
   planetListScroll.thickness = 0;
-  planetListOuter.addControl(planetListScroll);
+  planetList.body.addControl(planetListScroll);
 
   const planetListStack = new StackPanel("planetListStack");
   planetListStack.isVertical = true;
@@ -3399,7 +2687,7 @@ export function createStrategicScene(engine: Engine, onLaunchMission?: () => voi
 
   function rebuildPlanetListRows() {
     planetListStack.clearControls();
-    planetListTitle.text = `Discovered Bodies (${discoveredCount}/${solarSystem.length})`;
+    planetList.titleText.text = `Astres découverts (${discoveredCount}/${solarSystem.length})`;
     solarSystem.forEach((body, i) => {
       if (!discovered[i]) return;
       const row = Button.CreateSimpleButton(`planetListRow-${body.name}`, "");
@@ -3426,71 +2714,8 @@ export function createStrategicScene(engine: Engine, onLaunchMission?: () => voi
     });
   }
 
-  const planetListCloseButton = Button.CreateSimpleButton("planetListCloseButton", "Close");
-  planetListCloseButton.width = "100px";
-  planetListCloseButton.height = "30px";
-  planetListCloseButton.fontSize = 13;
-  planetListCloseButton.color = "white";
-  planetListCloseButton.background = "#7a2a2a";
-  planetListCloseButton.cornerRadius = 5;
-  planetListCloseButton.onPointerUpObservable.add(() => {
-    planetListPanel.isVisible = false;
-  });
-  planetListOuter.addControl(planetListCloseButton);
-
-  const planetListButton = Button.CreateSimpleButton("planetListButton", "Planet List");
-  planetListButton.width = "170px";
-  planetListButton.height = "36px";
-  planetListButton.fontSize = 13;
-  planetListButton.color = "white";
-  planetListButton.background = "#3a4a66";
-  planetListButton.cornerRadius = 6;
-  planetListButton.thickness = 1;
-  planetListButton.horizontalAlignment = Control.HORIZONTAL_ALIGNMENT_RIGHT;
-  planetListButton.verticalAlignment = Control.VERTICAL_ALIGNMENT_TOP;
-  planetListButton.leftInPixels = -16;
-  planetListButton.topInPixels = 204;
-  planetListButton.onPointerUpObservable.add(() => {
-    planetListPanel.isVisible = !planetListPanel.isVisible;
-    if (planetListPanel.isVisible) rebuildPlanetListRows();
-  });
-  ui.addControl(planetListButton);
-
-  // ---------------------------------------------------------------------
-  // Tech Tree: the full civilization roadmap at a glance, not just "what's next".
-  // ---------------------------------------------------------------------
-  const techTreePanel = new Rectangle("techTreePanel");
-  techTreePanel.width = "300px";
-  // Generous height: era rows now also append which ships unlock at that era (see
-  // shipUnlockSuffix), making some rows long enough to wrap to a second line.
-  techTreePanel.height = "420px";
-  techTreePanel.cornerRadius = 10;
-  techTreePanel.thickness = 1;
-  techTreePanel.color = "#3a4a66";
-  techTreePanel.background = "#0a0e18";
-  techTreePanel.horizontalAlignment = Control.HORIZONTAL_ALIGNMENT_LEFT;
-  techTreePanel.verticalAlignment = Control.VERTICAL_ALIGNMENT_TOP;
-  techTreePanel.leftInPixels = 16;
-  techTreePanel.topInPixels = 80;
-  techTreePanel.isVisible = false;
-  ui.addControl(techTreePanel);
-
-  const techTreeStack = new StackPanel("techTreeStack");
-  techTreeStack.isVertical = true;
-  techTreeStack.spacing = 8;
-  techTreeStack.paddingTop = "10px";
-  techTreePanel.addControl(techTreeStack);
-
-  const techTreeTitle = new TextBlock("techTreeTitle", "Civilization Roadmap");
-  techTreeTitle.color = "white";
-  techTreeTitle.fontSize = 16;
-  techTreeTitle.height = "22px";
-  techTreeStack.addControl(techTreeTitle);
-
-  const techTreeRowsStack = new StackPanel("techTreeRowsStack");
-  techTreeRowsStack.isVertical = true;
-  techTreeRowsStack.spacing = 6;
-  techTreeStack.addControl(techTreeRowsStack);
+  const techTree = createSidePanel(ui, "techTreePanel", "Feuille de route", 440);
+  const techTreeRowsStack = techTree.body;
 
   function rebuildTechTreeRows() {
     techTreeRowsStack.clearControls();
@@ -3510,388 +2735,55 @@ export function createStrategicScene(engine: Engine, onLaunchMission?: () => voi
     // relevant era row here, inline, instead of as extra rows the fixed-height panel can't fit.
     function shipUnlockSuffix(idx: number): string {
       const unlocked = SHIP_DEFS.filter((d) => SHIP_UNLOCK_ERA_INDEX[d.kind] === idx + 1);
-      return unlocked.length > 0 ? ` [unlocks ${unlocked.map((d) => d.label).join(", ")}]` : "";
+      return unlocked.length > 0 ? ` [débloque ${unlocked.map((d) => d.label).join(", ")}]` : "";
     }
 
-    addRow("✓ Stone Age", "#8fe08f");
+    addRow(`✓ ${ERA_NAMES[0]}`, "#8fe08f");
     ERAS.forEach((era, idx) => {
       if (idx < currentEraIndex) {
         addRow(`✓ ${era.name}${shipUnlockSuffix(idx)}`, "#8fe08f");
       } else if (idx === currentEraIndex) {
-        const costParts: string[] = [];
-        if (era.cost.minerals) costParts.push(`${era.cost.minerals} min`);
-        if (era.cost.energy) costParts.push(`${era.cost.energy} nrg`);
-        if (era.cost.alloys) costParts.push(`${era.cost.alloys} alloys`);
-        if (era.cost.tools) costParts.push(`${era.cost.tools} tools`);
-        if (era.requiredOwnedPlanets) costParts.push(`${ownedPlanetsCount}/${era.requiredOwnedPlanets} planets`);
-        (era.requiredBuildings ?? []).forEach((req) => {
-          const b = homeTarget.buildings.find((bb) => bb.id === req.id);
-          costParts.push(`${req.id} Lv.${b?.level ?? 0}/${req.level}`);
-        });
-        addRow(`▶ ${era.name} — ${costParts.join(", ")}${shipUnlockSuffix(idx)}`, "#ffd98a");
+        addRow(`▶ ${era.name} : ${eraRequirements(era).join(", ")}${shipUnlockSuffix(idx)}`, "#ffd98a");
       } else {
         addRow(`🔒 ${era.name}${shipUnlockSuffix(idx)}`, "#6a7488");
       }
     });
   }
 
-  const techTreeCloseButton = Button.CreateSimpleButton("techTreeCloseButton", "Close");
-  techTreeCloseButton.width = "100px";
-  techTreeCloseButton.height = "30px";
-  techTreeCloseButton.fontSize = 13;
-  techTreeCloseButton.color = "white";
-  techTreeCloseButton.background = "#7a2a2a";
-  techTreeCloseButton.cornerRadius = 5;
-  techTreeCloseButton.onPointerUpObservable.add(() => {
-    techTreePanel.isVisible = false;
-  });
-  techTreeStack.addControl(techTreeCloseButton);
-
-  const techTreeButton = Button.CreateSimpleButton("techTreeButton", "Tech Tree");
-  techTreeButton.width = "170px";
-  techTreeButton.height = "36px";
-  techTreeButton.fontSize = 13;
-  techTreeButton.color = "white";
-  techTreeButton.background = "#3a4a66";
-  techTreeButton.cornerRadius = 6;
-  techTreeButton.thickness = 1;
-  techTreeButton.horizontalAlignment = Control.HORIZONTAL_ALIGNMENT_RIGHT;
-  techTreeButton.verticalAlignment = Control.VERTICAL_ALIGNMENT_TOP;
-  techTreeButton.leftInPixels = -16;
-  techTreeButton.topInPixels = 248;
-  techTreeButton.onPointerUpObservable.add(() => {
-    techTreePanel.isVisible = !techTreePanel.isVisible;
-    if (techTreePanel.isVisible) rebuildTechTreeRows();
-  });
-  ui.addControl(techTreeButton);
-
-  // ---------------------------------------------------------------------
-  // GUI: settings panel — audio, performance mode, accessibility, hotkey reference.
-  // No live-browser testing is possible in this environment, so each control here only
-  // touches isolated, easily-verified state (volume numbers, a hardware scaling level, a
-  // color-string flag) rather than anything that could silently break click/hit-testing math.
-  // ---------------------------------------------------------------------
-  const settingsPanel = new Rectangle("settingsPanel");
-  settingsPanel.width = "300px";
-  settingsPanel.height = "520px";
-  settingsPanel.cornerRadius = 10;
-  settingsPanel.thickness = 1;
-  settingsPanel.color = "#3a4a66";
-  settingsPanel.background = "#0a0e18";
-  settingsPanel.horizontalAlignment = Control.HORIZONTAL_ALIGNMENT_LEFT;
-  settingsPanel.verticalAlignment = Control.VERTICAL_ALIGNMENT_TOP;
-  settingsPanel.leftInPixels = 16;
-  settingsPanel.topInPixels = 80;
-  settingsPanel.isVisible = false;
-  ui.addControl(settingsPanel);
-
-  const settingsStack = new StackPanel("settingsStack");
-  settingsStack.isVertical = true;
-  settingsStack.spacing = 10;
-  settingsStack.paddingTop = "10px";
-  settingsPanel.addControl(settingsStack);
-
-  const settingsTitle = new TextBlock("settingsTitle", "Settings");
-  settingsTitle.color = "white";
-  settingsTitle.fontSize = 16;
-  settingsTitle.height = "22px";
-  settingsStack.addControl(settingsTitle);
-
-  function addSettingsLabel(text: string) {
-    const label = new TextBlock(`settingsLabel-${text}`, text);
-    label.color = "#9fd0ff";
-    label.fontSize = 12;
-    label.height = "16px";
-    label.textHorizontalAlignment = Control.HORIZONTAL_ALIGNMENT_LEFT;
-    settingsStack.addControl(label);
-  }
-
-  function addSettingsToggleButton(initialLabel: () => string, onClick: () => string): Button {
-    const button = Button.CreateSimpleButton(`settingsToggle-${Math.random()}`, initialLabel());
-    button.width = "260px";
-    button.height = "32px";
-    button.fontSize = 13;
-    button.color = "white";
-    button.background = "#2a4a66";
-    button.cornerRadius = 5;
-    button.onPointerUpObservable.add(() => {
-      playSfx("click");
-      if (button.textBlock) button.textBlock.text = onClick();
-    });
-    settingsStack.addControl(button);
-    return button;
-  }
-
-  // --- Audio ---
-  addSettingsLabel("Audio");
-  const volumeRow = new StackPanel("volumeRow");
-  volumeRow.isVertical = false;
-  volumeRow.height = "28px";
-  volumeRow.spacing = 8;
-  settingsStack.addControl(volumeRow);
-
-  const volumeSlider = new Slider("volumeSlider");
-  volumeSlider.width = "190px";
-  volumeSlider.height = "18px";
-  volumeSlider.minimum = 0;
-  volumeSlider.maximum = 1;
-  volumeSlider.value = getMasterVolume();
-  volumeSlider.color = "#3a7a4a";
-  volumeSlider.background = "#1c2330";
-  volumeRow.addControl(volumeSlider);
-
-  const volumeValueText = new TextBlock("volumeValueText", `${Math.round(getMasterVolume() * 100)}%`);
-  volumeValueText.color = "white";
-  volumeValueText.fontSize = 12;
-  volumeValueText.width = "50px";
-  volumeRow.addControl(volumeValueText);
-
-  volumeSlider.onValueChangedObservable.add((value) => {
-    setMasterVolume(value);
-    volumeValueText.text = `${Math.round(value * 100)}%`;
-  });
-
-  addSettingsToggleButton(
-    () => (isMuted() ? "Unmute" : "Mute"),
-    () => {
-      setMuted(!isMuted());
-      if (!isMuted()) playSfx("click");
-      return isMuted() ? "Unmute" : "Mute";
-    }
-  );
-
-  // --- Performance ---
-  addSettingsLabel("Performance");
-  let lowPerformanceMode = false;
-  addSettingsToggleButton(
-    () => "Performance Mode: Normal",
-    () => {
-      lowPerformanceMode = !lowPerformanceMode;
-      engine.setHardwareScalingLevel(lowPerformanceMode ? 1.6 : 1);
-      return `Performance Mode: ${lowPerformanceMode ? "Low" : "Normal"}`;
-    }
-  );
-
-  let showFps = false;
-  const fpsText = new TextBlock("fpsText", "");
-  fpsText.color = "#8fe08f";
-  fpsText.fontSize = 12;
-  fpsText.height = "16px";
-  fpsText.textHorizontalAlignment = Control.HORIZONTAL_ALIGNMENT_LEFT;
-  fpsText.isVisible = false;
-  fpsText.horizontalAlignment = Control.HORIZONTAL_ALIGNMENT_LEFT;
-  fpsText.verticalAlignment = Control.VERTICAL_ALIGNMENT_TOP;
-  fpsText.leftInPixels = 20;
-  fpsText.topInPixels = 76;
-  fpsText.widthInPixels = 90;
-  ui.addControl(fpsText);
-  let fpsAccumulatorMs = 0;
-  scene.onBeforeRenderObservable.add(() => {
-    if (!showFps) return;
-    fpsAccumulatorMs += scene.getEngine().getDeltaTime();
-    if (fpsAccumulatorMs >= 500) {
-      fpsAccumulatorMs = 0;
-      fpsText.text = `${Math.round(engine.getFps())} FPS`;
-    }
-  });
-  addSettingsToggleButton(
-    () => "Show FPS: Off",
-    () => {
-      showFps = !showFps;
-      fpsText.isVisible = showFps;
-      return `Show FPS: ${showFps ? "On" : "Off"}`;
-    }
-  );
-
-  // --- Accessibility ---
-  addSettingsLabel("Accessibility");
-  addSettingsToggleButton(
-    () => `Colorblind Palette: ${colorblindMode ? "On" : "Off"}`,
-    () => {
+  journalView = createJournalPanel(ui, journal);
+  const statsView = createStatsPanel(ui, stats);
+  const settings = createSettingsPanel(ui, engine, scene, {
+    get: () => colorblindMode,
+    toggle: () => {
       colorblindMode = !colorblindMode;
       localStorage.setItem("orbitalConquest.accessibility.colorblind", colorblindMode ? "1" : "0");
       refreshDevelopPanel();
-      return `Colorblind Palette: ${colorblindMode ? "On" : "Off"}`;
-    }
-  );
-
-  // --- Hotkeys reference ---
-  addSettingsLabel("Hotkeys");
-  const hotkeysText = new TextBlock(
-    "hotkeysText",
-    "Arrows: pan map · C: select Combat fleet · R: select Radar fleet\nEsc: close panels · T: Tech Tree · G: Settings\nShift-click a planet: queue it as a rally waypoint"
-  );
-  hotkeysText.color = "#c9d6e8";
-  hotkeysText.fontSize = 11;
-  hotkeysText.textWrapping = true;
-  hotkeysText.height = "56px";
-  hotkeysText.textHorizontalAlignment = Control.HORIZONTAL_ALIGNMENT_LEFT;
-  settingsStack.addControl(hotkeysText);
-
-  const settingsCloseButton = Button.CreateSimpleButton("settingsCloseButton", "Close");
-  settingsCloseButton.width = "100px";
-  settingsCloseButton.height = "30px";
-  settingsCloseButton.fontSize = 13;
-  settingsCloseButton.color = "white";
-  settingsCloseButton.background = "#7a2a2a";
-  settingsCloseButton.cornerRadius = 5;
-  settingsCloseButton.onPointerUpObservable.add(() => {
-    settingsPanel.isVisible = false;
+    },
   });
-  settingsStack.addControl(settingsCloseButton);
 
-  const settingsButton = Button.CreateSimpleButton("settingsButton", "Settings");
-  settingsButton.width = "170px";
-  settingsButton.height = "36px";
-  settingsButton.fontSize = 13;
-  settingsButton.color = "white";
-  settingsButton.background = "#3a4a66";
-  settingsButton.cornerRadius = 6;
-  settingsButton.thickness = 1;
-  settingsButton.horizontalAlignment = Control.HORIZONTAL_ALIGNMENT_RIGHT;
-  settingsButton.verticalAlignment = Control.VERTICAL_ALIGNMENT_TOP;
-  settingsButton.leftInPixels = -16;
-  settingsButton.topInPixels = 490;
-  settingsButton.onPointerUpObservable.add(() => {
-    settingsPanel.isVisible = !settingsPanel.isVisible;
-  });
-  ui.addControl(settingsButton);
-
-  // ---------------------------------------------------------------------
-  // GUI: stats / achievements panel — a historical counter readout, since nothing
-  // elsewhere in the UI tracks totals across the whole game (only current levels/stock).
-  // ---------------------------------------------------------------------
-  const statsPanel = new Rectangle("statsPanel");
-  statsPanel.width = "300px";
-  statsPanel.height = "320px";
-  statsPanel.cornerRadius = 10;
-  statsPanel.thickness = 1;
-  statsPanel.color = "#3a4a66";
-  statsPanel.background = "#0a0e18";
-  statsPanel.horizontalAlignment = Control.HORIZONTAL_ALIGNMENT_LEFT;
-  statsPanel.verticalAlignment = Control.VERTICAL_ALIGNMENT_TOP;
-  statsPanel.leftInPixels = 16;
-  statsPanel.topInPixels = 80;
-  statsPanel.isVisible = false;
-  ui.addControl(statsPanel);
-
-  const statsStack = new StackPanel("statsStack");
-  statsStack.isVertical = true;
-  statsStack.spacing = 8;
-  statsStack.paddingTop = "10px";
-  statsPanel.addControl(statsStack);
-
-  const statsTitle = new TextBlock("statsTitle", "Empire Record");
-  statsTitle.color = "white";
-  statsTitle.fontSize = 16;
-  statsTitle.height = "22px";
-  statsStack.addControl(statsTitle);
-
-  const statsRowsStack = new StackPanel("statsRowsStack");
-  statsRowsStack.isVertical = true;
-  statsRowsStack.spacing = 5;
-  statsStack.addControl(statsRowsStack);
-
-  function rebuildStatsRows() {
-    statsRowsStack.clearControls();
-    const rows: Array<[string, number]> = [
-      ["Resource nodes claimed", stats.nodesClaimed],
-      ["Planets colonized", stats.planetsColonized],
-      ["Ships built", stats.shipsBuilt],
-      ["Buildings upgraded", stats.buildingsUpgraded],
-      ["Eras completed", stats.erasCompleted],
-      ["Raids repelled", stats.raidsRepelled],
-      ["Raids that dealt damage", stats.raidsTakenDamage],
-      ["Enemy bases destroyed", stats.aiBasesDestroyed],
-    ];
-    rows.forEach(([label, value]) => {
-      const row = new TextBlock(`statsRow-${label}`, `${label}: ${value}`);
-      row.color = "#c9d6e8";
-      row.fontSize = 13;
-      row.height = "20px";
-      row.textHorizontalAlignment = Control.HORIZONTAL_ALIGNMENT_LEFT;
-      statsRowsStack.addControl(row);
-    });
+  // The left-docked panels share one spot, so opening one closes the others.
+  const sidePanels = [planetList.panel, techTree.panel, journalView.panel, statsView.panel, settings.panel];
+  function toggleSidePanel(panel: Rectangle, refresh?: () => void) {
+    const show = !panel.isVisible;
+    sidePanels.forEach((p) => (p.isVisible = false));
+    panel.isVisible = show;
+    if (show) refresh?.();
   }
 
-  const statsCloseButton = Button.CreateSimpleButton("statsCloseButton", "Close");
-  statsCloseButton.width = "100px";
-  statsCloseButton.height = "30px";
-  statsCloseButton.fontSize = 13;
-  statsCloseButton.color = "white";
-  statsCloseButton.background = "#7a2a2a";
-  statsCloseButton.cornerRadius = 5;
-  statsCloseButton.onPointerUpObservable.add(() => {
-    statsPanel.isVisible = false;
-  });
-  statsStack.addControl(statsCloseButton);
-
-  const statsButton = Button.CreateSimpleButton("statsButton", "Empire Record");
-  statsButton.width = "170px";
-  statsButton.height = "36px";
-  statsButton.fontSize = 13;
-  statsButton.color = "white";
-  statsButton.background = "#3a4a66";
-  statsButton.cornerRadius = 6;
-  statsButton.thickness = 1;
-  statsButton.horizontalAlignment = Control.HORIZONTAL_ALIGNMENT_RIGHT;
-  statsButton.verticalAlignment = Control.VERTICAL_ALIGNMENT_TOP;
-  statsButton.leftInPixels = -16;
-  statsButton.topInPixels = 534;
-  statsButton.onPointerUpObservable.add(() => {
-    statsPanel.isVisible = !statsPanel.isVisible;
-    if (statsPanel.isVisible) rebuildStatsRows();
-  });
-  ui.addControl(statsButton);
-
-  // ---------------------------------------------------------------------
-  // Victory: a real moment for reaching the end of the tech tree, not just a
-  // line of text tucked inside the Develop Planet panel.
-  // ---------------------------------------------------------------------
-  const victoryOverlay = new Rectangle("victoryOverlay");
-  victoryOverlay.width = "100%";
-  victoryOverlay.height = "100%";
-  victoryOverlay.thickness = 0;
-  victoryOverlay.background = "rgba(0, 0, 0, 0.82)";
-  victoryOverlay.isVisible = false;
-  ui.addControl(victoryOverlay);
-
-  const victoryStack = new StackPanel("victoryStack");
-  victoryStack.isVertical = true;
-  victoryStack.spacing = 16;
-  victoryOverlay.addControl(victoryStack);
-
-  const victoryTitle = new TextBlock("victoryTitle", "INTERGALACTIC EMPIRE");
-  victoryTitle.color = "#ffd98a";
-  victoryTitle.fontSize = 36;
-  victoryTitle.height = "50px";
-  victoryStack.addControl(victoryTitle);
-
-  const victorySubtitle = new TextBlock(
-    "victorySubtitle",
-    "Your civilization rose from Stone Age to conquer its entire system.\nThis is the story of an empire, told in full."
-  );
-  victorySubtitle.color = "white";
-  victorySubtitle.fontSize = 16;
-  victorySubtitle.height = "60px";
-  victorySubtitle.textWrapping = true;
-  victorySubtitle.resizeToFit = true;
-  victoryStack.addControl(victorySubtitle);
-
-  const victoryCloseButton = Button.CreateSimpleButton("victoryCloseButton", "Continue Playing");
-  victoryCloseButton.width = "220px";
-  victoryCloseButton.height = "48px";
-  victoryCloseButton.fontSize = 15;
-  victoryCloseButton.color = "white";
-  victoryCloseButton.background = "#2a6f3a";
-  victoryCloseButton.cornerRadius = 6;
-  victoryCloseButton.onPointerUpObservable.add(() => {
-    victoryOverlay.isVisible = false;
-  });
-  victoryStack.addControl(victoryCloseButton);
+  addSidebarButton("planetListButton", "Astres", () => toggleSidePanel(planetList.panel, rebuildPlanetListRows));
+  addSidebarButton("techTreeButton", "Technologies", () => toggleSidePanel(techTree.panel, rebuildTechTreeRows));
+  addSidebarButton("journalButton", "Journal", () => toggleSidePanel(journalView!.panel, journalView!.refresh));
+  addSidebarButton("statsButton", "Bilan", () => toggleSidePanel(statsView.panel, statsView.refresh));
+  addSidebarButton("settingsButton", "Réglages", () => toggleSidePanel(settings.panel));
 
   function showVictoryOverlay() {
-    victoryOverlay.isVisible = true;
+    showEndOfGame(ui, {
+      title: "EMPIRE INTERGALACTIQUE",
+      text: "De l'âge de pierre à la conquête de tout un système : votre civilisation a accompli son destin.",
+      color: "#ffd98a",
+      buttonLabel: "Continuer à jouer",
+      onClick: () => {},
+    });
   }
 
   // ---------------------------------------------------------------------
@@ -3931,6 +2823,7 @@ export function createStrategicScene(engine: Engine, onLaunchMission?: () => voi
         population: p.developTarget.population,
         populationCap: p.developTarget.populationCap,
         integrity: p.developTarget.integrity,
+        graceMs: p.developTarget.graceMs,
       })),
       mineables: Array.from(resourceNodeClaims.entries()).map(([index, entry]) => ({
         index,
@@ -3945,6 +2838,8 @@ export function createStrategicScene(engine: Engine, onLaunchMission?: () => voi
       homeIntegrity,
       stats,
       reinforcementSpawned,
+      journal,
+      missionReadyAt,
     };
   }
 
@@ -3976,6 +2871,7 @@ export function createStrategicScene(engine: Engine, onLaunchMission?: () => voi
         planet.developTarget.population = p.population ?? planet.developTarget.population;
         planet.developTarget.populationCap = p.populationCap ?? planet.developTarget.populationCap;
         planet.developTarget.integrity = p.integrity ?? planet.developTarget.integrity;
+        planet.developTarget.graceMs = p.graceMs ?? 0;
       }
     });
 
@@ -4034,69 +2930,30 @@ export function createStrategicScene(engine: Engine, onLaunchMission?: () => voi
   const AUTOSAVE_INTERVAL_MS = 30000;
   const autosaveIntervalId = window.setInterval(saveGame, AUTOSAVE_INTERVAL_MS);
 
-  const saveButton = Button.CreateSimpleButton("saveGameButton", "Save Game");
-  saveButton.width = "170px";
-  saveButton.height = "36px";
-  saveButton.fontSize = 13;
-  saveButton.color = "white";
-  saveButton.background = "#2a6f3a";
-  saveButton.cornerRadius = 6;
-  saveButton.thickness = 1;
-  saveButton.horizontalAlignment = Control.HORIZONTAL_ALIGNMENT_RIGHT;
-  saveButton.verticalAlignment = Control.VERTICAL_ALIGNMENT_TOP;
-  saveButton.leftInPixels = -16;
-  saveButton.topInPixels = 292;
   let saveFeedbackTimeout: number | null = null;
-  saveButton.onPointerUpObservable.add(() => {
-    saveGame();
-    if (saveButton.textBlock) {
-      saveButton.textBlock.text = "Saved!";
+  const saveButton: Button = addSidebarButton(
+    "saveGameButton",
+    "Sauvegarder",
+    () => {
+      saveGame();
+      if (!saveButton.textBlock) return;
+      saveButton.textBlock.text = "Sauvegardé !";
       if (saveFeedbackTimeout !== null) window.clearTimeout(saveFeedbackTimeout);
       saveFeedbackTimeout = window.setTimeout(() => {
-        if (saveButton.textBlock) saveButton.textBlock.text = "Save Game";
+        if (saveButton.textBlock) saveButton.textBlock.text = "Sauvegarder";
       }, 1200);
-    }
-  });
-  ui.addControl(saveButton);
+    },
+    "#2a6f3a"
+  );
+  addSidebarButton("newGameButton", "Nouvelle partie", restartGame, "#7a2a2a");
 
-  const newGameButton = Button.CreateSimpleButton("newGameButton", "New Game");
-  newGameButton.width = "170px";
-  newGameButton.height = "36px";
-  newGameButton.fontSize = 13;
-  newGameButton.color = "white";
-  newGameButton.background = "#7a2a2a";
-  newGameButton.cornerRadius = 6;
-  newGameButton.thickness = 1;
-  newGameButton.horizontalAlignment = Control.HORIZONTAL_ALIGNMENT_RIGHT;
-  newGameButton.verticalAlignment = Control.VERTICAL_ALIGNMENT_TOP;
-  newGameButton.leftInPixels = -16;
-  newGameButton.topInPixels = 336;
-  newGameButton.onPointerUpObservable.add(() => {
-    try {
-      window.localStorage.removeItem(SAVE_KEY);
-    } catch (err) {
-      console.warn("[SaveGame] Failed to clear save.", err);
-    }
-    window.location.reload();
-  });
-  ui.addControl(newGameButton);
-
-  // ---------------------------------------------------------------------
-  // GUI: manual save slots — separate from the autosave/"Save Game" slot above,
-  // so you can keep a few distinct checkpoints (e.g. before a risky colonization run).
-  // ---------------------------------------------------------------------
+  // Manual save slots, separate from the autosave slot above.
   const SAVE_SLOT_COUNT = 3;
   const slotKey = (slot: number) => `${SAVE_KEY}.slot${slot}`;
-
   const slotsPanel = new StackPanel("slotsPanel");
-  slotsPanel.isVertical = true;
   slotsPanel.spacing = 4;
-  slotsPanel.horizontalAlignment = Control.HORIZONTAL_ALIGNMENT_RIGHT;
-  slotsPanel.verticalAlignment = Control.VERTICAL_ALIGNMENT_TOP;
-  slotsPanel.leftInPixels = -16;
-  slotsPanel.topInPixels = 382;
-  slotsPanel.width = "170px";
-  ui.addControl(slotsPanel);
+  slotsPanel.widthInPixels = 170;
+  sidebar.addControl(slotsPanel);
 
   for (let slot = 1; slot <= SAVE_SLOT_COUNT; slot++) {
     const row = new StackPanel(`slotRow-${slot}`);
@@ -4105,7 +2962,7 @@ export function createStrategicScene(engine: Engine, onLaunchMission?: () => voi
     row.height = "30px";
     slotsPanel.addControl(row);
 
-    const saveSlotBtn = Button.CreateSimpleButton(`saveSlot-${slot}`, `Save ${slot}`);
+    const saveSlotBtn = Button.CreateSimpleButton(`saveSlot-${slot}`, `Sauver ${slot}`);
     saveSlotBtn.width = "83px";
     saveSlotBtn.height = "28px";
     saveSlotBtn.fontSize = 11;
@@ -4116,14 +2973,14 @@ export function createStrategicScene(engine: Engine, onLaunchMission?: () => voi
     saveSlotBtn.onPointerUpObservable.add(() => {
       try {
         window.localStorage.setItem(slotKey(slot), JSON.stringify(collectSaveData()));
-        notify(`Saved to slot ${slot}.`);
+        notify(`Partie enregistrée dans l'emplacement ${slot}.`);
       } catch (err) {
         console.warn("[SaveGame] Failed to save slot.", err);
       }
     });
     row.addControl(saveSlotBtn);
 
-    const loadSlotBtn = Button.CreateSimpleButton(`loadSlot-${slot}`, `Load ${slot}`);
+    const loadSlotBtn = Button.CreateSimpleButton(`loadSlot-${slot}`, `Charger ${slot}`);
     loadSlotBtn.width = "83px";
     loadSlotBtn.height = "28px";
     loadSlotBtn.fontSize = 11;
@@ -4134,7 +2991,7 @@ export function createStrategicScene(engine: Engine, onLaunchMission?: () => voi
     loadSlotBtn.onPointerUpObservable.add(() => {
       const raw = window.localStorage.getItem(slotKey(slot));
       if (!raw) {
-        notify(`Slot ${slot} is empty.`);
+        notify(`L'emplacement ${slot} est vide.`);
         return;
       }
       try {
@@ -4147,79 +3004,7 @@ export function createStrategicScene(engine: Engine, onLaunchMission?: () => voi
     row.addControl(loadSlotBtn);
   }
 
-  // ---------------------------------------------------------------------
-  // GUI: first-launch tutorial overlay — explains the basics once, then never again.
-  // ---------------------------------------------------------------------
-  const TUTORIAL_SEEN_KEY = "orbitalConquest.tutorialSeen";
-  if (!window.localStorage.getItem(TUTORIAL_SEEN_KEY)) {
-    const tutorialBackdrop = new Rectangle("tutorialBackdrop");
-    tutorialBackdrop.width = "100%";
-    tutorialBackdrop.height = "100%";
-    tutorialBackdrop.thickness = 0;
-    tutorialBackdrop.background = "rgba(0,0,0,0.65)";
-    tutorialBackdrop.isPointerBlocker = true;
-    ui.addControl(tutorialBackdrop);
-
-    const tutorialPanel = new Rectangle("tutorialPanel");
-    tutorialPanel.width = "480px";
-    tutorialPanel.height = "560px";
-    tutorialPanel.cornerRadius = 10;
-    tutorialPanel.thickness = 1;
-    tutorialPanel.color = "#3a4a66";
-    tutorialPanel.background = "#0a0e18";
-    tutorialPanel.horizontalAlignment = Control.HORIZONTAL_ALIGNMENT_CENTER;
-    tutorialPanel.verticalAlignment = Control.VERTICAL_ALIGNMENT_CENTER;
-    tutorialPanel.clipChildren = false;
-    tutorialPanel.clipContent = false;
-    tutorialBackdrop.addControl(tutorialPanel);
-
-    const tutorialStack = new StackPanel("tutorialStack");
-    tutorialStack.isVertical = true;
-    tutorialStack.spacing = 12;
-    tutorialStack.width = "432px";
-    tutorialStack.paddingTop = "20px";
-    tutorialPanel.addControl(tutorialStack);
-
-    const title = new TextBlock("tutorialTitle", "Welcome, Commander");
-    title.color = "#ffd98a";
-    title.fontSize = 22;
-    title.height = "34px";
-    tutorialStack.addControl(title);
-
-    const lines = [
-      "Click a mineable node (yellow/grey ring) to claim it — it yields resources passively from then on.",
-      "Build a Transport Ship, send it to a planet, then right-click that planet once the ship has arrived to colonize it.",
-      "Click a colonized planet to open its Develop panel: upgrade buildings and build ships from the Shipyard there.",
-      "Arrow keys pan the map; Zoom +/− and Fit Whole System control zoom; the minimap (bottom-left) jumps anywhere.",
-      "Cargo Ships move resources between planets via the Develop panel's transfer rows — transfers take real travel time.",
-    ];
-    lines.forEach((line, i) => {
-      const text = new TextBlock(`tutorialLine-${i}`, `• ${line}`);
-      text.color = "#c9d6e8";
-      text.fontSize = 14;
-      text.textWrapping = true;
-      text.height = "72px";
-      text.textHorizontalAlignment = Control.HORIZONTAL_ALIGNMENT_LEFT;
-      tutorialStack.addControl(text);
-    });
-
-    const dismissButton = Button.CreateSimpleButton("tutorialDismiss", "Got it!");
-    dismissButton.width = "140px";
-    dismissButton.height = "40px";
-    dismissButton.color = "white";
-    dismissButton.background = "#2a6f3a";
-    dismissButton.cornerRadius = 6;
-    dismissButton.thickness = 1;
-    dismissButton.onPointerUpObservable.add(() => {
-      try {
-        window.localStorage.setItem(TUTORIAL_SEEN_KEY, "1");
-      } catch (err) {
-        console.warn("[Tutorial] Failed to persist seen flag.", err);
-      }
-      tutorialBackdrop.dispose();
-    });
-    tutorialStack.addControl(dismissButton);
-  }
+  showTutorial(ui);
 
   return {
     scene,
@@ -4229,6 +3014,7 @@ export function createStrategicScene(engine: Engine, onLaunchMission?: () => voi
       window.clearInterval(aiIntervalId);
       if (randomEventTimeoutId !== null) window.clearTimeout(randomEventTimeoutId);
       window.clearInterval(autosaveIntervalId);
+      window.clearInterval(missionTimerId);
       if (saveFeedbackTimeout !== null) window.clearTimeout(saveFeedbackTimeout);
       notificationTimeouts.forEach((id) => window.clearTimeout(id));
       canvas.removeEventListener("contextmenu", onContextMenu);

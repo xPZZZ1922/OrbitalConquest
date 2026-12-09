@@ -9,6 +9,7 @@ import {
   GlowLayer,
   HemisphericLight,
   ImageProcessingConfiguration,
+  LinesMesh,
   Mesh,
   MeshBuilder,
   PBRMaterial,
@@ -23,20 +24,18 @@ import {
 } from "@babylonjs/core";
 import "@babylonjs/loaders/glTF";
 import { SkyMaterial } from "@babylonjs/materials";
-import { AdvancedDynamicTexture, TextBlock } from "@babylonjs/gui";
+import { AdvancedDynamicTexture, Button, Control, Rectangle, StackPanel, TextBlock } from "@babylonjs/gui";
 import type { IGameScene } from "../core/SceneManager";
-
-export interface MissionResult {
-  success: boolean;
-  mineralsReward: number;
-  energyReward: number;
-}
+import { playSfx } from "../core/AudioManager";
+import { MissionContext, MissionResult, planMission } from "./missions";
 
 interface Enemy {
   mesh: Mesh;
   health: number;
   maxHealth: number;
   lastAttackTimeMs: number;
+  healthBar: Rectangle;
+  healthFill: Rectangle;
 }
 
 const PLAYER_MAX_HEALTH = 100;
@@ -46,7 +45,6 @@ const ENEMY_CHASE_RADIUS = 15;
 const ENEMY_ATTACK_RADIUS = 2.5;
 const ENEMY_ATTACK_DAMAGE = 8;
 const ENEMY_ATTACK_INTERVAL_MS = 1000;
-const ENEMY_MAX_HEALTH = 30;
 const SHOT_DAMAGE = 15;
 const SHOT_RANGE = 100;
 const MOUSE_SENSITIVITY = 0.0025;
@@ -54,13 +52,18 @@ const CAMERA_DISTANCE_BEHIND = 7;
 const CAMERA_HEIGHT = 3.2;
 const MAX_PITCH = 1.2;
 const MIN_PITCH = -0.9;
+const START_PITCH = 0.2; // slightly downward, so the crosshair sits at enemy height
+const PICKUP_RADIUS = 1.6;
+const ARENA_HALF_SIZE = 38;
 
 const SPACE_KIT_ROOT = "/assets/space-kit/";
 
 export function createMissionScene(
   engine: Engine,
+  context: MissionContext,
   onMissionEnd: (result: MissionResult) => void
 ): IGameScene {
+  const plan = planMission(context);
   const scene = new Scene(engine);
   scene.clearColor = new Color4(0.03, 0.03, 0.07, 1);
 
@@ -104,7 +107,7 @@ export function createMissionScene(
   const groundDiffuseTex = new DynamicTexture("groundDiffuseTex", 256, scene, true);
   {
     const ctx = groundDiffuseTex.getContext();
-    ctx.fillStyle = "#7a5a3c";
+    ctx.fillStyle = plan.ground;
     ctx.fillRect(0, 0, 256, 256);
     for (let i = 0; i < 1400; i++) {
       const dark = Math.random() < 0.5;
@@ -241,7 +244,7 @@ export function createMissionScene(
 
   let playerHealth = PLAYER_MAX_HEALTH;
   let yaw = 0;
-  let pitch = 0;
+  let pitch = START_PITCH;
 
   // ---- Camera (manually driven third-person) ----
   const camera = new UniversalCamera("missionCamera", new Vector3(0, CAMERA_HEIGHT, -CAMERA_DISTANCE_BEHIND), scene);
@@ -288,8 +291,10 @@ export function createMissionScene(
     [0, 14],
     [-6, -9],
     [9, -6],
+    [13, 11],
   ];
-  const enemies: Enemy[] = enemyStartPositions.map(([x, z], i) => {
+  const ui = AdvancedDynamicTexture.CreateFullscreenUI("MissionHUD", true, scene);
+  const enemies: Enemy[] = enemyStartPositions.slice(0, plan.enemyCount).map(([x, z], i) => {
     const mesh = MeshBuilder.CreateCapsule(`enemy${i}`, { height: 2, radius: 0.5 }, scene);
     mesh.position.set(x, 1, z);
     mesh.material = enemyMat;
@@ -310,13 +315,43 @@ export function createMissionScene(
 
     shadowGenerator.addShadowCaster(mesh, true);
 
-    return { mesh, health: ENEMY_MAX_HEALTH, maxHealth: ENEMY_MAX_HEALTH, lastAttackTimeMs: 0 };
+    const healthBar = new Rectangle(`enemyBar${i}`);
+    healthBar.widthInPixels = 52;
+    healthBar.heightInPixels = 7;
+    healthBar.thickness = 1;
+    healthBar.color = "#000000";
+    healthBar.background = "#3a1414";
+    healthBar.isHitTestVisible = false;
+    ui.addControl(healthBar);
+    healthBar.linkWithMesh(mesh);
+    healthBar.linkOffsetY = -60;
+
+    const healthFill = new Rectangle(`enemyBarFill${i}`);
+    healthFill.width = 1;
+    healthFill.thickness = 0;
+    healthFill.background = "#ff6a3a";
+    healthFill.horizontalAlignment = Control.HORIZONTAL_ALIGNMENT_LEFT;
+    healthBar.addControl(healthFill);
+
+    return { mesh, health: plan.enemyHealth, maxHealth: plan.enemyHealth, lastAttackTimeMs: 0, healthBar, healthFill };
+  });
+
+  // ---- Objective pickups ----
+  const pickupMat = new StandardMaterial("pickupMat", scene);
+  pickupMat.emissiveColor = new Color3(1.0, 0.85, 0.2);
+  pickupMat.disableLighting = true;
+  const pickupSpots: Array<[number, number]> = [[0, 9], [-11, -3], [11, -9], [-4, 15]];
+  const pickups: Mesh[] = pickupSpots.slice(0, plan.collectCount).map(([x, z], i) => {
+    const crate = MeshBuilder.CreateBox(`pickup${i}`, { size: 0.8 }, scene);
+    crate.position.set(x, 0.8, z);
+    crate.material = pickupMat;
+    crate.isPickable = false;
+    return crate;
   });
 
   // ---- HUD ----
-  const ui = AdvancedDynamicTexture.CreateFullscreenUI("MissionHUD", true, scene);
   const healthText = new TextBlock("healthText");
-  healthText.text = `Health: ${playerHealth}`;
+  healthText.text = `Santé : ${playerHealth}`;
   healthText.color = "white";
   healthText.fontSize = 22;
   healthText.textHorizontalAlignment = 0; // left
@@ -330,84 +365,168 @@ export function createMissionScene(
   healthText.verticalAlignment = 0;
   ui.addControl(healthText);
 
-  const enemyCountText = new TextBlock("enemyCountText");
-  enemyCountText.color = "white";
-  enemyCountText.fontSize = 22;
-  enemyCountText.resizeToFit = true;
-  enemyCountText.horizontalAlignment = 0;
-  enemyCountText.verticalAlignment = 0;
-  enemyCountText.paddingLeft = "16px";
-  enemyCountText.paddingTop = "44px";
-  ui.addControl(enemyCountText);
+  const objectiveText = new TextBlock("objectiveText");
+  objectiveText.color = "#ffd98a";
+  objectiveText.fontSize = 18;
+  objectiveText.resizeToFit = true;
+  objectiveText.horizontalAlignment = 0;
+  objectiveText.verticalAlignment = 0;
+  objectiveText.paddingLeft = "16px";
+  objectiveText.paddingTop = "46px";
+  ui.addControl(objectiveText);
+
+  for (const [name, width, height] of [["crosshairH", 18, 2], ["crosshairV", 2, 18]] as const) {
+    const bar = new Rectangle(name);
+    bar.widthInPixels = width;
+    bar.heightInPixels = height;
+    bar.thickness = 0;
+    bar.background = "#ffffff";
+    bar.isHitTestVisible = false;
+    ui.addControl(bar);
+  }
 
   const centerMsg = new TextBlock("centerMsg");
   centerMsg.color = "white";
-  centerMsg.fontSize = 28;
-  centerMsg.text = "Click to engage pointer lock. WASD to move, mouse to look, click to shoot.";
+  centerMsg.fontSize = 22;
   centerMsg.textWrapping = true;
-  centerMsg.resizeToFit = false;
-  centerMsg.widthInPixels = 600;
-  centerMsg.heightInPixels = 80;
+  centerMsg.widthInPixels = 620;
+  centerMsg.heightInPixels = 150;
+  centerMsg.topInPixels = -110;
+  centerMsg.isHitTestVisible = false;
+  const controlsHelp = "ZQSD / WASD : se déplacer · souris : viser\nClic : tirer · Échap : pause";
+  centerMsg.text = `${context.planetName} : ${plan.briefing}\nCliquez pour commencer.\n${controlsHelp}`;
   ui.addControl(centerMsg);
 
   // ---- Input state ----
   const keys: Record<string, boolean> = {};
   let missionEnded = false;
-  let engaged = false; // enemies stay idle until the player's first click
+  let paused = true; // also true before the first click, so nothing attacks during the briefing
+  let wasLocked = false;
+  let survivedMs = 0;
+  let tracer: LinesMesh | null = null;
+  let tracerMs = 0;
 
-  function endMission(result: MissionResult) {
+  function pause() {
+    if (paused || missionEnded) return;
+    paused = true;
+    centerMsg.text = `PAUSE\nCliquez pour reprendre.\n${controlsHelp}`;
+    centerMsg.isVisible = true;
+  }
+
+  function showEndScreen(result: MissionResult) {
+    const backdrop = new Rectangle("endBackdrop");
+    backdrop.thickness = 0;
+    backdrop.background = "rgba(0,0,0,0.72)";
+    backdrop.isPointerBlocker = true;
+    ui.addControl(backdrop);
+
+    const stack = new StackPanel("endStack");
+    stack.spacing = 14;
+    backdrop.addControl(stack);
+
+    const addLine = (text: string, color: string, size: number) => {
+      const line = new TextBlock(`end-${size}`, text);
+      line.color = color;
+      line.fontSize = size;
+      line.height = `${size + 14}px`;
+      stack.addControl(line);
+    };
+    addLine(result.success ? "MISSION RÉUSSIE" : "MISSION ÉCHOUÉE", result.success ? "#4ae2a0" : "#e24a4a", 34);
+    const { minerals, energy, tools } = result.reward;
+    addLine(
+      result.success ? `Butin : +${minerals} minerais · +${energy} énergie · +${tools} outils` : "Aucun butin cette fois.",
+      "#c9d6e8",
+      18
+    );
+
+    const back = Button.CreateSimpleButton("endBackButton", "Retour à la carte");
+    back.width = "220px";
+    back.height = "46px";
+    back.color = "white";
+    back.background = "#2a4a6f";
+    back.cornerRadius = 6;
+    // Deferred: the caller disposes this scene, which must not happen while it is still in use.
+    back.onPointerUpObservable.addOnce(() => setTimeout(() => onMissionEnd(result), 0));
+    stack.addControl(back);
+  }
+
+  function endMission(success: boolean) {
     if (missionEnded) return;
     missionEnded = true;
-    // Deferred: the caller disposes this scene, which must not happen during its own render().
-    setTimeout(() => onMissionEnd(result), 0);
+    centerMsg.isVisible = false;
+    if (document.pointerLockElement === canvas) document.exitPointerLock();
+    playSfx(success ? "victory" : "defeat");
+    showEndScreen({ success, reward: success ? plan.reward : { minerals: 0, energy: 0, tools: 0 } });
   }
 
   const onKeyDown = (e: KeyboardEvent) => {
     keys[e.code] = true;
+    if (e.key === "Escape") pause();
   };
   const onKeyUp = (e: KeyboardEvent) => {
     keys[e.code] = false;
   };
 
   const onMouseMove = (e: MouseEvent) => {
-    if (document.pointerLockElement !== canvas) return;
+    if (paused || document.pointerLockElement !== canvas) return;
     yaw += e.movementX * MOUSE_SENSITIVITY;
-    pitch -= e.movementY * MOUSE_SENSITIVITY;
-    pitch = Scalar.Clamp(pitch, MIN_PITCH, MAX_PITCH);
+    pitch = Scalar.Clamp(pitch + e.movementY * MOUSE_SENSITIVITY, MIN_PITCH, MAX_PITCH);
   };
 
-  const onCanvasPointerDown = () => {
-    engaged = true;
+  function lockPointer() {
+    // Embedded browsers can refuse pointer lock; the mission stays playable without mouse look.
     if (document.pointerLockElement !== canvas) {
-      canvas.requestPointerLock();
+      Promise.resolve(canvas.requestPointerLock() as unknown).catch(() => {});
+    }
+  }
+
+  // pointerdown, not click: the click that pressed "Launch Mission" would otherwise land here.
+  const onCanvasPointerDown = () => {
+    if (missionEnded) return;
+    lockPointer();
+    if (paused) {
+      paused = false;
+      centerMsg.isVisible = false;
       return;
     }
     fireShot();
   };
 
+  // The browser swallows Escape while the pointer is locked, so losing the lock means "pause".
   const onPointerLockChange = () => {
     const locked = document.pointerLockElement === canvas;
-    centerMsg.isVisible = !locked;
+    if (wasLocked && !locked) pause();
+    wasLocked = locked;
   };
 
   window.addEventListener("keydown", onKeyDown);
   window.addEventListener("keyup", onKeyUp);
   window.addEventListener("mousemove", onMouseMove);
+  window.addEventListener("blur", pause);
   document.addEventListener("pointerlockchange", onPointerLockChange);
-  // pointerdown, not click: the click that pressed "Launch Mission" would otherwise land here.
   canvas.addEventListener("pointerdown", onCanvasPointerDown);
 
   function fireShot() {
     const ray = camera.getForwardRay(SHOT_RANGE);
     const pick = scene.pickWithRay(ray, (mesh) => enemies.some((en) => en.mesh === mesh));
-    if (pick?.hit && pick.pickedMesh) {
-      const enemy = enemies.find((en) => en.mesh === pick.pickedMesh);
-      if (enemy && enemy.health > 0) {
-        enemy.health -= SHOT_DAMAGE;
-        if (enemy.health <= 0) {
-          enemy.mesh.dispose();
-        }
-      }
+    const impact = pick?.pickedPoint ?? ray.origin.add(ray.direction.scale(30));
+
+    tracer?.dispose();
+    tracer = MeshBuilder.CreateLines("tracer", { points: [player.position.add(new Vector3(0, 0.6, 0)), impact] }, scene);
+    tracer.color = new Color3(0.4, 0.95, 1);
+    tracer.isPickable = false;
+    tracerMs = 90;
+    playSfx("click");
+
+    const enemy = enemies.find((en) => en.mesh === pick?.pickedMesh);
+    if (!enemy || enemy.health <= 0) return;
+    enemy.health -= SHOT_DAMAGE;
+    enemy.healthFill.width = Math.max(0, enemy.health / enemy.maxHealth);
+    if (enemy.health <= 0) {
+      enemy.healthBar.dispose();
+      enemy.mesh.dispose();
+    } else {
+      enemy.mesh.scaling.setAll(1.18); // eased back in the main loop as a hit flinch
     }
   }
 
@@ -418,6 +537,11 @@ export function createMissionScene(
     const dt = dtMs / 1000;
     const nowMs = performance.now();
 
+    if (tracer && (tracerMs -= dtMs) <= 0) {
+      tracer.dispose();
+      tracer = null;
+    }
+
     // Player facing
     player.rotation.y = yaw;
 
@@ -425,13 +549,16 @@ export function createMissionScene(
     const forward = new Vector3(Math.sin(yaw), 0, Math.cos(yaw));
     const right = new Vector3(Math.cos(yaw), 0, -Math.sin(yaw));
     const move = Vector3.Zero();
+    // e.code is the physical key, so KeyW/KeyA already mean Z/Q on an AZERTY keyboard.
     if (keys["KeyW"]) move.addInPlace(forward);
     if (keys["KeyS"]) move.subtractInPlace(forward);
     if (keys["KeyD"]) move.addInPlace(right);
     if (keys["KeyA"]) move.subtractInPlace(right);
-    if (move.lengthSquared() > 0) {
+    if (!paused && move.lengthSquared() > 0) {
       move.normalize();
       player.position.addInPlace(move.scale(PLAYER_MOVE_SPEED * dt));
+      player.position.x = Scalar.Clamp(player.position.x, -ARENA_HALF_SIZE, ARENA_HALF_SIZE);
+      player.position.z = Scalar.Clamp(player.position.z, -ARENA_HALF_SIZE, ARENA_HALF_SIZE);
     }
 
     // Camera follow (behind + above player, looking where yaw/pitch point)
@@ -445,14 +572,15 @@ export function createMissionScene(
 
     // Enemy AI
     for (const enemy of enemies) {
-      if (!engaged || enemy.mesh.isDisposed() || enemy.health <= 0) continue;
+      if (paused || enemy.mesh.isDisposed() || enemy.health <= 0) continue;
+      enemy.mesh.scaling.setAll(Scalar.Lerp(enemy.mesh.scaling.x, 1, Math.min(1, dt * 12)));
       const dist = Vector3.Distance(enemy.mesh.position, player.position);
       if (dist <= ENEMY_ATTACK_RADIUS) {
         if (nowMs - enemy.lastAttackTimeMs >= ENEMY_ATTACK_INTERVAL_MS) {
           enemy.lastAttackTimeMs = nowMs;
           playerHealth -= ENEMY_ATTACK_DAMAGE;
         }
-      } else if (dist <= ENEMY_CHASE_RADIUS) {
+      } else if (plan.objective === "survive" || dist <= ENEMY_CHASE_RADIUS) {
         const dir = player.position.subtract(enemy.mesh.position);
         dir.y = 0;
         dir.normalize();
@@ -461,19 +589,37 @@ export function createMissionScene(
       }
     }
 
-    // HUD update
-    healthText.text = `Health: ${Math.max(0, Math.ceil(playerHealth))}`;
-    const aliveCount = enemies.filter((en) => en.health > 0 && !en.mesh.isDisposed()).length;
-    enemyCountText.text = `Enemies remaining: ${aliveCount}`;
-
-    // Win / lose checks
-    if (playerHealth <= 0) {
-      endMission({ success: false, mineralsReward: 0, energyReward: 0 });
-      return;
+    if (!paused) {
+      survivedMs += dtMs;
+      for (const crate of pickups) {
+        if (crate.isDisposed()) continue;
+        crate.rotation.y += dt;
+        const flat = Math.hypot(crate.position.x - player.position.x, crate.position.z - player.position.z);
+        if (flat <= PICKUP_RADIUS) {
+          crate.dispose();
+          playSfx("claim");
+        }
+      }
     }
-    if (aliveCount === 0) {
-      endMission({ success: true, mineralsReward: 150, energyReward: 75 });
-      return;
+
+    healthText.text = `Santé : ${Math.max(0, Math.ceil(playerHealth))}`;
+    const aliveCount = enemies.filter((en) => en.health > 0).length;
+    const collected = pickups.filter((c) => c.isDisposed()).length;
+    const secondsLeft = Math.max(0, Math.ceil(plan.surviveSeconds - survivedMs / 1000));
+    objectiveText.text =
+      plan.objective === "eliminate"
+        ? `Ennemis restants : ${aliveCount}`
+        : plan.objective === "collect"
+          ? `Objectifs récupérés : ${collected}/${plan.collectCount}`
+          : `Évacuation dans ${secondsLeft} s`;
+
+    if (playerHealth <= 0) endMission(false);
+    else if (
+      (plan.objective === "eliminate" && aliveCount === 0) ||
+      (plan.objective === "collect" && collected === plan.collectCount) ||
+      (plan.objective === "survive" && secondsLeft === 0)
+    ) {
+      endMission(true);
     }
   });
 
@@ -483,6 +629,7 @@ export function createMissionScene(
       window.removeEventListener("keydown", onKeyDown);
       window.removeEventListener("keyup", onKeyUp);
       window.removeEventListener("mousemove", onMouseMove);
+      window.removeEventListener("blur", pause);
       document.removeEventListener("pointerlockchange", onPointerLockChange);
       canvas.removeEventListener("pointerdown", onCanvasPointerDown);
       if (document.pointerLockElement === canvas) {
