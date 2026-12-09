@@ -1,7 +1,7 @@
 import type { AdvancedDynamicTexture } from "@babylonjs/gui/2D/advancedDynamicTexture";
 import { Button } from "@babylonjs/gui/2D/controls/button";
 import { Control } from "@babylonjs/gui/2D/controls/control";
-import type { Rectangle } from "@babylonjs/gui/2D/controls/rectangle";
+import { Rectangle } from "@babylonjs/gui/2D/controls/rectangle";
 import { StackPanel } from "@babylonjs/gui/2D/controls/stackPanel";
 import { TextBlock } from "@babylonjs/gui/2D/controls/textBlock";
 import { createCard, createIcon, THEME, type IconName } from "../core/hudTheme";
@@ -30,6 +30,15 @@ function line(name: string, size: number, color: string, height: number): TextBl
 
 /** Centred resource pill: each stat shows its value, with a small detail line under it. */
 export function createTopBar(ui: AdvancedDynamicTexture) {
+  // A full-width band, so planets scrolling under the bar don't peek out around it.
+  const band = new Rectangle("topBand");
+  band.heightInPixels = 62;
+  band.thickness = 0;
+  band.background = "#070b16";
+  band.isPointerBlocker = true;
+  band.verticalAlignment = Control.VERTICAL_ALIGNMENT_TOP;
+  ui.addControl(band);
+
   const bar = createCard("topBar", STATS.length * STAT_WIDTH + 24, 48, 24);
   bar.verticalAlignment = Control.VERTICAL_ALIGNMENT_TOP;
   bar.topInPixels = 10;
@@ -138,12 +147,14 @@ export function createZoomColumn(ui: AdvancedDynamicTexture, actions: Array<{ ic
   column.horizontalAlignment = Control.HORIZONTAL_ALIGNMENT_RIGHT;
   column.leftInPixels = -12;
   ui.addControl(column);
-  for (const action of actions) {
+  return actions.map((action) => {
     const button = iconButton(`zoom-${action.icon}`, 36, 36, action.onClick);
     button.cornerRadius = 18;
     button.color = THEME.border;
     button.background = THEME.panel;
-    button.addControl(createIcon(action.icon, "#cfe0ff", 18));
+    const icon = createIcon(action.icon, "#cfe0ff", 18);
+    button.addControl(icon);
     column.addControl(button);
-  }
+    return { button, icon };
+  });
 }

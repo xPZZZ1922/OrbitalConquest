@@ -11,7 +11,8 @@ const canvas = document.getElementById("renderCanvas") as HTMLCanvasElement;
 const engine = new Engine(canvas, true);
 
 const strategic = createStrategicScene(engine, launchMission);
-let mission: IGameScene | null = null;
+let mission: (IGameScene & { showAlert(message: string): void }) | null = null;
+strategic.setMissionAlertListener((message) => mission?.showAlert(message));
 
 async function launchMission(context: MissionContext) {
   // Suspended first, so a second click can't start another mission while the code loads.

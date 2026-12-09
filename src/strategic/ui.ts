@@ -10,7 +10,7 @@ import { Slider } from "@babylonjs/gui/2D/controls/sliders/slider";
 import { StackPanel } from "@babylonjs/gui/2D/controls/stackPanel";
 import { TextBlock } from "@babylonjs/gui/2D/controls/textBlock";
 import { getMasterVolume, isMuted, playSfx, setMasterVolume, setMuted } from "../core/AudioManager";
-import { THEME } from "../core/hudTheme";
+import { createIcon, THEME } from "../core/hudTheme";
 
 /** The Kenney icons are white silhouettes and GUI Image has no tint, so each sits on a colored badge. */
 export function createIconBadge(name: string, iconUrl: string, color: string, size: number): Ellipse {
@@ -37,10 +37,11 @@ export function createButton(
   button.widthInPixels = options.width;
   button.heightInPixels = options.height;
   button.fontSize = options.fontSize ?? 13;
-  button.color = "white";
-  button.background = options.background ?? "#3a4a66";
-  button.cornerRadius = 5;
+  button.color = THEME.activeBorder;
+  button.background = options.background ?? THEME.active;
+  button.cornerRadius = 8;
   button.thickness = 1;
+  if (button.textBlock) button.textBlock.color = THEME.text;
   button.onPointerUpObservable.add(onClick);
   return button;
 }
@@ -55,20 +56,17 @@ function createText(name: string, text: string, color: string, fontSize: number,
   return block;
 }
 
-/** A titled panel docked on the left, with a Close button under its content. */
+/** A titled, centred panel with a close cross, like the other windows. */
 export function createSidePanel(ui: AdvancedDynamicTexture, name: string, title: string, height: number) {
   const panel = new Rectangle(name);
-  panel.widthInPixels = 300;
+  panel.widthInPixels = 340;
   panel.heightInPixels = height;
-  panel.cornerRadius = 10;
+  panel.cornerRadius = 12;
   panel.thickness = 1;
   panel.color = THEME.border;
   panel.background = THEME.panel;
-  panel.zIndex = 10;
-  panel.horizontalAlignment = Control.HORIZONTAL_ALIGNMENT_LEFT;
-  panel.verticalAlignment = Control.VERTICAL_ALIGNMENT_TOP;
-  panel.leftInPixels = 16;
-  panel.topInPixels = 66;
+  panel.zIndex = 12;
+  panel.isPointerBlocker = true;
   panel.isVisible = false;
   ui.addControl(panel);
 
@@ -85,11 +83,18 @@ export function createSidePanel(ui: AdvancedDynamicTexture, name: string, title:
   body.spacing = 6;
   stack.addControl(body);
 
-  stack.addControl(
-    createButton(`${name}-close`, "Fermer", { width: 100, height: 28, background: "#7a2a2a" }, () => {
-      panel.isVisible = false;
-    })
-  );
+  const close = new Button(`${name}-close`);
+  close.widthInPixels = 30;
+  close.heightInPixels = 30;
+  close.thickness = 0;
+  close.background = "transparent";
+  close.horizontalAlignment = Control.HORIZONTAL_ALIGNMENT_RIGHT;
+  close.verticalAlignment = Control.VERTICAL_ALIGNMENT_TOP;
+  close.leftInPixels = -8;
+  close.topInPixels = 8;
+  close.addControl(createIcon("close", THEME.muted, 18));
+  close.onPointerUpObservable.add(() => (panel.isVisible = false));
+  panel.addControl(close);
   return { panel, body, titleText };
 }
 
@@ -222,17 +227,51 @@ function createModal(ui: AdvancedDynamicTexture, name: string, width: number, he
 
 export function showEndOfGame(
   ui: AdvancedDynamicTexture,
-  options: { title: string; text: string; color: string; buttonLabel: string; onClick: () => void }
+  options: {
+    title: string;
+    text: string;
+    color: string;
+    buttonLabel: string;
+    onClick: () => void;
+    /** The ruler's closing words. */
+    speech: string;
+    summary: Array<[string, string]>;
+  }
 ) {
-  const { backdrop, stack, addText } = createModal(ui, "endOfGame", 460, 230, options.color);
-  addText(options.title, options.color, 28, 1);
-  addText(options.text, "#c9d6e8", 14, 3);
+  const { backdrop, stack, addText } = createModal(ui, "endOfGame", 500, 470, options.color);
+  const emblem = createIcon("crown", options.color, 48);
+  stack.addControl(emblem);
+  addText(options.title, options.color, 26, 1);
+  const speech = createText("endSpeech", `« ${options.speech} »`, THEME.text, 17, 52);
+  speech.fontFamily = "Georgia, serif";
+  speech.textHorizontalAlignment = Control.HORIZONTAL_ALIGNMENT_CENTER;
+  stack.addControl(speech);
+  addText(options.text, THEME.muted, 13, 2);
+  const table = new StackPanel("endSummary");
+  table.spacing = 2;
+  for (const [name, value] of options.summary) {
+    addSummaryRow(table, name, value);
+  }
+  stack.addControl(table);
   stack.addControl(
-    createButton("endOfGameButton", options.buttonLabel, { width: 220, height: 42, background: "#2a4a6f" }, () => {
+    createButton("endOfGameButton", options.buttonLabel, { width: 220, height: 40 }, () => {
       backdrop.dispose();
       options.onClick();
     })
   );
+}
+
+function addSummaryRow(table: StackPanel, name: string, value: string) {
+  const row = new Rectangle(`endRow-${name}`);
+  row.widthInPixels = 300;
+  row.heightInPixels = 20;
+  row.thickness = 0;
+  const left = createText(`endName-${name}`, name, THEME.muted, 12, 20);
+  const right = createText(`endValue-${name}`, value, THEME.text, 12, 20);
+  right.textHorizontalAlignment = Control.HORIZONTAL_ALIGNMENT_RIGHT;
+  row.addControl(left);
+  row.addControl(right);
+  table.addControl(row);
 }
 
 /** Shown once, on first launch. */

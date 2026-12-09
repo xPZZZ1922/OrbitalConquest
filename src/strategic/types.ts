@@ -184,6 +184,23 @@ export interface SavedMineableState {
   remaining?: number;
 }
 
+export interface SavedShip {
+  x: number;
+  z: number;
+  /** Destination, when the ship was on its way somewhere. */
+  tx?: number;
+  tz?: number;
+}
+
+export interface SavedCargoJob {
+  from: string;
+  to: string;
+  resource: keyof PlanetStorage;
+  amount: number;
+  carrying: number;
+  phase: CargoJob["phase"];
+}
+
 /** Fields added after v1 are optional so older saves keep loading. */
 export interface SaveData {
   version: 1;
@@ -200,10 +217,12 @@ export interface SaveData {
   };
   planets: SavedPlanetState[];
   mineables: SavedMineableState[];
-  colonistShips: Array<{ x: number; z: number }>;
-  cargoShips?: Array<{ x: number; z: number }>;
-  combatShips?: Array<{ x: number; z: number; hp?: number }>;
-  radarShips?: Array<{ x: number; z: number }>;
+  colonistShips: SavedShip[];
+  cargoShips?: Array<SavedShip & { job?: SavedCargoJob }>;
+  combatShips?: Array<SavedShip & { hp?: number; queue?: Array<{ x: number; z: number }> }>;
+  radarShips?: Array<SavedShip & { queue?: Array<{ x: number; z: number }> }>;
+  /** Enemy raids in flight; `target` is the key of the planet they are heading for. */
+  raiders?: Array<{ x: number; z: number; power: number; warned: boolean; target: string }>;
   aiBases?: Array<{ planetIndex: number; alive: boolean; power: number; assaults?: number }>;
   homeIntegrity?: number;
   stats?: GameStats;

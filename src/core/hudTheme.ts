@@ -35,6 +35,8 @@ const PATHS = {
   fit: "M4 9V4h5 M15 4h5v5 M20 15v5h-5 M9 20H4v-5",
   heart: "M12 20 4 12a5 5 0 0 1 8-6 5 5 0 0 1 8 6z",
   check: "M4 12l5 5L20 6",
+  pause: "M9 5v14 M15 5v14",
+  play: "M7 4l12 8-12 8z",
   radar: "M12 12l6-6 M12 3a9 9 0 1 0 9 9 M12 7a5 5 0 1 0 5 5 M12 12h0",
   close: "M6 6l12 12 M18 6 6 18",
   home: "M3 11l9-8 9 8 M5 10v11h14V10 M10 21v-6h4v6",

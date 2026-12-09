@@ -135,3 +135,40 @@ export function planMission(context: MissionContext): MissionPlan {
     },
   };
 }
+
+interface Point {
+  x: number;
+  y: number;
+  z: number;
+}
+
+const CLOSE_RANGE = 8;
+const YAW_TOLERANCE = (8 * Math.PI) / 180;
+const PITCH_TOLERANCE = (7 * Math.PI) / 180;
+
+/**
+ * Which enemy a shot that just missed should still hit, or -1. Only the horizontal aim counts at
+ * close range; farther away the vertical aim has to be roughly right too.
+ */
+export function aimAssist(eye: Point, direction: Point, player: Point, enemies: Point[], range: number): number {
+  const heading = Math.atan2(direction.x, direction.z);
+  const pitch = Math.atan2(direction.y, Math.hypot(direction.x, direction.z));
+  let best = -1;
+  let bestYaw = YAW_TOLERANCE;
+  enemies.forEach((enemy, i) => {
+    const fromPlayer = { x: enemy.x - player.x, z: enemy.z - player.z };
+    const distance = Math.hypot(fromPlayer.x, fromPlayer.z);
+    // Behind the character (but possibly still in front of the camera) or out of reach.
+    if (distance > range || fromPlayer.x * direction.x + fromPlayer.z * direction.z <= 0) return;
+    const dx = enemy.x - eye.x;
+    const dz = enemy.z - eye.z;
+    const turn = Math.atan2(dx, dz) - heading;
+    const yaw = Math.abs(Math.atan2(Math.sin(turn), Math.cos(turn)));
+    const tilt = Math.abs(Math.atan2(enemy.y - eye.y, Math.hypot(dx, dz)) - pitch);
+    if (yaw <= bestYaw && (distance <= CLOSE_RANGE || tilt <= PITCH_TOLERANCE)) {
+      best = i;
+      bestYaw = yaw;
+    }
+  });
+  return best;
+}

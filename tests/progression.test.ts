@@ -8,6 +8,7 @@ import {
   INCURSION_INTERVAL_MS,
   tickIncursion,
 } from "../src/strategic/incursions.ts";
+import { aimAssist } from "../src/mission/missions.ts";
 import { buildingEffect } from "../src/strategic/rules.ts";
 import { createDefaultBuildings } from "../src/strategic/config.ts";
 import { advanceObjectives, OBJECTIVES, type ObjectiveSnapshot } from "../src/strategic/objectives.ts";
@@ -51,4 +52,15 @@ test("each building card announces what the next level brings", () => {
   assert.equal(buildingEffect(buildings, "habitat", "balanced", false, 30), "+2 citoyens maximum");
   assert.equal(buildingEffect(buildings, "extractor", "balanced", false, 30), "+120 minerais, +30 outils /min");
   assert.equal(buildingEffect(buildings, "factory", "balanced", false, 30), "Sans effet sans extracteur");
+});
+
+test("aim assist helps with near misses, never with enemies behind", () => {
+  const eye = { x: 0, y: 3, z: -5 };
+  const forward = { x: 0, y: -0.1, z: 1 };
+  const player = { x: 0, y: 1, z: 0 };
+  const hit = (enemy: { x: number; y: number; z: number }) => aimAssist(eye, forward, player, [enemy], 40);
+  assert.equal(hit({ x: 0.3, y: 1, z: 3 }), 0); // at close range, below the crosshair
+  assert.equal(hit({ x: 0, y: 1, z: -2 }), -1); // behind the character
+  assert.equal(hit({ x: 6, y: 1, z: 10 }), -1); // well off to the side
+  assert.equal(hit({ x: 0, y: 12, z: 20 }), -1); // far and far above
 });

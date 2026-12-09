@@ -34,7 +34,7 @@ import type { IGameScene } from "../core/SceneManager";
 import { playSfx } from "../core/AudioManager";
 import { createCard, createIcon, THEME } from "../core/hudTheme";
 import { createCharacter, createLook, type Character } from "./characters";
-import { MissionContext, MissionResult, planMission } from "./missions";
+import { aimAssist, MissionContext, MissionResult, planMission } from "./missions";
 
 interface Enemy {
   mesh: Mesh;
@@ -84,7 +84,7 @@ export function createMissionScene(
   engine: Engine,
   context: MissionContext,
   onMissionEnd: (result: MissionResult) => void
-): IGameScene {
+): IGameScene & { showAlert(message: string): void } {
   const plan = planMission(context);
   const scene = new Scene(engine);
   scene.clearColor = new Color4(0.03, 0.03, 0.07, 1);
@@ -546,7 +546,17 @@ export function createMissionScene(
   function fireShot() {
     const ray = camera.getForwardRay(SHOT_RANGE);
     const pick = scene.pickWithRay(ray, (mesh) => enemies.some((en) => en.mesh === mesh));
-    const impact = pick?.pickedPoint ?? ray.origin.add(ray.direction.scale(30));
+    let target = enemies.find((en) => en.mesh === pick?.pickedMesh);
+    let impact = pick?.pickedPoint ?? ray.origin.add(ray.direction.scale(30));
+    if (!target) {
+      // A near miss still hits: close enemies would otherwise require aiming at the ground.
+      const alive = enemies.filter((en) => en.health > 0 && !en.mesh.isDisposed());
+      const index = aimAssist(ray.origin, ray.direction, player.position, alive.map((en) => en.mesh.position), SHOT_RANGE);
+      if (index >= 0) {
+        target = alive[index];
+        impact = target.mesh.position.clone();
+      }
+    }
 
     tracer?.dispose();
     tracer = MeshBuilder.CreateLines("tracer", { points: [player.position.add(new Vector3(0, 0.6, 0)), impact] }, scene);
@@ -555,7 +565,7 @@ export function createMissionScene(
     tracerMs = 90;
     playSfx("click");
 
-    const enemy = enemies.find((en) => en.mesh === pick?.pickedMesh);
+    const enemy = target;
     if (!enemy || enemy.health <= 0) return;
     enemy.health -= SHOT_DAMAGE;
     enemy.healthFill.width = Math.max(0, enemy.health / enemy.maxHealth);
@@ -565,6 +575,25 @@ export function createMissionScene(
     } else {
       enemy.mesh.scaling.setAll(enemy.size * 1.15); // eased back in the main loop as a hit flinch
     }
+  }
+
+  const alertCard = createCard("alertCard", 460, 36, 18);
+  alertCard.color = THEME.danger;
+  alertCard.verticalAlignment = Control.VERTICAL_ALIGNMENT_TOP;
+  alertCard.topInPixels = 66;
+  alertCard.isVisible = false;
+  const alertText = new TextBlock("alertText", "");
+  alertText.color = THEME.text;
+  alertText.fontSize = 13;
+  alertText.textWrapping = true;
+  alertCard.addControl(alertText);
+  ui.addControl(alertCard);
+  let alertTimeout: number | undefined;
+  function showAlert(message: string) {
+    alertText.text = `Sur la carte : ${message}`;
+    alertCard.isVisible = true;
+    window.clearTimeout(alertTimeout);
+    alertTimeout = window.setTimeout(() => (alertCard.isVisible = false), 6000);
   }
 
   // ---- Main loop ----
@@ -704,7 +733,9 @@ export function createMissionScene(
 
   return {
     scene,
+    showAlert,
     dispose() {
+      window.clearTimeout(alertTimeout);
       window.removeEventListener("keydown", onKeyDown);
       window.removeEventListener("keyup", onKeyUp);
       window.removeEventListener("mousemove", onMouseMove);
