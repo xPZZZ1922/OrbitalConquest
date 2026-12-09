@@ -8,14 +8,69 @@ export interface Diplomacy {
   truceMs: number;
   /** Each tribute raises the price of the next. */
   tributes: number;
+  /** Which enemy leader this game faces, and what they last said. */
+  leader: number;
+  said: LeaderEvent;
+  /** The leader has introduced themselves. */
+  met: boolean;
 }
+
+export type LeaderEvent = "greeting" | "tribute" | "declared" | "broken" | "expired" | "baseLost";
+
+export const LEADERS: Array<{ name: string; title: string; lines: Record<LeaderEvent, string> }> = [
+  {
+    name: "Vharok",
+    title: "Seigneur de guerre",
+    lines: {
+      greeting: "Votre monde m'appartiendra. Reste à savoir quand.",
+      tribute: "Payez, et vivez encore un peu.",
+      declared: "Enfin ! Je commençais à m'ennuyer.",
+      broken: "Parjure ! Je raserai vos cités.",
+      expired: "Le temps est écoulé. Mes lames sortent.",
+      baseLost: "Une forteresse ? J'en ai d'autres. Pas vous.",
+    },
+  },
+  {
+    name: "Ilyra Sen",
+    title: "Matriarche marchande",
+    lines: {
+      greeting: "Tout a un prix, même votre tranquillité.",
+      tribute: "Un plaisir de commercer avec vous.",
+      declared: "La guerre coûte cher. Surtout à vous.",
+      broken: "Un contrat rompu se paie avec intérêts.",
+      expired: "Notre accord arrive à échéance.",
+      baseLost: "J'ajoute cela à votre note.",
+    },
+  },
+  {
+    name: "L'Oracle Nul",
+    title: "Intelligence sans visage",
+    lines: {
+      greeting: "Votre extinction est probable à 87 %.",
+      tribute: "Offrande acceptée. Délai accordé.",
+      declared: "Hostilité confirmée. Recalcul.",
+      broken: "Comportement incohérent. Sanction.",
+      expired: "Délai écoulé. Reprise du protocole.",
+      baseLost: "Perte prévue. Résultat inchangé.",
+    },
+  },
+];
+
+export const leaderOf = (state: Diplomacy) => LEADERS[state.leader % LEADERS.length];
 
 export const TRUCE_MS = 240_000;
 const WAR_RAID_INTERVAL_FACTOR = 0.65;
 const WAR_LOOT_FACTOR = 1.5;
 
 export function createDiplomacy(saved?: Partial<Diplomacy>): Diplomacy {
-  return { stance: saved?.stance ?? "hostile", truceMs: saved?.truceMs ?? 0, tributes: saved?.tributes ?? 0 };
+  return {
+    stance: saved?.stance ?? "hostile",
+    truceMs: saved?.truceMs ?? 0,
+    tributes: saved?.tributes ?? 0,
+    leader: saved?.leader ?? Math.floor(Math.random() * LEADERS.length),
+    said: saved?.said ?? "greeting",
+    met: saved?.met ?? false,
+  };
 }
 
 /** Buying peace back after declaring war costs twice as much. */

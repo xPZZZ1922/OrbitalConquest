@@ -1,0 +1,342 @@
+import type { Container } from "@babylonjs/gui/2D/controls/container";
+import { Control } from "@babylonjs/gui/2D/controls/control";
+import { Ellipse } from "@babylonjs/gui/2D/controls/ellipse";
+import { Vector3 } from "@babylonjs/core/Maths/math.vector";
+import { playSfx } from "../core/AudioManager";
+import {
+  AI_BASE_COUNT,
+  AI_BASE_ICON,
+  AI_BASE_INITIAL_POWER,
+  AI_BASE_MAX_POWER,
+  AI_BASE_POWER_REGEN_PER_TICK,
+  AI_BASE_RAID_COOLDOWN_MS,
+  AI_CONTACT_RANGE,
+  AI_DEFENSE_RANGE,
+  AI_LATE_WARNING_RANGE,
+  AI_RAID_STAGGER_MS,
+  AI_RAIDER_ICON,
+  AI_RAIDER_POWER,
+  AI_RAIDER_SPEED,
+  AI_TICK_MS,
+  BASE_SCALE,
+  COLONY_GRACE_MS,
+  COLONY_INTEGRITY_MAX,
+  SPACE_AGE_ERA_INDEX,
+} from "./config";
+import { raidIntervalFactor, tickDiplomacy, type Diplomacy, type LeaderEvent } from "./diplomacy";
+import type { Fleet } from "./fleet";
+import type { Difficulty, Ruler } from "./profile";
+import { buildingLevel, COMBAT_SHIP_POWER, MISSILE_DAMAGE_PER_LEVEL, raidOutcome, sackStorage } from "./rules";
+import { createShipMarker } from "./shipMarkers";
+import type { AiBase, AiRaider, DevelopTarget, GameStats } from "./types";
+import { createIconBadge } from "./ui";
+
+export interface EnemyPlanet {
+  index: number;
+  pos: Vector3;
+  colonized: boolean;
+  name: string;
+}
+
+interface EnemyContext {
+  mapRoot: Container;
+  zoomIndependentControls: Control[];
+  refreshZoom: () => void;
+  registerBodyControl: (index: number, control: Control) => void;
+  planets: EnemyPlanet[];
+  /** Bases are only placed beyond this distance from home. */
+  minBaseDistance: number;
+  /** The save already had the second faction's base. */
+  reinforced: boolean;
+  fleet: Fleet;
+  diplomacy: Diplomacy;
+  stats: GameStats;
+  home: () => DevelopTarget;
+  homePos: () => Vector3;
+  targets: () => DevelopTarget[];
+  eraIndex: () => number;
+  ruler: () => Ruler;
+  difficulty: () => Difficulty;
+  /** False when the game is over, paused, or the space age not reached yet. */
+  awake: () => boolean;
+  notify: (message: string) => void;
+  breakTruce: () => void;
+  leaderSays: (event: LeaderEvent) => void;
+  damageHome: (damage: number, losses: string) => void;
+  /** A colony's stock, citizens or integrity changed. */
+  onColonyChanged: (target: DevelopTarget) => void;
+  onAllBasesDestroyed: () => void;
+}
+
+/** The enemy empire: its bases, its raiding parties and how they fight. */
+export function createEnemy(context: EnemyContext) {
+  const { mapRoot, zoomIndependentControls, fleet, diplomacy, notify } = context;
+  const bases: AiBase[] = [];
+  const raiders: AiRaider[] = [];
+  const baseByIndex = new Map<number, AiBase>();
+  let raiderCounter = 0;
+  let reinforced = context.reinforced;
+
+  function spawnBase(planet: EnemyPlanet) {
+    const left = planet.pos.x * BASE_SCALE;
+    const top = planet.pos.z * BASE_SCALE;
+    const ring = new Ellipse(`aiBaseRing-${planet.index}`);
+    ring.widthInPixels = 64;
+    ring.heightInPixels = 64;
+    ring.thickness = 3;
+    ring.color = "#e24a4a";
+    ring.background = "transparent";
+    ring.isVisible = false;
+    const badge = createIconBadge(`aiBaseBadge-${planet.index}`, AI_BASE_ICON, "#e24a4a", 20);
+    for (const [control, offset] of [[ring, 0], [badge, -26]] as const) {
+      control.horizontalAlignment = Control.HORIZONTAL_ALIGNMENT_CENTER;
+      control.verticalAlignment = Control.VERTICAL_ALIGNMENT_CENTER;
+      control.leftInPixels = left;
+      control.topInPixels = top + offset;
+      control.isHitTestVisible = false;
+      mapRoot.addControl(control);
+      zoomIndependentControls.push(control);
+      context.registerBodyControl(planet.index, control);
+    }
+
+    const base: AiBase = {
+      planetIndex: planet.index,
+      pos: planet.pos,
+      power: AI_BASE_INITIAL_POWER,
+      alive: true,
+      ring,
+      badge,
+      raidCooldownMs: AI_BASE_RAID_COOLDOWN_MS + bases.length * AI_RAID_STAGGER_MS,
+      assaults: 0,
+    };
+    bases.push(base);
+    baseByIndex.set(planet.index, base);
+  }
+
+  const farthestFree = () =>
+    context.planets
+      .filter((p) => !p.colonized && !baseByIndex.get(p.index)?.alive)
+      .sort((a, b) => b.pos.length() - a.pos.length())[0];
+
+  context.planets
+    .filter((p) => p.pos.length() > context.minBaseDistance)
+    .sort((a, b) => b.pos.length() - a.pos.length())
+    .slice(0, AI_BASE_COUNT)
+    .forEach(spawnBase);
+  // Recreated on load before the saved state is applied, so that it has an entry to restore into.
+  if (reinforced) {
+    const planet = farthestFree();
+    if (planet) spawnBase(planet);
+  }
+
+  /** A second faction appears one era past the space age, as the threat grows with the player. */
+  function maybeReinforce() {
+    if (reinforced || context.eraIndex() < SPACE_AGE_ERA_INDEX + 1) return;
+    reinforced = true;
+    const planet = farthestFree();
+    if (!planet) return;
+    spawnBase(planet);
+    notify(`Une seconde faction hostile s'installe sur ${planet.name} !`);
+  }
+
+  function destroyBase(base: AiBase) {
+    if (!base.alive) return;
+    base.alive = false;
+    base.ring.isVisible = false;
+    base.badge.isVisible = false;
+    notify(`Base ennemie de ${context.planets.find((p) => p.index === base.planetIndex)?.name ?? "?"} détruite !`);
+    context.stats.aiBasesDestroyed++;
+    context.leaderSays("baseLost");
+    if (bases.length > 0 && bases.every((b) => !b.alive)) context.onAllBasesDestroyed();
+  }
+
+  function placeRaider(raider: AiRaider) {
+    for (const control of [raider.image, raider.ring]) {
+      control.leftInPixels = raider.mapPosition.x * BASE_SCALE;
+      control.topInPixels = raider.mapPosition.z * BASE_SCALE;
+    }
+  }
+
+  function createRaider(mapPosition: Vector3, targetPlanet: DevelopTarget, power: number, warned: boolean) {
+    const { ring, image } = createShipMarker(mapRoot, `raider-${raiderCounter++}`, AI_RAIDER_ICON, "#e24a4a", 28);
+    zoomIndependentControls.push(ring, image);
+    context.refreshZoom();
+    const raider: AiRaider = { image, ring, mapPosition, target: targetPlanet.mapPosition.clone(), power, warned, targetPlanet };
+    placeRaider(raider);
+    raiders.push(raider);
+  }
+
+  function destroyRaider(raider: AiRaider) {
+    const index = raiders.indexOf(raider);
+    if (index === -1) return;
+    raiders.splice(index, 1);
+    for (const control of [raider.image, raider.ring]) {
+      const at = zoomIndependentControls.indexOf(control);
+      if (at !== -1) zoomIndependentControls.splice(at, 1);
+      control.dispose();
+    }
+  }
+
+  function launchRaid(base: AiBase) {
+    const radar = fleet.radarShips.length > 0;
+    // Colonies are fair game too, though home stays the more likely target.
+    const colonies = context.targets().filter((t) => t !== context.home() && t.graceMs <= 0);
+    const target =
+      colonies.length > 0 && Math.random() < 0.5 ? colonies[Math.floor(Math.random() * colonies.length)] : context.home();
+    const escalation = Math.max(0, context.eraIndex() - SPACE_AGE_ERA_INDEX) * 3;
+    const power = Math.round((AI_RAIDER_POWER + escalation) * context.difficulty().raidPowerFactor);
+    createRaider(base.pos.clone(), target, power, radar);
+    if (radar) {
+      notify(`Radar : un raid part vers ${target.getName()} !`);
+      playSfx("raidWarning");
+    }
+  }
+
+  /** A colony at zero integrity is sacked, not lost: only home can end the game. */
+  function sackColony(target: DevelopTarget) {
+    sackStorage(target.storage);
+    const lost = Math.min(target.population, 1 + Math.floor(Math.random() * 2));
+    target.population -= lost;
+    target.integrity = COLONY_INTEGRITY_MAX;
+    target.graceMs = COLONY_GRACE_MS;
+    notify(`${target.getName()} a été pillée : 30 % du stock et ${lost} citoyen(s) perdus.`);
+  }
+
+  /** A raider is consumed on arrival. Defences are those of the planet raided. */
+  function resolveRaid(raider: AiRaider) {
+    const target = raider.targetPlanet;
+    if (target.graceMs > 0) return; // sacked while this raider was in flight
+    const label = target.getName();
+    const defenders = fleet.combatShips.filter((s) => Vector3.Distance(s.mapPosition, target.mapPosition) <= AI_DEFENSE_RANGE);
+    const { effectivePower, repelled, damage } = raidOutcome({
+      raiderPower: raider.power,
+      minefield: buildingLevel(target.buildings, "minefield"),
+      flak: buildingLevel(target.buildings, "flak"),
+      shield: buildingLevel(target.buildings, "shield"),
+      defenders: defenders.length,
+      shipPowerFactor: context.ruler().shipPowerFactor,
+    });
+
+    if (repelled) {
+      notify(`Raid repoussé à ${label}.`);
+      playSfx("raidRepelled");
+      context.stats.raidsRepelled++;
+      return;
+    }
+
+    const destroyed = fleet.applyDamageToFleet(defenders, effectivePower);
+    const losses = destroyed > 0 ? ` ${destroyed} chasseur(s) perdu(s).` : "";
+    if (damage <= 0) {
+      notify(`Le dôme bouclier a absorbé le raid à ${label}.${losses}`);
+      return;
+    }
+    playSfx("raidDamage");
+    context.stats.raidsTakenDamage++;
+
+    if (target === context.home()) {
+      context.damageHome(damage, losses);
+      return;
+    }
+    target.integrity = Math.max(0, target.integrity - damage);
+    if (target.integrity <= 0) sackColony(target);
+    else notify(`${label} attaquée : intégrité -${damage}.${losses}`);
+    context.onColonyChanged(target);
+  }
+
+  /** Per frame: raiders fly, warn on approach, and strike on arrival. */
+  function advance(dt: number) {
+    // .slice(): raiders are removed while looping.
+    for (const raider of raiders.slice()) {
+      if (!raider.target) continue;
+      const pos = raider.mapPosition;
+      const toTarget = raider.target.subtract(pos);
+      toTarget.y = 0;
+      const distance = toTarget.length();
+      if (distance <= AI_CONTACT_RANGE) {
+        pos.x = raider.target.x;
+        pos.z = raider.target.z;
+        raider.target = null;
+        resolveRaid(raider);
+        destroyRaider(raider);
+        continue;
+      }
+      if (!raider.warned && Vector3.Distance(pos, raider.targetPlanet.mapPosition) <= AI_LATE_WARNING_RANGE) {
+        raider.warned = true;
+        notify(`Un raid approche de ${raider.targetPlanet.getName()} : impact dans ${Math.ceil(distance / AI_RAIDER_SPEED)} s !`);
+        playSfx("raidWarning");
+      }
+      pos.addInPlace(toTarget.scale(Math.min(AI_RAIDER_SPEED * dt, distance) / distance));
+      placeRaider(raider);
+    }
+  }
+
+  /** The living base closest to home: where assaults and missiles go. */
+  function nearestBase(): AiBase | undefined {
+    const home = context.homePos();
+    return bases.filter((b) => b.alive).sort((a, b) => Vector3.Distance(a.pos, home) - Vector3.Distance(b.pos, home))[0];
+  }
+
+  function tick() {
+    // Dormant until the player can fight back, so no raid lands before any defence exists.
+    if (!context.awake()) return;
+    maybeReinforce();
+    if (!diplomacy.met) {
+      diplomacy.met = true;
+      context.leaderSays("greeting");
+    }
+    if (tickDiplomacy(diplomacy, AI_TICK_MS)) {
+      notify("La trêve a expiré : l'ennemi reprend les armes.");
+      context.leaderSays("expired");
+    }
+    const targets = context.targets();
+    for (const target of targets) target.graceMs = Math.max(0, target.graceMs - AI_TICK_MS);
+
+    for (const base of bases) {
+      if (!base.alive) continue;
+      base.power = Math.max(base.power, Math.min(AI_BASE_MAX_POWER, base.power + AI_BASE_POWER_REGEN_PER_TICK));
+      if (diplomacy.stance !== "truce") base.raidCooldownMs -= AI_TICK_MS;
+      if (base.raidCooldownMs <= 0) {
+        base.raidCooldownMs = AI_BASE_RAID_COOLDOWN_MS * context.difficulty().raidIntervalFactor * raidIntervalFactor(diplomacy);
+        launchRaid(base);
+      }
+
+      const attackers = fleet.combatShips.filter((s) => Vector3.Distance(s.mapPosition, base.pos) <= AI_CONTACT_RANGE);
+      if (attackers.length === 0) continue;
+      context.breakTruce();
+      const attackPower = attackers.length * COMBAT_SHIP_POWER * context.ruler().shipPowerFactor;
+      if (attackPower >= base.power) {
+        destroyBase(base);
+        continue;
+      }
+      const counterDamage = base.power;
+      base.power -= attackPower;
+      const destroyed = fleet.applyDamageToFleet(attackers, counterDamage);
+      notify(
+        destroyed > 0
+          ? `Assaut repoussé : ${destroyed} chasseur(s) perdu(s).`
+          : "Assaut repoussé : la flotte est endommagée mais tient."
+      );
+    }
+
+    // Missile batteries on every owned planet bombard the enemy base closest to home.
+    const missiles = targets.reduce((sum, t) => sum + buildingLevel(t.buildings, "missileBattery"), 0);
+    const aim = missiles > 0 && diplomacy.stance !== "truce" ? nearestBase() : undefined;
+    if (aim) {
+      aim.power = Math.max(0, aim.power - missiles * MISSILE_DAMAGE_PER_LEVEL);
+      if (aim.power <= 0) destroyBase(aim);
+    }
+  }
+
+  return {
+    bases,
+    raiders,
+    baseByIndex,
+    reinforced: () => reinforced,
+    createRaider,
+    destroyRaider,
+    destroyBase,
+    nearestBase,
+    advance,
+    tick,
+  };
+}

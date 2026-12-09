@@ -19,37 +19,20 @@ import type { MissionContext, MissionResult } from "../mission/missions";
 import { createIncursionState, endIncursion, tickIncursion, type IncursionState } from "./incursions";
 import { advanceObjectives, OBJECTIVES } from "./objectives";
 import {
-  ARRIVE_EPSILON,
   MINERALS_PER_TICK,
   NODE_RESERVE_BASE,
   PASSIVE_TICK_MS,
-  COLONIST_SPEED,
   COLONIZE_RANGE,
   BUILDING_BASE_DURATION_MS,
   BUILDING_DURATION_PER_LEVEL_MS,
   HOME_STORAGE_CAPACITY,
   PLANET_STORAGE_CAPACITY,
   MOON_STORAGE_CAPACITY,
-  CARGO_SPEED,
   CARGO_TRIP_AMOUNT,
-  COMBAT_SPEED,
-  RADAR_SPEED,
   RADAR_SCAN_RANGE,
   CREW_PER_SHIP,
-  AI_BASE_COUNT,
-  AI_BASE_INITIAL_POWER,
-  AI_BASE_MAX_POWER,
-  AI_BASE_POWER_REGEN_PER_TICK,
-  AI_RAIDER_POWER,
-  AI_RAIDER_SPEED,
-  AI_BASE_RAID_COOLDOWN_MS,
-  AI_RAID_STAGGER_MS,
-  AI_CONTACT_RANGE,
-  AI_DEFENSE_RANGE,
-  AI_LATE_WARNING_RANGE,
   ASSAULTS_TO_DESTROY_BASE,
   AI_TICK_MS,
-  COLONY_GRACE_MS,
   COMBAT_SHIP_MAX_HP,
   COMBAT_SHIP_HP_REGEN_PER_TICK,
   HOME_INTEGRITY_MAX,
@@ -64,12 +47,6 @@ import {
   DRAG_THRESHOLD_PX,
   JOURNAL_MAX_ENTRIES,
   PLANET_ICON,
-  COLONIST_ICON,
-  CARGO_ICON,
-  COMBAT_ICON,
-  RADAR_ICON,
-  AI_BASE_ICON,
-  AI_RAIDER_ICON,
   STAR_ICONS,
   PLANET_VARIANT_ICONS,
   RESOURCE_LABELS,
@@ -90,11 +67,9 @@ import {
   buildingLevel,
   buildingToolsCost,
   canAffordFrom,
-  COMBAT_SHIP_POWER,
   computeProduction,
   createDefaultStats,
   depositTo,
-  distributeDamage,
   emptyStorage,
   FLAK_POWER_PER_LEVEL,
   formatMs,
@@ -102,7 +77,6 @@ import {
   MISSILE_DAMAGE_PER_LEVEL,
   MISSION_COOLDOWN_MS,
   missionCooldownRemaining,
-  raidOutcome,
   sackStorage,
   SHIELD_ABSORB_PER_LEVEL,
   spendFrom,
@@ -110,10 +84,7 @@ import {
 import { loadSaveData, SAVE_KEY } from "./save";
 import type {
   AiBase,
-  AiRaider,
-  CargoShip,
   ColonistShip,
-  CombatShip,
   DevelopTarget,
   GameStats,
   JournalEntry,
@@ -121,7 +92,6 @@ import type {
   PlanetStorage,
   ProductionItem,
   ProductionOrder,
-  RadarShip,
   SavedShip,
   SaveData,
   ShipDef,
@@ -129,7 +99,6 @@ import type {
 } from "./types";
 import {
   createButton,
-  createIconBadge,
   createSettingsPanel,
   showEndOfGame,
 } from "./ui";
@@ -145,8 +114,14 @@ import { createGameMenu } from "./gameMenu";
 import { createNotifications } from "./notifications";
 import { createPause } from "./pause";
 import { startRandomEvents } from "./randomEvents";
-import { createShipMarker, placeMarker } from "./shipMarkers";
-import { createDiplomacy, declareWar, lootFactor, raidIntervalFactor, signTruce, tickDiplomacy, tributeCost } from "./diplomacy";
+import { fitToScreen } from "../core/fitToScreen";
+import { readRecords, recordWin, unlock } from "./achievements";
+import { createRecordsPanel } from "./recordsView";
+import { commanderLevel, missionXp, PERKS } from "../mission/missions";
+import { createEnemy } from "./enemy";
+import { createFleet } from "./fleet";
+import { placeMarker } from "./shipMarkers";
+import { createDiplomacy, declareWar, lootFactor, leaderOf, signTruce, type LeaderEvent, tributeCost } from "./diplomacy";
 import { createDiplomacyPanel } from "./diplomacyView";
 import { startGuide, type GuideStep } from "./guide";
 import { DIFFICULTIES, readProfile, RULERS } from "./profile";
@@ -173,6 +148,10 @@ export function createStrategicScene(engine: Engine, onLaunchMission: (context: 
   const ruler = () => RULERS[profile.ruler];
   const difficulty = () => DIFFICULTIES[profile.difficulty];
   const diplomacy = createDiplomacy(savedData?.diplomacy);
+  let commanderXp = savedData?.commanderXp ?? 0;
+  let playMs = savedData?.playMs ?? 0;
+  const RECORDS_KEY = "orbitalConquest.records";
+  const records = readRecords(localStorage.getItem(RECORDS_KEY));
   /** True while a new game waits for its ruler; nothing is saved until then. */
   let choosingProfile = savedData === null || savedData === undefined;
 
@@ -271,34 +250,21 @@ export function createStrategicScene(engine: Engine, onLaunchMission: (context: 
         toggleSidePanel(journalView!.panel, journalView!.refresh);
         break;
       case "c":
-        selectedRadars.forEach((s) => setRadarSelected(s, false));
-        selectedRadars.clear();
-        if (selectedColonist) setColonistSelected(selectedColonist, false);
-        selectedColonist = null;
-        combatShips.forEach((s) => {
-          selectedCombats.add(s);
-          setCombatSelected(s, true);
-        });
+        fleet.clearRadars();
+        fleet.clearColonist();
+        fleet.selectAllCombats();
         break;
       case "r":
-        selectedCombats.forEach((s) => setCombatSelected(s, false));
-        selectedCombats.clear();
-        if (selectedColonist) setColonistSelected(selectedColonist, false);
-        selectedColonist = null;
-        radarShips.forEach((s) => {
-          selectedRadars.add(s);
-          setRadarSelected(s, true);
-        });
+        fleet.clearCombats();
+        fleet.clearColonist();
+        fleet.selectAllRadars();
         break;
       case "escape":
         sidePanels.forEach((p) => (p.isVisible = false));
         developPanel.isVisible = false;
-        selectedCombats.forEach((s) => setCombatSelected(s, false));
-        selectedCombats.clear();
-        selectedRadars.forEach((s) => setRadarSelected(s, false));
-        selectedRadars.clear();
-        if (selectedColonist) setColonistSelected(selectedColonist, false);
-        selectedColonist = null;
+        fleet.clearCombats();
+        fleet.clearRadars();
+        fleet.clearColonist();
         break;
       default:
         return;
@@ -389,8 +355,8 @@ export function createStrategicScene(engine: Engine, onLaunchMission: (context: 
   }
   townCenterIcon.onPointerClickObservable.add(() => {
     if (isShiftDown && (selectedCombats.size > 0 || selectedRadars.size > 0)) {
-      if (selectedCombats.size > 0) orderCombatTo(townCenterPos, true);
-      if (selectedRadars.size > 0) orderRadarTo(townCenterPos, true);
+      if (selectedCombats.size > 0) fleet.orderCombatTo(townCenterPos, true);
+      if (selectedRadars.size > 0) fleet.orderRadarTo(townCenterPos, true);
       return;
     }
     toggleDevelopmentPanel(homeTarget);
@@ -510,9 +476,6 @@ export function createStrategicScene(engine: Engine, onLaunchMission: (context: 
     number,
     { claim: () => void; isOwned: () => boolean; getRemaining: () => number; setRemaining: (value: number) => void; depleteOne: () => number }
   >();
-  /** Populated once decorativePlanets is complete (see "AI empire" section below); the click
-   * handler below only reads from it once clicked, long after this closure captures it. */
-  const aiBaseByIndex = new Map<number, AiBase>();
 
   function createPlanetNameLabel(
     index: number,
@@ -612,21 +575,21 @@ export function createStrategicScene(engine: Engine, onLaunchMission: (context: 
       };
 
       icon.onPointerClickObservable.add(() => {
-        const base = aiBaseByIndex.get(i);
+        const base = enemy.baseByIndex.get(i);
         if (base && base.alive) {
           // An enemy-held planet: only an attack order makes sense here, not colonization.
-          if (selectedCombats.size > 0) orderCombatTo(body.pos, isShiftDown);
+          if (selectedCombats.size > 0) fleet.orderCombatTo(body.pos, isShiftDown);
           return;
         }
-        const hasFleetSelection = selectedColonist !== null || selectedCombats.size > 0 || selectedRadars.size > 0;
+        const hasFleetSelection = selection.colonist !== null || selectedCombats.size > 0 || selectedRadars.size > 0;
         if (planetState.colonized && !(isShiftDown && hasFleetSelection)) {
           toggleDevelopmentPanel(planetState.developTarget);
-        } else if (selectedColonist) {
-          orderColonistTo(selectedColonist, body.pos);
+        } else if (selection.colonist) {
+          fleet.orderColonistTo(selection.colonist, body.pos);
         } else if (selectedCombats.size > 0) {
-          orderCombatTo(body.pos, isShiftDown);
+          fleet.orderCombatTo(body.pos, isShiftDown);
         } else if (selectedRadars.size > 0) {
-          orderRadarTo(body.pos, isShiftDown);
+          fleet.orderRadarTo(body.pos, isShiftDown);
         }
       });
       mapRoot.addControl(icon);
@@ -717,303 +680,53 @@ export function createStrategicScene(engine: Engine, onLaunchMission: (context: 
   // ---------------------------------------------------------------------
   let homeIntegrity = HOME_INTEGRITY_MAX;
   let gameOver: "victory" | "defeat" | null = null;
-  const aiBases: AiBase[] = [];
-  const aiRaiders: AiRaider[] = [];
-
-  function spawnAiBase(planet: DecorativePlanet) {
-    const p = mapToPixels(planet.pos.x, planet.pos.z);
-    const ring = new Ellipse(`aiBaseRing-${planet.index}`);
-    ring.widthInPixels = 64;
-    ring.heightInPixels = 64;
-    ring.thickness = 3;
-    ring.color = "#e24a4a";
-    ring.background = "transparent";
-    ring.isVisible = false;
-    ring.isHitTestVisible = false;
-    ring.horizontalAlignment = Control.HORIZONTAL_ALIGNMENT_CENTER;
-    ring.verticalAlignment = Control.VERTICAL_ALIGNMENT_CENTER;
-    ring.leftInPixels = p.left;
-    ring.topInPixels = p.top;
-    mapRoot.addControl(ring);
-    zoomIndependentControls.push(ring);
-    registerBodyControl(planet.index, ring);
-
-    const badge = createIconBadge(`aiBaseBadge-${planet.index}`, AI_BASE_ICON, "#e24a4a", 20);
-    badge.horizontalAlignment = Control.HORIZONTAL_ALIGNMENT_CENTER;
-    badge.verticalAlignment = Control.VERTICAL_ALIGNMENT_CENTER;
-    badge.leftInPixels = p.left;
-    badge.topInPixels = p.top - 26;
-    badge.isHitTestVisible = false;
-    mapRoot.addControl(badge);
-    zoomIndependentControls.push(badge);
-    registerBodyControl(planet.index, badge);
-
-    const base: AiBase = {
-      planetIndex: planet.index,
-      pos: planet.pos,
-      power: AI_BASE_INITIAL_POWER,
-      alive: true,
-      ring,
-      badge,
-      raidCooldownMs: AI_BASE_RAID_COOLDOWN_MS + aiBases.length * AI_RAID_STAGGER_MS,
-      assaults: 0,
-    };
-    aiBases.push(base);
-    aiBaseByIndex.set(planet.index, base);
-    return base;
-  }
-
-  decorativePlanets
-    .filter((p) => p.pos.length() > INITIAL_REVEAL_RADIUS * 2)
-    .sort((a, b) => b.pos.length() - a.pos.length())
-    .slice(0, AI_BASE_COUNT)
-    .forEach(spawnAiBase);
-
-  // Difficulty curve: a second hostile faction's base appears once the player reaches one era
-  // past Space Age, and raider power keeps climbing with every era after that — the threat
-  // scales with the player's own progress instead of staying flat all game. SPACE_AGE_ERA_INDEX
-  // is declared later in this function, but this is only ever read from callbacks that run well
-  // after the whole synchronous setup below has finished (same forward-reference pattern used
-  // throughout this file) — never evaluated directly at this point in the setup.
-  let reinforcementSpawned = savedData?.reinforcementSpawned ?? false;
-  // Recreate the reinforcement base synchronously on load (before applySavedState runs) if this
-  // save already had one — otherwise aiBaseByIndex would have no entry for it to restore into.
-  if (reinforcementSpawned) {
-    const candidate = decorativePlanets.filter((p) => !aiBaseByIndex.get(p.index)?.alive).sort((a, b) => b.pos.length() - a.pos.length())[0];
-    if (candidate) spawnAiBase(candidate);
-  }
-  function maybeSpawnReinforcementBase() {
-    if (reinforcementSpawned || currentEraIndex < SPACE_AGE_ERA_INDEX + 1) return;
-    reinforcementSpawned = true;
-    const candidate = decorativePlanets
-      .filter((p) => !p.colonized && !aiBaseByIndex.get(p.index)?.alive)
-      .sort((a, b) => b.pos.length() - a.pos.length())[0];
-    if (!candidate) return;
-    spawnAiBase(candidate);
-    notify(`Une seconde faction hostile s'installe sur ${candidate.name} !`);
-  }
-
-  function destroyCombatShip(ship: CombatShip) {
-    const idx = combatShips.indexOf(ship);
-    if (idx === -1) return;
-    combatShips.splice(idx, 1);
-    selectedCombats.delete(ship);
-    const imgIdx = zoomIndependentControls.indexOf(ship.image);
-    if (imgIdx !== -1) zoomIndependentControls.splice(imgIdx, 1);
-    const ringIdx = zoomIndependentControls.indexOf(ship.ring);
-    if (ringIdx !== -1) zoomIndependentControls.splice(ringIdx, 1);
-    ship.image.dispose();
-    ship.ring.dispose();
-  }
-
-  /** Returns how many ships were destroyed. */
-  function applyDamageToFleet(ships: CombatShip[], totalDamage: number): number {
-    const fleet = ships.slice();
-    const after = distributeDamage(fleet.map((ship) => ship.hp), totalDamage);
-    let destroyedCount = 0;
-    fleet.forEach((ship, i) => {
-      ship.hp = after[i];
-      if (ship.hp <= 0) {
-        destroyCombatShip(ship);
-        destroyedCount++;
-      }
-    });
-    return destroyedCount;
-  }
-
-  function destroyAiRaider(raider: AiRaider) {
-    const idx = aiRaiders.indexOf(raider);
-    if (idx === -1) return;
-    aiRaiders.splice(idx, 1);
-    const imgIdx = zoomIndependentControls.indexOf(raider.image);
-    if (imgIdx !== -1) zoomIndependentControls.splice(imgIdx, 1);
-    const ringIdx = zoomIndependentControls.indexOf(raider.ring);
-    if (ringIdx !== -1) zoomIndependentControls.splice(ringIdx, 1);
-    raider.image.dispose();
-    raider.ring.dispose();
-  }
-
-  function destroyAiBase(base: AiBase) {
-    if (!base.alive) return;
-    base.alive = false;
-    base.ring.isVisible = false;
-    base.badge.isVisible = false;
-    notify(`Base ennemie de ${decorativePlanets.find((p) => p.index === base.planetIndex)?.name ?? "?"} détruite !`);
-    stats.aiBasesDestroyed++;
-    if (aiBases.length > 0 && aiBases.every((b) => !b.alive)) triggerVictory();
-  }
-
-  function createRaider(mapPosition: Vector3, targetPlanet: DevelopTarget, power: number, warned: boolean) {
-    const id = `${aiRaiders.length}-${Date.now()}`;
-
-    const ring = new Ellipse(`aiRaiderRing-${id}`);
-    ring.widthInPixels = 46;
-    ring.heightInPixels = 46;
-    ring.thickness = 2;
-    ring.color = "#e24a4a";
-    ring.background = "transparent";
-    ring.isVisible = false;
-    ring.isHitTestVisible = false;
-    ring.horizontalAlignment = Control.HORIZONTAL_ALIGNMENT_CENTER;
-    ring.verticalAlignment = Control.VERTICAL_ALIGNMENT_CENTER;
-    mapRoot.addControl(ring);
-    zoomIndependentControls.push(ring);
-
-    const image = createIconBadge(`aiRaider-${id}`, AI_RAIDER_ICON, "#e24a4a", 28);
-    image.horizontalAlignment = Control.HORIZONTAL_ALIGNMENT_CENTER;
-    image.verticalAlignment = Control.VERTICAL_ALIGNMENT_CENTER;
-    mapRoot.addControl(image);
-    zoomIndependentControls.push(image);
-    applyZoomCounterScale(mapRoot.scaleX);
-
-    const raider: AiRaider = {
-      image,
-      ring,
-      mapPosition,
-      target: targetPlanet.mapPosition.clone(),
-      power,
-      warned,
-      targetPlanet,
-    };
-    const p = mapToPixels(mapPosition.x, mapPosition.z);
-    image.leftInPixels = p.left;
-    image.topInPixels = p.top;
-    ring.leftInPixels = p.left;
-    ring.topInPixels = p.top;
-    aiRaiders.push(raider);
-  }
-
-  function spawnAiRaider(base: AiBase) {
-    const hasRadarCoverage = radarShips.length > 0;
-    // Colonies are now also fair game — not just Home — though Home stays the more likely target.
-    const colonizedTargets = allDevelopTargets.filter((t) => t !== homeTarget && t.graceMs <= 0);
-    const targetPlanet =
-      colonizedTargets.length > 0 && Math.random() < 0.5
-        ? colonizedTargets[Math.floor(Math.random() * colonizedTargets.length)]
-        : homeTarget;
-    // Raider power climbs with every era past Space Age — the threat escalates as the player
-    // advances instead of staying flat for the whole game.
-    const eraEscalation = Math.max(0, currentEraIndex - SPACE_AGE_ERA_INDEX) * 3;
-    const power = Math.round((AI_RAIDER_POWER + eraEscalation) * difficulty().raidPowerFactor);
-    createRaider(base.pos.clone(), targetPlanet, power, hasRadarCoverage);
-    if (hasRadarCoverage) {
-      notify(`Radar : un raid part vers ${targetPlanet.getName()} !`);
-      playSfx("raidWarning");
-    }
-  }
-
-  function updateAiRaiderVisualPosition(raider: AiRaider) {
-    const p = mapToPixels(raider.mapPosition.x, raider.mapPosition.z);
-    raider.image.leftInPixels = p.left;
-    raider.image.topInPixels = p.top;
-    raider.ring.leftInPixels = p.left;
-    raider.ring.topInPixels = p.top;
-  }
-
-  /** A colony at zero integrity is sacked, not lost: only Home can end the game. */
-  function sackColony(target: DevelopTarget) {
-    sackStorage(target.storage);
-    const populationLoss = Math.min(target.population, 1 + Math.floor(Math.random() * 2));
-    target.population -= populationLoss;
-    target.integrity = COLONY_INTEGRITY_MAX;
-    target.graceMs = COLONY_GRACE_MS;
-    notify(`${target.getName()} a été pillée : 30 % du stock et ${populationLoss} citoyen(s) perdus.`);
-    refreshHud();
-  }
-
-  /** A raider is consumed on arrival. Defenses are read from whichever planet is raided. */
-  function resolveRaid(raider: AiRaider) {
-    const target = raider.targetPlanet;
-    if (target.graceMs > 0) return; // sacked while this raider was in flight
-    const label = target.getName();
-    const defenders = combatShips.filter((s) => Vector3.Distance(s.mapPosition, target.mapPosition) <= AI_DEFENSE_RANGE);
-    const { effectivePower, repelled, damage } = raidOutcome({
-      raiderPower: raider.power,
-      minefield: buildingLevel(target.buildings, "minefield"),
-      flak: buildingLevel(target.buildings, "flak"),
-      shield: buildingLevel(target.buildings, "shield"),
-      defenders: defenders.length,
-      shipPowerFactor: ruler().shipPowerFactor,
-    });
-
-    if (repelled) {
-      notify(`Raid repoussé à ${label}.`);
-      playSfx("raidRepelled");
-      stats.raidsRepelled++;
-      return;
-    }
-
-    const destroyedCount = applyDamageToFleet(defenders, effectivePower);
-    const losses = destroyedCount > 0 ? ` ${destroyedCount} chasseur(s) perdu(s).` : "";
-    if (damage <= 0) {
-      notify(`Le dôme bouclier a absorbé le raid à ${label}.${losses}`);
-      return;
-    }
-    playSfx("raidDamage");
-    stats.raidsTakenDamage++;
-
-    if (target === homeTarget) {
+  const fleet = createFleet({
+    mapRoot,
+    zoomIndependentControls,
+    refreshZoom: () => applyZoomCounterScale(mapRoot.scaleX),
+    isShiftDown: () => isShiftDown,
+    homePos: () => townCenterPos,
+    notify: (message) => notify(message),
+    onStockChanged: () => {
+      refreshHud();
+      if (developPanel.isVisible) refreshDevelopPanel();
+    },
+  });
+  const { colonistShips, cargoShips, combatShips, radarShips, selection, selectedCombats, selectedRadars } = fleet;
+  const enemy = createEnemy({
+    mapRoot,
+    zoomIndependentControls,
+    refreshZoom: () => applyZoomCounterScale(mapRoot.scaleX),
+    registerBodyControl,
+    planets: decorativePlanets,
+    minBaseDistance: INITIAL_REVEAL_RADIUS * 2,
+    reinforced: savedData?.reinforcementSpawned ?? false,
+    fleet,
+    diplomacy,
+    stats,
+    home: () => homeTarget,
+    homePos: () => townCenterPos,
+    targets: () => allDevelopTargets,
+    eraIndex: () => currentEraIndex,
+    ruler,
+    difficulty,
+    awake: () => !gameOver && !pause.isPaused() && isSpaceProgramUnlocked(),
+    notify: (message) => notify(message),
+    breakTruce: () => breakTruce(),
+    leaderSays: (event) => leaderSays(event),
+    damageHome: (damage, losses) => {
       homeIntegrity = Math.max(0, homeIntegrity - damage);
       notify(`La base est attaquée : intégrité -${damage}.${losses}`);
       refreshHomeIntegrityStat();
       if (homeIntegrity <= 0) triggerDefeat();
-      return;
-    }
-
-    target.integrity = Math.max(0, target.integrity - damage);
-    if (target.integrity <= 0) sackColony(target);
-    else notify(`${label} attaquée : intégrité -${damage}.${losses}`);
-    if (currentDevelopTarget === target) refreshDevelopPanel();
-  }
-
-  window.setInterval(() => {
-    // The AI stays dormant until the player can actually build Combat Ships to fight back —
-    // otherwise a raid could land before there's any way to defend against it.
-    if (gameOver || pause.isPaused() || !isSpaceProgramUnlocked()) return;
-    maybeSpawnReinforcementBase();
-    if (tickDiplomacy(diplomacy, AI_TICK_MS)) notify("La trêve a expiré : l'ennemi reprend les armes.");
-    for (const target of allDevelopTargets) target.graceMs = Math.max(0, target.graceMs - AI_TICK_MS);
-    for (const base of aiBases) {
-      if (!base.alive) continue;
-      if (base.power < AI_BASE_MAX_POWER) {
-        base.power = Math.min(AI_BASE_MAX_POWER, base.power + AI_BASE_POWER_REGEN_PER_TICK);
-      }
-      if (diplomacy.stance !== "truce") base.raidCooldownMs -= AI_TICK_MS;
-      if (base.raidCooldownMs <= 0) {
-        base.raidCooldownMs = AI_BASE_RAID_COOLDOWN_MS * difficulty().raidIntervalFactor * raidIntervalFactor(diplomacy);
-        spawnAiRaider(base);
-      }
-
-      const attackers = combatShips.filter((s) => Vector3.Distance(s.mapPosition, base.pos) <= AI_CONTACT_RANGE);
-      if (attackers.length === 0) continue;
-      breakTruce();
-      const attackPower = attackers.length * COMBAT_SHIP_POWER * ruler().shipPowerFactor;
-      if (attackPower >= base.power) {
-        destroyAiBase(base);
-      } else {
-        const counterDamage = base.power;
-        base.power -= attackPower;
-        const destroyedCount = applyDamageToFleet(attackers, counterDamage);
-        notify(
-          destroyedCount > 0
-            ? `Assaut repoussé : ${destroyedCount} chasseur(s) perdu(s).`
-            : "Assaut repoussé : la flotte est endommagée mais tient."
-        );
-      }
-    }
-
-    // Missile batteries on every owned planet bombard the enemy base closest to Home.
-    const missileLevels = allDevelopTargets.reduce((sum, t) => sum + buildingLevel(t.buildings, "missileBattery"), 0);
-    if (missileLevels > 0 && diplomacy.stance !== "truce") {
-      const target = aiBases
-        .filter((b) => b.alive)
-        .sort((a, b) => Vector3.Distance(a.pos, townCenterPos) - Vector3.Distance(b.pos, townCenterPos))[0];
-      if (target) {
-        target.power = Math.max(0, target.power - missileLevels * MISSILE_DAMAGE_PER_LEVEL);
-        if (target.power <= 0) destroyAiBase(target);
-      }
-    }
-  }, AI_TICK_MS);
+    },
+    onColonyChanged: (target) => {
+      refreshHud();
+      if (currentDevelopTarget === target) refreshDevelopPanel();
+    },
+    onAllBasesDestroyed: () => triggerVictory(),
+  });
+  window.setInterval(enemy.tick, AI_TICK_MS);
 
   // ---------------------------------------------------------------------
   // Random events — small, mostly-positive swings that land at Home on an
@@ -1051,6 +764,8 @@ export function createStrategicScene(engine: Engine, onLaunchMission: (context: 
   minimapPanel.leftInPixels = 12;
   minimapPanel.topInPixels = -12;
   ui.addControl(minimapPanel);
+  // No room for it on a phone.
+  scene.onBeforeRenderObservable.add(() => (minimapPanel.isVisible = ui.getSize().width >= 700));
 
   solarSystem.forEach((body, i) => {
     const dot = new Ellipse(`minimapDot-${i}`);
@@ -1086,336 +801,15 @@ export function createStrategicScene(engine: Engine, onLaunchMission: (context: 
   });
 
   // ---------------------------------------------------------------------
-  // Colonist ships: sent to decorative planets, which can then be colonized
-  // by right-clicking them while a ship is occupying that position.
-  // ---------------------------------------------------------------------
-  const colonistShips: ColonistShip[] = [];
-  let selectedColonist: ColonistShip | null = null;
-  let colonistCounter = 0;
-
-  function isColonistShipAt(pos: Vector3): boolean {
-    return colonistShips.some((ship) => Vector3.Distance(ship.mapPosition, pos) <= COLONIZE_RANGE);
-  }
-
-  function orderColonistTo(ship: ColonistShip, destination: Vector3) {
-    ship.target = destination.clone();
-  }
-
-  function setColonistSelected(ship: ColonistShip, isSelected: boolean) {
-    ship.ring.isVisible = isSelected;
-    const scale = isSelected ? 1.25 : 1;
-    ship.image.scaleX = scale;
-    ship.image.scaleY = scale;
-  }
-
-  function selectColonist(ship: ColonistShip) {
-    if (selectedColonist && selectedColonist !== ship) {
-      setColonistSelected(selectedColonist, false);
-    }
-    selectedColonist = ship;
-    setColonistSelected(ship, true);
-  }
-
-
-  function spawnColonistShip(origin: Vector3 = townCenterPos): ColonistShip {
-    const id = colonistCounter++;
-    const mapPosition = spawnPointNear(origin);
-
-    const { ring, image } = createShipMarker(mapRoot, `colonist-${id}`, COLONIST_ICON, "#4a90e2", 30);
-    zoomIndependentControls.push(ring, image);
-    applyZoomCounterScale(mapRoot.scaleX);
-
-    const ship: ColonistShip = { image, ring, mapPosition, target: null };
-    image.onPointerClickObservable.add(() => selectColonist(ship));
-
-    placeMarker(ship);
-    colonistShips.push(ship);
-    return ship;
-  }
-
-  // ---------------------------------------------------------------------
-  // Cargo / Combat / Radar ships — all built from a planet's own Shipyard (see
-  // the Develop Panel), spawning near wherever they were commissioned rather
-  // than always at Home, since any colonized planet can build its own fleet.
-  // ---------------------------------------------------------------------
-  const cargoShips: CargoShip[] = [];
-  const combatShips: CombatShip[] = [];
-  const radarShips: RadarShip[] = [];
-  let selectedCargo: CargoShip | null = null;
-  /** Plain click replaces the selection; shift-click adds/removes — see isShiftDown. */
-  const selectedCombats = new Set<CombatShip>();
-  const selectedRadars = new Set<RadarShip>();
-  let cargoCounter = 0;
-  let combatCounter = 0;
-  let radarCounter = 0;
-
-  function spawnPointNear(origin: Vector3): Vector3 {
-    const angle = Math.random() * Math.PI * 2;
-    const r = 2 + Math.random() * 1.3;
-    return new Vector3(origin.x + Math.cos(angle) * r, 0, origin.z + Math.sin(angle) * r);
-  }
-
-  function setCargoSelected(ship: CargoShip, isSelected: boolean) {
-    ship.ring.isVisible = isSelected;
-    const scale = isSelected ? 1.25 : 1;
-    ship.image.scaleX = scale;
-    ship.image.scaleY = scale;
-  }
-  function selectCargo(ship: CargoShip) {
-    if (selectedCargo && selectedCargo !== ship) setCargoSelected(selectedCargo, false);
-    selectedCargo = ship;
-    setCargoSelected(ship, true);
-  }
-  function spawnCargoShip(origin: Vector3): CargoShip {
-    const id = cargoCounter++;
-    const mapPosition = spawnPointNear(origin);
-
-    const { ring, image } = createShipMarker(mapRoot, `cargo-${id}`, CARGO_ICON, "#e2b24a", 30);
-    zoomIndependentControls.push(ring, image);
-    applyZoomCounterScale(mapRoot.scaleX);
-
-    const ship: CargoShip = { image, ring, mapPosition, target: null, job: null };
-    image.onPointerClickObservable.add(() => selectCargo(ship));
-    placeMarker(ship);
-    cargoShips.push(ship);
-    return ship;
-  }
-
-  /** Picks the closest idle (jobless, stationary) cargo ship to the pickup point. */
-  function findIdleCargoShip(near: Vector3): CargoShip | undefined {
-    const idle = cargoShips.filter((s) => s.job === null && s.target === null);
-    idle.sort((a, b) => Vector3.Distance(a.mapPosition, near) - Vector3.Distance(b.mapPosition, near));
-    return idle[0];
-  }
-
-  function beginCargoPickup(ship: CargoShip) {
-    const job = ship.job;
-    if (!job) return;
-    const actual = Math.min(job.amount, job.from.storage[job.resource], job.to.capacity - job.to.storage[job.resource]);
-    if (actual <= 0) {
-      ship.job = null;
-      return;
-    }
-    job.from.storage[job.resource] -= actual;
-    job.carrying = actual;
-    job.phase = "toDropoff";
-    ship.target = job.to.mapPosition.clone();
-    refreshHud();
-    if (developPanel.isVisible) refreshDevelopPanel();
-  }
-
-  function completeCargoDropoff(ship: CargoShip) {
-    const job = ship.job;
-    if (!job) return;
-    depositTo(job.to.storage, job.resource, job.carrying, job.to.capacity);
-    ship.job = null;
-    refreshHud();
-    if (developPanel.isVisible) refreshDevelopPanel();
-  }
-
-  /** Sends the nearest idle cargo ship to haul `resource` from `from` to `to`. */
-  function dispatchCargoShip(from: DevelopTarget, to: DevelopTarget, resource: keyof PlanetStorage, amount: number) {
-    const ship = findIdleCargoShip(from.mapPosition);
-    if (!ship) {
-      notify("Aucun cargo libre : construisez-en un au chantier spatial.");
-      return;
-    }
-    ship.job = { from, to, resource, amount, carrying: 0, phase: "toPickup" };
-    if (Vector3.Distance(ship.mapPosition, from.mapPosition) <= ARRIVE_EPSILON) {
-      beginCargoPickup(ship);
-    } else {
-      ship.target = from.mapPosition.clone();
-    }
-  }
-
-  function setCombatSelected(ship: CombatShip, isSelected: boolean) {
-    ship.ring.isVisible = isSelected;
-    const scale = isSelected ? 1.25 : 1;
-    ship.image.scaleX = scale;
-    ship.image.scaleY = scale;
-  }
-  function selectCombat(ship: CombatShip) {
-    if (isShiftDown) {
-      if (selectedCombats.has(ship)) {
-        selectedCombats.delete(ship);
-        setCombatSelected(ship, false);
-      } else {
-        selectedCombats.add(ship);
-        setCombatSelected(ship, true);
-      }
-      return;
-    }
-    selectedCombats.forEach((s) => setCombatSelected(s, false));
-    selectedCombats.clear();
-    selectedCombats.add(ship);
-    setCombatSelected(ship, true);
-  }
-  /** Orders the whole current combat selection to move together. Shift-click queues the
-   * destination as a rally waypoint instead of replacing the ship's current order. */
-  function orderCombatTo(destination: Vector3, append = false) {
-    selectedCombats.forEach((ship) => {
-      if (append && ship.target) {
-        ship.queue.push(destination.clone());
-      } else {
-        ship.target = destination.clone();
-        ship.queue = [];
-      }
-    });
-  }
-  function spawnCombatShip(origin: Vector3): CombatShip {
-    const id = combatCounter++;
-    const mapPosition = spawnPointNear(origin);
-
-    const { ring, image } = createShipMarker(mapRoot, `combat-${id}`, COMBAT_ICON, "#e24a4a", 30);
-    zoomIndependentControls.push(ring, image);
-    applyZoomCounterScale(mapRoot.scaleX);
-
-    const ship: CombatShip = { image, ring, mapPosition, target: null, hp: COMBAT_SHIP_MAX_HP, queue: [] };
-    image.onPointerClickObservable.add(() => selectCombat(ship));
-    placeMarker(ship);
-    combatShips.push(ship);
-    return ship;
-  }
-
-  function setRadarSelected(ship: RadarShip, isSelected: boolean) {
-    ship.ring.isVisible = isSelected;
-    const scale = isSelected ? 1.25 : 1;
-    ship.image.scaleX = scale;
-    ship.image.scaleY = scale;
-  }
-  function selectRadar(ship: RadarShip) {
-    if (isShiftDown) {
-      if (selectedRadars.has(ship)) {
-        selectedRadars.delete(ship);
-        setRadarSelected(ship, false);
-      } else {
-        selectedRadars.add(ship);
-        setRadarSelected(ship, true);
-      }
-      return;
-    }
-    selectedRadars.forEach((s) => setRadarSelected(s, false));
-    selectedRadars.clear();
-    selectedRadars.add(ship);
-    setRadarSelected(ship, true);
-  }
-  /** Orders the whole current radar selection to move together. Shift-click queues the
-   * destination as a rally waypoint instead of replacing the ship's current order. */
-  function orderRadarTo(destination: Vector3, append = false) {
-    selectedRadars.forEach((ship) => {
-      if (append && ship.target) {
-        ship.queue.push(destination.clone());
-      } else {
-        ship.target = destination.clone();
-        ship.queue = [];
-      }
-    });
-  }
-  function spawnRadarShip(origin: Vector3): RadarShip {
-    const id = radarCounter++;
-    const mapPosition = spawnPointNear(origin);
-
-    const { ring, image } = createShipMarker(mapRoot, `radar-${id}`, RADAR_ICON, "#4ae2d0", 30);
-    zoomIndependentControls.push(ring, image);
-    applyZoomCounterScale(mapRoot.scaleX);
-
-    const ship: RadarShip = { image, ring, mapPosition, target: null, queue: [] };
-    image.onPointerClickObservable.add(() => selectRadar(ship));
-    placeMarker(ship);
-    radarShips.push(ship);
-    return ship;
-  }
-
-  // ---------------------------------------------------------------------
   // Per-frame ship movement
   // ---------------------------------------------------------------------
   function updateWorld(dt: number) {
     if (pause.isPaused() || !isFinite(dt) || dt <= 0) return;
 
-    for (const ship of colonistShips) {
-      if (!ship.target) continue;
-      const pos = ship.mapPosition;
-      const toTarget = ship.target.subtract(pos);
-      toTarget.y = 0;
-      const distance = toTarget.length();
-
-      if (distance <= ARRIVE_EPSILON) {
-        pos.x = ship.target.x;
-        pos.z = ship.target.z;
-        ship.target = null;
-        placeMarker(ship);
-        continue;
-      }
-
-      const step = Math.min(COLONIST_SPEED * dt, distance);
-      const direction = toTarget.scale(1 / distance);
-      pos.addInPlace(direction.scale(step));
-      placeMarker(ship);
-    }
-
-    for (const ship of cargoShips) {
-      if (!ship.target) continue;
-      const pos = ship.mapPosition;
-      const toTarget = ship.target.subtract(pos);
-      toTarget.y = 0;
-      const distance = toTarget.length();
-
-      if (distance <= ARRIVE_EPSILON) {
-        pos.x = ship.target.x;
-        pos.z = ship.target.z;
-        ship.target = null;
-        placeMarker(ship);
-        if (ship.job) {
-          if (ship.job.phase === "toPickup") beginCargoPickup(ship);
-          else completeCargoDropoff(ship);
-        }
-        continue;
-      }
-
-      const step = Math.min(CARGO_SPEED * dt, distance);
-      const direction = toTarget.scale(1 / distance);
-      pos.addInPlace(direction.scale(step));
-      placeMarker(ship);
-    }
-
-    for (const ship of combatShips) {
-      if (!ship.target) continue;
-      const pos = ship.mapPosition;
-      const toTarget = ship.target.subtract(pos);
-      toTarget.y = 0;
-      const distance = toTarget.length();
-
-      if (distance <= ARRIVE_EPSILON) {
-        pos.x = ship.target.x;
-        pos.z = ship.target.z;
-        ship.target = ship.queue.shift() ?? null;
-        placeMarker(ship);
-        continue;
-      }
-
-      const step = Math.min(COMBAT_SPEED * dt, distance);
-      const direction = toTarget.scale(1 / distance);
-      pos.addInPlace(direction.scale(step));
-      placeMarker(ship);
-    }
+    if (!gameOver) playMs += dt * 1000;
+    fleet.move(dt);
 
     for (const ship of radarShips) {
-      if (ship.target) {
-        const pos = ship.mapPosition;
-        const toTarget = ship.target.subtract(pos);
-        toTarget.y = 0;
-        const distance = toTarget.length();
-        if (distance <= ARRIVE_EPSILON) {
-          pos.x = ship.target.x;
-          pos.z = ship.target.z;
-          ship.target = ship.queue.shift() ?? null;
-        } else {
-          const step = Math.min(RADAR_SPEED * dt, distance);
-          const direction = toTarget.scale(1 / distance);
-          pos.addInPlace(direction.scale(step));
-        }
-        placeMarker(ship);
-      }
       // Passive area scan, independent of what the camera is currently looking at.
       solarSystem.forEach((body, i) => {
         if (discovered[i]) return;
@@ -1423,41 +817,15 @@ export function createStrategicScene(engine: Engine, onLaunchMission: (context: 
       });
     }
 
-    if (!gameOver) {
-      // .slice() so resolveRaid()/destroyAiRaider() can mutate aiRaiders mid-loop safely.
-      for (const raider of aiRaiders.slice()) {
-        if (!raider.target) continue;
-        const pos = raider.mapPosition;
-        const toTarget = raider.target.subtract(pos);
-        toTarget.y = 0;
-        const distance = toTarget.length();
-        if (distance <= AI_CONTACT_RANGE) {
-          pos.x = raider.target.x;
-          pos.z = raider.target.z;
-          raider.target = null;
-          resolveRaid(raider);
-          destroyAiRaider(raider);
-          continue;
-        }
-        if (!raider.warned && Vector3.Distance(pos, raider.targetPlanet.mapPosition) <= AI_LATE_WARNING_RANGE) {
-          raider.warned = true;
-          notify(`Un raid approche de ${raider.targetPlanet.getName()} : impact dans ${Math.ceil(distance / AI_RAIDER_SPEED)} s !`);
-          playSfx("raidWarning");
-        }
-        const step = Math.min(AI_RAIDER_SPEED * dt, distance);
-        const direction = toTarget.scale(1 / distance);
-        pos.addInPlace(direction.scale(step));
-        updateAiRaiderVisualPosition(raider);
-      }
-    }
+    if (!gameOver) enemy.advance(dt);
 
     colonizeButton.isVisible =
-      selectedColonist !== null &&
+      selection.colonist !== null &&
       decorativePlanets.some(
         (p) =>
           !p.colonized &&
-          !aiBaseByIndex.get(p.index)?.alive &&
-          Vector3.Distance(selectedColonist!.mapPosition, p.pos) <= COLONIZE_RANGE
+          !enemy.baseByIndex.get(p.index)?.alive &&
+          Vector3.Distance(selection.colonist!.mapPosition, p.pos) <= COLONIZE_RANGE
       );
 
     tickProductionQueue(dt * 1000);
@@ -1490,7 +858,7 @@ export function createStrategicScene(engine: Engine, onLaunchMission: (context: 
     const clickY = evt.clientY - rect.top - rect.height / 2;
 
     for (const planet of decorativePlanets) {
-      if (planet.colonized || aiBaseByIndex.get(planet.index)?.alive) continue;
+      if (planet.colonized || enemy.baseByIndex.get(planet.index)?.alive) continue;
       const screenX = mapRoot.leftInPixels + planet.pos.x * BASE_SCALE * mapRoot.scaleX;
       const screenY = mapRoot.topInPixels + planet.pos.z * BASE_SCALE * mapRoot.scaleY;
       const hitRadius = (planet.sizePx / 2) * mapRoot.scaleX + 6;
@@ -1498,7 +866,7 @@ export function createStrategicScene(engine: Engine, onLaunchMission: (context: 
       const dy = clickY - screenY;
       if (dx * dx + dy * dy > hitRadius * hitRadius) continue;
 
-      if (isColonistShipAt(planet.pos)) {
+      if (fleet.isColonistShipAt(planet.pos)) {
         markPlanetColonized(planet);
       }
       return;
@@ -1507,12 +875,12 @@ export function createStrategicScene(engine: Engine, onLaunchMission: (context: 
 
   /** The reliable, device-agnostic path: colonize whichever planet the selected ship is sitting on. */
   function tryColonizeFromSelectedShip() {
-    if (!selectedColonist) return;
+    if (!selection.colonist) return;
     const planet = decorativePlanets.find(
       (p) =>
         !p.colonized &&
-        !aiBaseByIndex.get(p.index)?.alive &&
-        Vector3.Distance(selectedColonist!.mapPosition, p.pos) <= COLONIZE_RANGE
+        !enemy.baseByIndex.get(p.index)?.alive &&
+        Vector3.Distance(selection.colonist!.mapPosition, p.pos) <= COLONIZE_RANGE
     );
     if (!planet) return;
     markPlanetColonized(planet);
@@ -1527,6 +895,33 @@ export function createStrategicScene(engine: Engine, onLaunchMission: (context: 
   let dragStartY = 0;
   let lastX = 0;
   let lastY = 0;
+
+  // Two fingers on the map zoom it.
+  const fingers = new Map<number, { x: number; y: number }>();
+  let pinching = false;
+  const spread = () => {
+    const [a, b] = [...fingers.values()];
+    return Math.hypot(a.x - b.x, a.y - b.y);
+  };
+  const onFingerDown = (e: PointerEvent) => {
+    if (e.pointerType !== "touch" || suspended) return;
+    fingers.set(e.pointerId, { x: e.clientX, y: e.clientY });
+    if (fingers.size === 2) pinching = true;
+  };
+  const onFingerMove = (e: PointerEvent) => {
+    if (!fingers.has(e.pointerId)) return;
+    const before = fingers.size === 2 ? spread() : 0;
+    fingers.set(e.pointerId, { x: e.clientX, y: e.clientY });
+    if (before > 0) changeZoom(Math.min(MAX_ZOOM, Math.max(dynamicMinZoom, (mapRoot.scaleX * spread()) / before)));
+  };
+  const onFingerUp = (e: PointerEvent) => {
+    fingers.delete(e.pointerId);
+    if (fingers.size === 0) pinching = false;
+  };
+  canvas.addEventListener("pointerdown", onFingerDown);
+  canvas.addEventListener("pointermove", onFingerMove);
+  canvas.addEventListener("pointerup", onFingerUp);
+  canvas.addEventListener("pointercancel", onFingerUp);
 
   scene.onPointerObservable.add((pointerInfo) => {
     switch (pointerInfo.type) {
@@ -1545,6 +940,7 @@ export function createStrategicScene(engine: Engine, onLaunchMission: (context: 
         break;
       }
       case PointerEventTypes.POINTERMOVE: {
+        if (pinching) isPointerDown = false;
         if (!isPointerDown) return;
         const evt = pointerInfo.event as PointerEvent;
         if (!hasDragged) {
@@ -1645,6 +1041,7 @@ export function createStrategicScene(engine: Engine, onLaunchMission: (context: 
   function triggerVictory() {
     if (gameOver) return;
     gameOver = "victory";
+    recordVictory();
     playSfx("victory");
     showGameOverOverlay(true);
   }
@@ -1784,10 +1181,10 @@ export function createStrategicScene(engine: Engine, onLaunchMission: (context: 
       return;
     }
     const origin = target.mapPosition;
-    if (order.kind === "transport") spawnColonistShip(origin);
-    else if (order.kind === "cargo") spawnCargoShip(origin);
-    else if (order.kind === "combat") spawnCombatShip(origin);
-    else spawnRadarShip(origin);
+    if (order.kind === "transport") fleet.spawnColonistShip(origin);
+    else if (order.kind === "cargo") fleet.spawnCargoShip(origin);
+    else if (order.kind === "combat") fleet.spawnCombatShip(origin);
+    else fleet.spawnRadarShip(origin);
     if (currentDevelopTarget === target) refreshDevelopPanel();
     notify(`${SHIP_DEFS.find((def) => def.kind === order.kind)?.label} construit à ${target.getName()}.`);
     playSfx("build");
@@ -1862,6 +1259,34 @@ export function createStrategicScene(engine: Engine, onLaunchMission: (context: 
     if (diplomacy.stance !== "truce") return;
     declareWar(diplomacy);
     notify("La trêve est rompue : c'est la guerre.");
+    leaderSays("broken");
+  }
+
+  function leaderSays(event: LeaderEvent) {
+    diplomacy.said = event;
+    const leader = leaderOf(diplomacy);
+    showNotification(`${leader.name}, ${leader.title.toLowerCase()}`, { quote: leader.lines[event], emblem: "flag", grave: true });
+  }
+
+  function checkAchievements() {
+    const fresh = unlock(records, {
+      eraIndex: currentEraIndex,
+      planets: ownedPlanetsCount,
+      shipsBuilt: stats.shipsBuilt,
+      missionsWon: stats.missionsWon,
+      raidsRepelled: stats.raidsRepelled,
+      basesDestroyed: stats.aiBasesDestroyed,
+      tributes: diplomacy.tributes,
+      commanderLevel: commanderLevel(commanderXp),
+      won: gameOver === "victory" ? profile.difficulty : null,
+    });
+    if (fresh.length === 0) return;
+    localStorage.setItem(RECORDS_KEY, JSON.stringify(records));
+    for (const achievement of fresh) notify(`Succès débloqué : ${achievement.label}.`);
+  }
+
+  function recordVictory() {
+    if (recordWin(records, profile.difficulty, playMs)) localStorage.setItem(RECORDS_KEY, JSON.stringify(records));
   }
 
   function payTribute() {
@@ -1870,7 +1295,8 @@ export function createStrategicScene(engine: Engine, onLaunchMission: (context: 
       return;
     }
     signTruce(diplomacy);
-    [...aiRaiders].forEach(destroyAiRaider);
+    leaderSays("tribute");
+    [...enemy.raiders].forEach(enemy.destroyRaider);
     notify("Trêve conclue : l'ennemi rappelle ses raids.");
     refreshHud();
     saveGame();
@@ -1882,6 +1308,7 @@ export function createStrategicScene(engine: Engine, onLaunchMission: (context: 
       ...request,
       damageFactor: difficulty().missionDamageFactor,
       lootFactor: request.kind === "assault" ? lootFactor(diplomacy) : 1,
+      commanderLevel: commanderLevel(commanderXp),
     };
     pendingMission = { context, baseIndex };
     saveGame();
@@ -1890,9 +1317,7 @@ export function createStrategicScene(engine: Engine, onLaunchMission: (context: 
 
   function assaultTarget(): AiBase | undefined {
     if (gameOver || !isSpaceProgramUnlocked()) return undefined;
-    return aiBases
-      .filter((b) => b.alive)
-      .sort((a, b) => Vector3.Distance(a.pos, townCenterPos) - Vector3.Distance(b.pos, townCenterPos))[0];
+    return enemy.nearestBase();
   }
 
   function refreshCorner() {
@@ -1963,6 +1388,7 @@ export function createStrategicScene(engine: Engine, onLaunchMission: (context: 
       }
     }
     checkObjectives();
+    checkAchievements();
     refreshCorner();
   }
 
@@ -1973,6 +1399,10 @@ export function createStrategicScene(engine: Engine, onLaunchMission: (context: 
     const kind = mission.context.kind ?? "expedition";
     depositReward(result.reward);
     if (result.success) stats.missionsWon++;
+    const levelBefore = commanderLevel(commanderXp);
+    commanderXp += missionXp(result.success, kind);
+    const level = commanderLevel(commanderXp);
+    if (level > levelBefore) notify(`Promotion : commandant niveau ${level} (${PERKS[level]}).`);
     if (kind !== "incursion") missionReadyAt = Date.now() + MISSION_COOLDOWN_MS;
 
     if (kind === "incursion") {
@@ -1980,10 +1410,10 @@ export function createStrategicScene(engine: Engine, onLaunchMission: (context: 
       if (result.success) notify("Incursion repoussée.");
       else loseIncursion();
     } else if (kind === "assault" && result.success) {
-      const base = aiBases.find((b) => b.planetIndex === mission.baseIndex && b.alive);
+      const base = enemy.bases.find((b) => b.planetIndex === mission.baseIndex && b.alive);
       if (base) {
         base.assaults++;
-        if (base.assaults >= ASSAULTS_TO_DESTROY_BASE) destroyAiBase(base);
+        if (base.assaults >= ASSAULTS_TO_DESTROY_BASE) enemy.destroyBase(base);
         else notify(`Base de ${mission.context.planetName} ébranlée : un autre assaut la détruira.`);
       }
     } else {
@@ -2130,7 +1560,7 @@ export function createStrategicScene(engine: Engine, onLaunchMission: (context: 
       if (currentDevelopTarget === homeTarget) return;
       const resource = TRANSFER_RESOURCES[transferResourceIndex];
       const [from, to] = direction === "in" ? [homeTarget, currentDevelopTarget] : [currentDevelopTarget, homeTarget];
-      dispatchCargoShip(from, to, resource, CARGO_TRIP_AMOUNT);
+      fleet.dispatchCargoShip(from, to, resource, CARGO_TRIP_AMOUNT);
     },
   });
   const developPanel = baseView.panel;
@@ -2331,7 +1761,7 @@ export function createStrategicScene(engine: Engine, onLaunchMission: (context: 
         specialty: body.mineable ? "—" : SPECIALIZATION_INFO[body.specialization].label.replace("Colonie ", ""),
         distance: body.pos.length(),
         owned: node?.isOwned() ?? decorativePlanets.some((p) => p.index === index && p.colonized),
-        enemy: Boolean(aiBaseByIndex.get(index)?.alive),
+        enemy: Boolean(enemy.baseByIndex.get(index)?.alive),
       }];
     });
   }
@@ -2424,7 +1854,9 @@ export function createStrategicScene(engine: Engine, onLaunchMission: (context: 
   });
 
   // The left-docked panels share one spot, so opening one closes the others.
+  const recordsView = createRecordsPanel(ui, records);
   const gameMenu = createGameMenu(ui, {
+    showRecords: () => toggleSidePanel(recordsView.panel, recordsView.refresh),
     save: () => saveGame(),
     snapshot: () => collectSaveData(),
     notify,
@@ -2438,9 +1870,10 @@ export function createStrategicScene(engine: Engine, onLaunchMission: (context: 
     declare: () => {
       declareWar(diplomacy);
       notify("Guerre déclarée à l'empire ennemi !");
+      leaderSays("declared");
     },
   });
-  const sidePanels = [diplomacyView.panel, planetList.panel, techTree.panel, journalView.panel, statsView.panel, settings.panel, gameMenu.panel];
+  const sidePanels = [recordsView.panel, gameMenu.panel, diplomacyView.panel, planetList.panel, techTree.panel, journalView.panel, statsView.panel, settings.panel, gameMenu.panel];
   function toggleSidePanel(panel: Rectangle, refresh?: () => void) {
     const show = !panel.isVisible;
     sidePanels.forEach((p) => (p.isVisible = false));
@@ -2462,9 +1895,12 @@ export function createStrategicScene(engine: Engine, onLaunchMission: (context: 
   scene.onBeforeRenderObservable.add(() => {
     dock.refresh();
     diplomacyView.refresh();
+    recordsView.refresh();
   });
+  fitToScreen(ui, scene);
 
   function showVictoryOverlay() {
+    recordVictory();
     showEndOfGame(ui, {
       speech: "Des cavernes aux étoiles : mon peuple, quel chemin !",
       summary: endSummary(),
@@ -2496,6 +1932,8 @@ export function createStrategicScene(engine: Engine, onLaunchMission: (context: 
     return {
       profile,
       diplomacy,
+      commanderXp,
+      playMs,
       version: 1,
       currentEraIndex,
       alloysDiscovered,
@@ -2540,17 +1978,17 @@ export function createStrategicScene(engine: Engine, onLaunchMission: (context: 
       })),
       combatShips: combatShips.map((s) => ({ ...savedShip(s), hp: s.hp, queue: s.queue.map(({ x, z }) => ({ x, z })) })),
       radarShips: radarShips.map((s) => ({ ...savedShip(s), queue: s.queue.map(({ x, z }) => ({ x, z })) })),
-      raiders: aiRaiders.map((r) => ({
+      raiders: enemy.raiders.map((r) => ({
         x: r.mapPosition.x,
         z: r.mapPosition.z,
         power: r.power,
         warned: r.warned,
         target: r.targetPlanet.key,
       })),
-      aiBases: aiBases.map((b) => ({ planetIndex: b.planetIndex, alive: b.alive, power: b.power, assaults: b.assaults })),
+      aiBases: enemy.bases.map((b) => ({ planetIndex: b.planetIndex, alive: b.alive, power: b.power, assaults: b.assaults })),
       homeIntegrity,
       stats,
-      reinforcementSpawned,
+      reinforcementSpawned: enemy.reinforced(),
       journal,
       missionReadyAt,
       productionQueue: productionQueue.map(({ order, label, totalMs, remainingMs }) => ({ order, label, totalMs, remainingMs })),
@@ -2604,12 +2042,12 @@ export function createStrategicScene(engine: Engine, onLaunchMission: (context: 
     });
 
     savedData.colonistShips.forEach((s) => {
-      const ship = spawnColonistShip();
+      const ship = fleet.spawnColonistShip();
       placeShip(ship, s);
       placeMarker(ship);
     });
     (savedData.cargoShips ?? []).forEach((s) => {
-      const ship = spawnCargoShip(townCenterPos);
+      const ship = fleet.spawnCargoShip(townCenterPos);
       placeShip(ship, s);
       const from = allDevelopTargets.find((t) => t.key === s.job?.from);
       const to = allDevelopTargets.find((t) => t.key === s.job?.to);
@@ -2617,30 +2055,30 @@ export function createStrategicScene(engine: Engine, onLaunchMission: (context: 
       placeMarker(ship);
     });
     (savedData.combatShips ?? []).forEach((s) => {
-      const ship = spawnCombatShip(townCenterPos);
+      const ship = fleet.spawnCombatShip(townCenterPos);
       placeShip(ship, s);
       ship.queue = (s.queue ?? []).map(({ x, z }) => new Vector3(x, 0, z));
       ship.hp = s.hp ?? COMBAT_SHIP_MAX_HP;
       placeMarker(ship);
     });
     (savedData.radarShips ?? []).forEach((s) => {
-      const ship = spawnRadarShip(townCenterPos);
+      const ship = fleet.spawnRadarShip(townCenterPos);
       placeShip(ship, s);
       ship.queue = (s.queue ?? []).map(({ x, z }) => new Vector3(x, 0, z));
       placeMarker(ship);
     });
 
     (savedData.aiBases ?? []).forEach((saved) => {
-      const base = aiBaseByIndex.get(saved.planetIndex);
+      const base = enemy.baseByIndex.get(saved.planetIndex);
       if (!base) return;
       base.power = saved.power;
       base.assaults = saved.assaults ?? 0;
-      if (!saved.alive) destroyAiBase(base);
+      if (!saved.alive) enemy.destroyBase(base);
     });
     homeIntegrity = savedData.homeIntegrity ?? homeIntegrity;
     for (const r of savedData.raiders ?? []) {
       const target = allDevelopTargets.find((t) => t.key === r.target) ?? homeTarget;
-      createRaider(new Vector3(r.x, 0, r.z), target, r.power, r.warned);
+      enemy.createRaider(new Vector3(r.x, 0, r.z), target, r.power, r.warned);
     }
 
     refreshHud();

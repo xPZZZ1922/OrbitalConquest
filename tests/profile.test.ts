@@ -1,5 +1,7 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
+import { readRecords, recordWin, unlock } from "../src/strategic/achievements.ts";
+import { commanderLevel, commanderStats, missionXp } from "../src/mission/missions.ts";
 import { createDiplomacy, declareWar, signTruce, tickDiplomacy, tributeCost, TRUCE_MS } from "../src/strategic/diplomacy.ts";
 import { readProfile, RULERS } from "../src/strategic/profile.ts";
 
@@ -20,4 +22,22 @@ test("a truce expires once, and each tribute costs more", () => {
   const peacetime = tributeCost(state).minerals;
   declareWar(state);
   assert.equal(tributeCost(state).minerals, peacetime * 2);
+});
+
+test("achievements unlock once and only faster wins are recorded", () => {
+  const records = readRecords("not json");
+  const progress = { eraIndex: 1, planets: 1, shipsBuilt: 0, missionsWon: 0, raidsRepelled: 0, basesDestroyed: 0, tributes: 0, commanderLevel: 1, won: null };
+  assert.deepEqual(unlock(records, progress).map((a) => a.id), ["bronze"]);
+  assert.equal(unlock(records, progress).length, 0);
+  assert.equal(recordWin(records, "normal", 5000), true);
+  assert.equal(recordWin(records, "normal", 9000), false);
+  assert.equal(records.bestMs.normal, 5000);
+});
+
+test("the commander levels up with experience and gets stronger", () => {
+  assert.equal(commanderLevel(0), 1);
+  assert.equal(commanderLevel(100), 2);
+  assert.equal(commanderLevel(10_000), 5);
+  assert.ok(commanderStats(5).maxHealth > commanderStats(1).maxHealth);
+  assert.ok(missionXp(true, "assault") > missionXp(false, "assault"));
 });

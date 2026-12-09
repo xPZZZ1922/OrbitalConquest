@@ -8,6 +8,7 @@ interface GameMenuActions {
   snapshot: () => unknown;
   notify: (message: string) => void;
   restart: () => void;
+  showRecords: () => void;
 }
 
 const SLOT_COUNT = 3;
@@ -15,7 +16,7 @@ const slotKey = (slot: number) => `${SAVE_KEY}.slot${slot}`;
 
 /** Save now, three manual slots, new game. */
 export function createGameMenu(ui: AdvancedDynamicTexture, actions: GameMenuActions) {
-  const { panel, body } = createSidePanel(ui, "gamePanel", "Partie", 300);
+  const { panel, body } = createSidePanel(ui, "gamePanel", "Partie", 340);
 
   let feedback: number | undefined;
   const save = createButton("saveGameButton", "Sauvegarder", { width: 200, height: 32 }, () => {
@@ -64,6 +65,7 @@ export function createGameMenu(ui: AdvancedDynamicTexture, actions: GameMenuActi
     );
   }
 
+  body.addControl(createButton("recordsButton", "Succès et records", { width: 200, height: 32 }, actions.showRecords));
   body.addControl(createButton("newGameButton", "Nouvelle partie", { width: 200, height: 32, background: "#7a2a2a" }, actions.restart));
   return { panel };
 }

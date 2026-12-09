@@ -24,7 +24,8 @@ export type SpeechKind =
 
 // Matched in order against the French messages sent to notify().
 const PATTERNS: Array<[SpeechKind, RegExp]> = [
-  ["objective", /^Objectif atteint/],
+  ["objective", /^Objectif atteint|^Succès débloqué/],
+  ["victory", /^Promotion/],
   ["truce", /^Trêve conclue/],
   ["war", /^Guerre déclarée|^La trêve (est rompue|a expiré)/],
   ["era", /^Nouvelle ère/],

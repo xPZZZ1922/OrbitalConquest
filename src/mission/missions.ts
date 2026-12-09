@@ -11,6 +11,7 @@ export interface MissionContext {
   damageFactor?: number;
   /** Above 1 while at war. */
   lootFactor?: number;
+  commanderLevel?: number;
 }
 
 export interface MissionReward {
@@ -229,6 +230,30 @@ export function planMission(context: MissionContext): MissionPlan {
       energy: Math.round(template.reward.energy * scale),
       tools: Math.round(template.reward.tools * scale),
     },
+  };
+}
+
+/** Experience needed to reach levels 2 to 5. */
+const LEVEL_XP = [100, 250, 450, 700];
+
+export const commanderLevel = (xp: number) => 1 + LEVEL_XP.filter((needed) => xp >= needed).length;
+
+/** What a mission teaches; defeats teach a little too. */
+export function missionXp(success: boolean, kind: MissionContext["kind"]): number {
+  if (!success) return 15;
+  return kind === "assault" ? 120 : 60;
+}
+
+/** The new ability gained on reaching each level. */
+export const PERKS = ["", "", "+15 points de vie", "esquive plus rapide à recharger", "explosion du plasma élargie", "récupération lente de la santé"];
+
+export function commanderStats(level: number) {
+  return {
+    maxHealth: 100 + (level - 1) * 15,
+    damageFactor: 1 + (level - 1) * 0.08,
+    dashCooldownFactor: level >= 3 ? 0.7 : 1,
+    splashFactor: level >= 4 ? 1.4 : 1,
+    regenPerSecond: level >= 5 ? 2 : 0,
   };
 }
 

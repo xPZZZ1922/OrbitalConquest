@@ -34,7 +34,9 @@ import type { IGameScene } from "../core/SceneManager";
 import { playSfx } from "../core/AudioManager";
 import { createCard, createIcon, THEME } from "../core/hudTheme";
 import { createCharacter, createLook, type Character } from "./characters";
-import { aimAssist, isCovered, MissionContext, MissionResult, planMission, pushOut } from "./missions";
+import { fitToScreen } from "../core/fitToScreen";
+import { createTouchControls } from "./touchControls";
+import { aimAssist, commanderStats, isCovered, MissionContext, MissionResult, planMission, pushOut } from "./missions";
 
 interface Enemy {
   mesh: Mesh;
@@ -49,7 +51,6 @@ interface Enemy {
   healthFill: Rectangle;
 }
 
-const PLAYER_MAX_HEALTH = 100;
 const PLAYER_MOVE_SPEED = 6; // units/sec
 const ENEMY_MOVE_SPEED = 2.5; // units/sec
 const ENEMY_CHASE_RADIUS = 15;
@@ -64,6 +65,7 @@ const PLASMA_SPLASH_RADIUS = 4;
 const PLASMA_COOLDOWN_MS = 1600;
 const WALKER_RADIUS = 0.45;
 const MOUSE_SENSITIVITY = 0.0025;
+const TOUCH_SENSITIVITY = 0.006;
 const CAMERA_DISTANCE_BEHIND = 7;
 const CAMERA_HEIGHT = 3.2;
 const MAX_PITCH = 1.2;
@@ -91,6 +93,9 @@ export function createMissionScene(
   onMissionEnd: (result: MissionResult) => void
 ): IGameScene & { showAlert(message: string): void } {
   const plan = planMission(context);
+  const level = context.commanderLevel ?? 1;
+  const commander = commanderStats(level);
+  const touch = window.matchMedia("(pointer: coarse)").matches;
   const scene = new Scene(engine);
   scene.clearColor = new Color4(0.03, 0.03, 0.07, 1);
 
@@ -226,7 +231,7 @@ export function createMissionScene(
   player.position.set(0, 1, 0);
   shadowGenerator.addShadowCaster(player, true);
 
-  let playerHealth = PLAYER_MAX_HEALTH;
+  let playerHealth = commander.maxHealth;
   let yaw = 0;
   let pitch = START_PITCH;
 
@@ -270,6 +275,7 @@ export function createMissionScene(
     [13, 11],
   ];
   const ui = AdvancedDynamicTexture.CreateFullscreenUI("MissionHUD", true, scene);
+  fitToScreen(ui, scene);
   const kinds: Enemy["kind"][] = Array.from({ length: plan.enemyCount }, (_, i) => (i < plan.rangedCount ? "ranged" : "melee"));
   if (plan.bossHealth > 0) kinds.push("boss");
   const enemies: Enemy[] = kinds.map((kind, i) => {
@@ -380,9 +386,18 @@ export function createMissionScene(
   centerMsg.heightInPixels = 150;
   centerMsg.topInPixels = -110;
   centerMsg.isHitTestVisible = false;
-  const controlsHelp = "ZQSD / WASD : se déplacer · souris : viser\nClic : tirer · E : changer d'arme · Espace : esquiver · Échap : pause";
-  centerMsg.text = `${context.planetName} : ${plan.briefing}\nCliquez pour commencer.\n${controlsHelp}`;
+  const controlsHelp = touch
+    ? "Manette à gauche : se déplacer · glisser à droite : viser"
+    : "ZQSD / WASD : se déplacer · souris : viser\nClic : tirer · E : changer d'arme · Espace : esquiver · Échap : pause";
+  centerMsg.text = `${context.planetName} : ${plan.briefing}\nCommandant niveau ${level} · ${touch ? "Touchez" : "Cliquez"} pour commencer.\n${controlsHelp}`;
   ui.addControl(centerMsg);
+  if (touch) {
+    // Narrow screen: wrap the briefing, and keep the bottom for the stick and buttons.
+    centerMsg.widthInPixels = Math.min(620, ui.getSize().width - 24);
+    centerMsg.heightInPixels = 240;
+    centerMsg.fontSize = 18;
+    dashCard.isVisible = false;
+  }
 
   // ---- Input state ----
   const keys: Record<string, boolean> = {};
@@ -465,27 +480,32 @@ export function createMissionScene(
   function endMission(success: boolean) {
     if (missionEnded) return;
     missionEnded = true;
+    pad?.dispose();
     centerMsg.isVisible = false;
     if (document.pointerLockElement === canvas) document.exitPointerLock();
     playSfx(success ? "victory" : "defeat");
     showEndScreen({ success, reward: success ? plan.reward : { minerals: 0, energy: 0, tools: 0 } });
   }
 
+  function dash() {
+    if (paused || missionEnded || dashCooldownMs > 0) return;
+    dashMs = DASH_MS;
+    dashSafeMs = DASH_SAFE_MS;
+    dashCooldownMs = DASH_COOLDOWN_MS * commander.dashCooldownFactor;
+    dashDirection.setAll(0); // filled from the movement input on the next frame
+    playSfx("click");
+  }
+  const switchWeapon = () => (weapon = weapon === "rifle" ? "plasma" : "rifle");
+
   const onKeyDown = (e: KeyboardEvent) => {
     keys[e.code] = true;
     if (e.key === "Escape") pause();
-    if (e.code === "KeyE") weapon = weapon === "rifle" ? "plasma" : "rifle";
+    if (e.code === "KeyE") switchWeapon();
     if (e.code === "Digit1") weapon = "rifle";
     if (e.code === "Digit2") weapon = "plasma";
     if (e.code === "Space") {
       e.preventDefault();
-      if (!paused && !missionEnded && dashCooldownMs <= 0) {
-        dashMs = DASH_MS;
-        dashSafeMs = DASH_SAFE_MS;
-        dashCooldownMs = DASH_COOLDOWN_MS;
-        dashDirection.setAll(0); // filled from the movement keys on the next frame
-        playSfx("click");
-      }
+      dash();
     }
   };
   const onKeyUp = (e: KeyboardEvent) => {
@@ -508,13 +528,14 @@ export function createMissionScene(
   // pointerdown, not click: the click that pressed "Launch Mission" would otherwise land here.
   const onCanvasPointerDown = () => {
     if (missionEnded) return;
-    lockPointer();
+    if (!touch) lockPointer();
     if (paused) {
       paused = false;
       centerMsg.isVisible = false;
       return;
     }
-    fireShot();
+    // On a touch screen a finger on the view aims; the fire button shoots.
+    if (!touch) fireShot();
   };
 
   // The browser swallows Escape while the pointer is locked, so losing the lock means "pause".
@@ -531,9 +552,24 @@ export function createMissionScene(
   document.addEventListener("pointerlockchange", onPointerLockChange);
   canvas.addEventListener("pointerdown", onCanvasPointerDown);
 
+  const pad = touch
+    ? createTouchControls(canvas, {
+        look(dx, dy) {
+          if (paused) return;
+          yaw += dx * TOUCH_SENSITIVITY;
+          pitch = Scalar.Clamp(pitch + dy * TOUCH_SENSITIVITY, MIN_PITCH, MAX_PITCH);
+        },
+        fire: () => {
+          if (!paused && !missionEnded) fireShot();
+        },
+        dash: () => dash(),
+        switchWeapon: () => switchWeapon(),
+      })
+    : null;
+
   function hurt(enemy: Enemy, amount: number) {
     if (enemy.health <= 0) return;
-    enemy.health -= amount;
+    enemy.health -= amount * commander.damageFactor;
     enemy.healthFill.width = Math.max(0, enemy.health / enemy.maxHealth);
     if (enemy.health <= 0) {
       enemy.healthBar.dispose();
@@ -580,7 +616,7 @@ export function createMissionScene(
     }
     plasmaCooldownMs = PLASMA_COOLDOWN_MS;
     blast?.dispose();
-    blast = MeshBuilder.CreateSphere("blast", { diameter: PLASMA_SPLASH_RADIUS * 2, segments: 10 }, scene);
+    blast = MeshBuilder.CreateSphere("blast", { diameter: PLASMA_SPLASH_RADIUS * commander.splashFactor * 2, segments: 10 }, scene);
     blast.position.copyFrom(impact);
     blast.material = blastMat;
     blast.isPickable = false;
@@ -588,7 +624,7 @@ export function createMissionScene(
     const centre = impact.clone();
     if (target) hurt(target, PLASMA_DAMAGE);
     for (const other of enemies) {
-      if (other !== target && other.health > 0 && Vector3.Distance(other.mesh.position, centre) <= PLASMA_SPLASH_RADIUS) {
+      if (other !== target && other.health > 0 && Vector3.Distance(other.mesh.position, centre) <= PLASMA_SPLASH_RADIUS * commander.splashFactor) {
         hurt(other, PLASMA_SPLASH_DAMAGE);
       }
     }
@@ -598,6 +634,10 @@ export function createMissionScene(
   weaponCard.verticalAlignment = Control.VERTICAL_ALIGNMENT_BOTTOM;
   weaponCard.topInPixels = -54;
   ui.addControl(weaponCard);
+  if (touch) {
+    weaponCard.verticalAlignment = Control.VERTICAL_ALIGNMENT_TOP;
+    weaponCard.topInPixels = 108;
+  }
   const weaponText = new TextBlock("weaponText", "");
   weaponText.fontSize = 13;
   weaponCard.addControl(weaponText);
@@ -645,10 +685,12 @@ export function createMissionScene(
     if (keys["KeyS"]) move.subtractInPlace(forward);
     if (keys["KeyD"]) move.addInPlace(right);
     if (keys["KeyA"]) move.subtractInPlace(right);
+    if (pad) move.addInPlace(forward.scale(pad.stick.y)).addInPlace(right.scale(pad.stick.x));
     const walking = !paused && move.lengthSquared() > 0;
     if (walking) move.normalize();
     playerBody.animate(dt, walking);
     if (!paused) {
+      playerHealth = Math.min(commander.maxHealth, playerHealth + commander.regenPerSecond * dt);
       dashCooldownMs -= dtMs;
       plasmaCooldownMs -= dtMs;
       if (blast && (blastMs -= dtMs) <= 0) {
@@ -744,12 +786,14 @@ export function createMissionScene(
 
     const health = Math.max(0, Math.ceil(playerHealth));
     healthText.text = `${health}`;
-    healthFill.width = health / PLAYER_MAX_HEALTH;
+    healthFill.width = health / commander.maxHealth;
     const dashReady = dashCooldownMs <= 0;
     dashText.text = dashReady ? "Esquive prête (Espace)" : "Esquive en recharge…";
     dashText.color = dashReady ? THEME.gain : THEME.muted;
     weaponText.text =
-      weapon === "rifle" ? "Fusil · E pour le plasma" : plasmaCooldownMs > 0 ? "Canon à plasma : recharge…" : "Canon à plasma prêt · E : fusil";
+      weapon === "rifle"
+        ? touch ? "Fusil" : "Fusil · E pour le plasma"
+        : plasmaCooldownMs > 0 ? "Canon à plasma : recharge…" : touch ? "Canon à plasma prêt" : "Canon à plasma prêt · E : fusil";
     weaponText.color = weapon === "plasma" && plasmaCooldownMs > 0 ? THEME.muted : THEME.text;
     const aliveCount = enemies.filter((en) => en.health > 0).length;
     const collected = pickups.filter((c) => c.isDisposed()).length;
@@ -780,6 +824,7 @@ export function createMissionScene(
       window.removeEventListener("keyup", onKeyUp);
       window.removeEventListener("mousemove", onMouseMove);
       window.removeEventListener("blur", pause);
+      pad?.dispose();
       document.removeEventListener("pointerlockchange", onPointerLockChange);
       canvas.removeEventListener("pointerdown", onCanvasPointerDown);
       if (document.pointerLockElement === canvas) {

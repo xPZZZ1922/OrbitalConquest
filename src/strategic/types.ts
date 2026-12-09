@@ -207,6 +207,9 @@ export interface SavedCargoJob {
 export interface SaveData {
   profile?: Profile;
   diplomacy?: Diplomacy;
+  commanderXp?: number;
+  /** Time played, pauses excluded. */
+  playMs?: number;
   version: 1;
   currentEraIndex: number;
   alloysDiscovered: boolean;

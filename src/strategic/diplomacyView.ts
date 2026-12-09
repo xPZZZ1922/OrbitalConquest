@@ -1,7 +1,7 @@
 import type { AdvancedDynamicTexture } from "@babylonjs/gui/2D/advancedDynamicTexture";
 import { THEME } from "../core/hudTheme";
 import { formatCost } from "./config";
-import { tributeCost, type Diplomacy } from "./diplomacy";
+import { leaderOf, tributeCost, type Diplomacy } from "./diplomacy";
 import { formatMs } from "./rules";
 import { createButton, createSidePanel, createText } from "./ui";
 
@@ -21,7 +21,10 @@ const STANCES = {
 };
 
 export function createDiplomacyPanel(ui: AdvancedDynamicTexture, actions: DiplomacyActions) {
-  const { panel, body } = createSidePanel(ui, "diplomacyPanel", "Diplomatie", 300);
+  const { panel, body } = createSidePanel(ui, "diplomacyPanel", "Diplomatie", 390);
+  const who = createText("diplomacyLeader", "", THEME.danger, 14, 22);
+  const quote = createText("diplomacyQuote", "", THEME.text, 15, 44);
+  quote.fontFamily = "Georgia, serif";
   const title = createText("diplomacyStance", "", THEME.text, 20, 30);
   const text = createText("diplomacyText", "", THEME.muted, 12, 40);
   const timer = createText("diplomacyTimer", "", THEME.gain, 13, 20);
@@ -33,12 +36,15 @@ export function createDiplomacyPanel(ui: AdvancedDynamicTexture, actions: Diplom
     actions.declare();
     refresh();
   });
-  for (const control of [title, text, timer, pay, war]) body.addControl(control);
+  for (const control of [who, quote, title, text, timer, pay, war]) body.addControl(control);
 
   function refresh() {
     if (!panel.isVisible) return;
     const known = actions.known();
     const stance = STANCES[actions.state.stance];
+    const leader = leaderOf(actions.state);
+    who.text = known ? `${leader.name}, ${leader.title.toLowerCase()}` : "";
+    quote.text = known ? `« ${leader.lines[actions.state.said]} »` : "";
     title.text = known ? stance.title : "Aucun contact";
     title.color = known ? stance.color : THEME.muted;
     text.text = known ? stance.text : "L'ennemi vous ignore jusqu'à l'âge spatial.";
