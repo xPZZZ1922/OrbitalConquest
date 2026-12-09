@@ -6,12 +6,11 @@ import { Control } from "@babylonjs/gui/2D/controls/control";
 import { Ellipse } from "@babylonjs/gui/2D/controls/ellipse";
 import { Image } from "@babylonjs/gui/2D/controls/image";
 import { Rectangle } from "@babylonjs/gui/2D/controls/rectangle";
-import { ScrollViewer } from "@babylonjs/gui/2D/controls/scrollViewers/scrollViewer";
 import { Slider } from "@babylonjs/gui/2D/controls/sliders/slider";
 import { StackPanel } from "@babylonjs/gui/2D/controls/stackPanel";
 import { TextBlock } from "@babylonjs/gui/2D/controls/textBlock";
 import { getMasterVolume, isMuted, playSfx, setMasterVolume, setMuted } from "../core/AudioManager";
-import type { GameStats, JournalEntry } from "./types";
+import { THEME } from "../core/hudTheme";
 
 /** The Kenney icons are white silhouettes and GUI Image has no tint, so each sits on a colored badge. */
 export function createIconBadge(name: string, iconUrl: string, color: string, size: number): Ellipse {
@@ -63,12 +62,13 @@ export function createSidePanel(ui: AdvancedDynamicTexture, name: string, title:
   panel.heightInPixels = height;
   panel.cornerRadius = 10;
   panel.thickness = 1;
-  panel.color = "#3a4a66";
-  panel.background = "#0a0e18";
+  panel.color = THEME.border;
+  panel.background = THEME.panel;
+  panel.zIndex = 10;
   panel.horizontalAlignment = Control.HORIZONTAL_ALIGNMENT_LEFT;
   panel.verticalAlignment = Control.VERTICAL_ALIGNMENT_TOP;
   panel.leftInPixels = 16;
-  panel.topInPixels = 76;
+  panel.topInPixels = 66;
   panel.isVisible = false;
   ui.addControl(panel);
 
@@ -91,58 +91,6 @@ export function createSidePanel(ui: AdvancedDynamicTexture, name: string, title:
     })
   );
   return { panel, body, titleText };
-}
-
-export function createStatsPanel(ui: AdvancedDynamicTexture, stats: GameStats) {
-  const { panel, body } = createSidePanel(ui, "statsPanel", "Bilan de l'empire", 324);
-  function refresh() {
-    body.clearControls();
-    const rows: Array<[string, number]> = [
-      ["Gisements revendiqués", stats.nodesClaimed],
-      ["Planètes colonisées", stats.planetsColonized],
-      ["Vaisseaux construits", stats.shipsBuilt],
-      ["Bâtiments améliorés", stats.buildingsUpgraded],
-      ["Ères franchies", stats.erasCompleted],
-      ["Raids repoussés", stats.raidsRepelled],
-      ["Raids ayant fait des dégâts", stats.raidsTakenDamage],
-      ["Bases ennemies détruites", stats.aiBasesDestroyed],
-      ["Missions réussies", stats.missionsWon],
-    ];
-    rows.forEach(([label, value]) => body.addControl(createText(`stat-${label}`, `${label} : ${value}`, "#c9d6e8", 13, 18)));
-  }
-  return { panel, refresh };
-}
-
-export function createJournalPanel(ui: AdvancedDynamicTexture, journal: JournalEntry[]) {
-  const { panel, body } = createSidePanel(ui, "journalPanel", "Journal", 440);
-  const scroll = new ScrollViewer("journalScroll");
-  scroll.widthInPixels = 280;
-  scroll.heightInPixels = 360;
-  scroll.thickness = 0;
-  scroll.barSize = 8;
-  body.addControl(scroll);
-  const list = new StackPanel("journalList");
-  list.widthInPixels = 262;
-  list.spacing = 6;
-  scroll.addControl(list);
-
-  function refresh() {
-    if (!panel.isVisible) return;
-    list.clearControls();
-    if (journal.length === 0) {
-      list.addControl(createText("journalEmpty", "Rien à signaler pour l'instant.", "#6a7488", 12, 18));
-      return;
-    }
-    // Newest first.
-    for (let i = journal.length - 1; i >= 0; i--) {
-      const entry = journal[i];
-      const time = new Date(entry.at).toLocaleTimeString("fr-FR", { hour: "2-digit", minute: "2-digit" });
-      const row = createText(`journal-${i}`, `${time}  ${entry.text}`, "#c9d6e8", 12, 18);
-      row.resizeToFit = true;
-      list.addControl(row);
-    }
-  }
-  return { panel, refresh };
 }
 
 export function createSettingsPanel(
@@ -205,7 +153,7 @@ export function createSettingsPanel(
   fpsText.horizontalAlignment = Control.HORIZONTAL_ALIGNMENT_LEFT;
   fpsText.verticalAlignment = Control.VERTICAL_ALIGNMENT_TOP;
   fpsText.leftInPixels = 20;
-  fpsText.topInPixels = 70;
+  fpsText.topInPixels = 134;
   fpsText.widthInPixels = 90;
   fpsText.isVisible = false;
   ui.addControl(fpsText);
@@ -247,6 +195,7 @@ function createModal(ui: AdvancedDynamicTexture, name: string, width: number, he
   backdrop.thickness = 0;
   backdrop.background = "rgba(0,0,0,0.75)";
   backdrop.isPointerBlocker = true;
+  backdrop.zIndex = 20;
   ui.addControl(backdrop);
 
   const panel = new Rectangle(name);
@@ -296,7 +245,7 @@ export function showTutorial(ui: AdvancedDynamicTexture) {
     "Cliquez un gisement (cercle jaune ou gris) pour le revendiquer : il produit ensuite tout seul.",
     "Construisez un transporteur, envoyez-le sur une planète, puis faites un clic droit dessus pour la coloniser.",
     "Cliquez une colonie pour l'améliorer et construire des vaisseaux.",
-    "Flèches pour déplacer la carte, boutons de zoom à droite, mini-carte en bas à gauche.",
+    "Flèches pour déplacer la carte, zoom à droite, menus en bas, mini-carte en bas à gauche.",
     "Les cargos transportent les ressources entre planètes, et les trajets prennent du temps.",
   ].forEach((line) => addText(`• ${line}`, "#c9d6e8", 14, 3));
   stack.addControl(

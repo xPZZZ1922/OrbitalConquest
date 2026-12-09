@@ -61,18 +61,11 @@ const ASSET_BASE = "/assets";
 const SPACE = `${ASSET_BASE}/simple-space/PNG/Default`;
 export const PLANET_ICON = `${ASSET_BASE}/planets/planet00.png`;
 export const COLONIST_ICON = `${SPACE}/ship_A.png`;
-export const MINERALS_ICON = `${SPACE}/meteor_small.png`;
-export const ENERGY_ICON = `${SPACE}/effect_yellow.png`;
-export const POPULATION_ICON = `${SPACE}/station_B.png`;
-export const PLANETS_STAT_ICON = `${ASSET_BASE}/planets/planet03.png`;
-export const ALLOYS_ICON = `${SPACE}/effect_purple.png`;
-export const TOOLS_ICON = `${SPACE}/icon_plusLarge.png`;
 export const CARGO_ICON = `${SPACE}/ship_E.png`;
 export const COMBAT_ICON = `${SPACE}/ship_H.png`;
 export const RADAR_ICON = `${SPACE}/satellite_C.png`;
 export const AI_BASE_ICON = `${SPACE}/enemy_C.png`;
 export const AI_RAIDER_ICON = `${SPACE}/enemy_A.png`;
-export const HOME_INTEGRITY_ICON = `${SPACE}/icon_exclamationLarge.png`;
 export const STAR_ICONS = [`${SPACE}/star_tiny.png`, `${SPACE}/star_small.png`, `${SPACE}/star_medium.png`];
 export const PLANET_VARIANT_ICONS = Array.from({ length: 9 }, (_, i) => `${ASSET_BASE}/planets/planet0${i + 1}.png`);
 

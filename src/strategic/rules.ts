@@ -121,3 +121,38 @@ export function formatMs(ms: number): string {
   const totalSec = Math.max(0, Math.ceil(ms / 1000));
   return `${Math.floor(totalSec / 60)}:${(totalSec % 60).toString().padStart(2, "0")}`;
 }
+
+/** What the next level of a building brings, in the player's words. */
+export function buildingEffect(
+  buildings: PlanetBuilding[],
+  id: string,
+  specialization: PlanetSpecialization,
+  alloysDiscovered: boolean,
+  ticksPerMinute: number
+): string {
+  switch (id) {
+    case "habitat":
+      return "+2 citoyens maximum";
+    case "farm":
+      return "+1 citoyen maximum";
+    case "warehouse":
+      return "+200 de stockage";
+    case "flak":
+      return `+${FLAK_POWER_PER_LEVEL} de tir contre les raids`;
+    case "shield":
+      return `+${SHIELD_ABSORB_PER_LEVEL} de dégâts absorbés`;
+    case "minefield":
+      return `+${MINEFIELD_REDUCTION_PER_LEVEL} de dégâts évités`;
+    case "missileBattery":
+      return `+${MISSILE_DAMAGE_PER_LEVEL} de frappe sur l'ennemi`;
+  }
+  const upgraded = buildings.map((b) => (b.id === id ? { ...b, level: b.level + 1 } : b));
+  const before = computeProduction(buildings, specialization, alloysDiscovered);
+  const after = computeProduction(upgraded, specialization, alloysDiscovered);
+  const names = { minerals: "minerais", energy: "énergie", tools: "outils", alloys: "alliages" } as const;
+  const gains = (["minerals", "energy", "alloys", "tools"] as const)
+    .filter((r) => after[r] > before[r])
+    .map((r) => `+${Math.round((after[r] - before[r]) * ticksPerMinute)} ${names[r]}`);
+  // The factory only multiplies the extractor's tools, so it does nothing on its own.
+  return gains.length ? `${gains.join(", ")} /min` : "Sans effet sans extracteur";
+}

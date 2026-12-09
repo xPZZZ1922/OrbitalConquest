@@ -8,6 +8,8 @@ import {
   INCURSION_INTERVAL_MS,
   tickIncursion,
 } from "../src/strategic/incursions.ts";
+import { buildingEffect } from "../src/strategic/rules.ts";
+import { createDefaultBuildings } from "../src/strategic/config.ts";
 import { advanceObjectives, OBJECTIVES, type ObjectiveSnapshot } from "../src/strategic/objectives.ts";
 
 const nothing: ObjectiveSnapshot = {
@@ -42,4 +44,11 @@ test("objectives complete in order only", () => {
   assert.equal(result.index, 2);
   assert.equal(result.completed.length, 2);
   assert.equal(advanceObjectives(OBJECTIVES.length, nothing).completed.length, 0);
+});
+
+test("each building card announces what the next level brings", () => {
+  const buildings = createDefaultBuildings();
+  assert.equal(buildingEffect(buildings, "habitat", "balanced", false, 30), "+2 citoyens maximum");
+  assert.equal(buildingEffect(buildings, "extractor", "balanced", false, 30), "+120 minerais, +30 outils /min");
+  assert.equal(buildingEffect(buildings, "factory", "balanced", false, 30), "Sans effet sans extracteur");
 });

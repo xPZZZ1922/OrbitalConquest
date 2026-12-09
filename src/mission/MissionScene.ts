@@ -32,6 +32,7 @@ import { StackPanel } from "@babylonjs/gui/2D/controls/stackPanel";
 import { TextBlock } from "@babylonjs/gui/2D/controls/textBlock";
 import type { IGameScene } from "../core/SceneManager";
 import { playSfx } from "../core/AudioManager";
+import { createCard, createIcon, THEME } from "../core/hudTheme";
 import { createCharacter, createLook, type Character } from "./characters";
 import { MissionContext, MissionResult, planMission } from "./missions";
 
@@ -334,30 +335,49 @@ export function createMissionScene(
   });
 
   // ---- HUD ----
-  const healthText = new TextBlock("healthText");
-  healthText.text = `Santé : ${playerHealth}`;
-  healthText.color = "white";
-  healthText.fontSize = 22;
-  healthText.textHorizontalAlignment = 0; // left
-  healthText.textVerticalAlignment = 0; // top
-  healthText.paddingLeft = "16px";
-  healthText.paddingTop = "16px";
-  healthText.left = "0px";
-  healthText.top = "0px";
-  healthText.resizeToFit = true;
-  healthText.horizontalAlignment = 0;
-  healthText.verticalAlignment = 0;
-  ui.addControl(healthText);
+  const statusBar = createCard("statusBar", 520, 48, 24);
+  statusBar.verticalAlignment = Control.VERTICAL_ALIGNMENT_TOP;
+  statusBar.topInPixels = 10;
+  ui.addControl(statusBar);
+
+  const statusRow = new StackPanel("statusRow");
+  statusRow.isVertical = false;
+  statusRow.width = "484px";
+  statusRow.heightInPixels = 28;
+  statusRow.spacing = 8;
+  statusBar.addControl(statusRow);
+  statusRow.addControl(createIcon("heart", THEME.danger, 22));
+
+  const healthTrack = createCard("healthTrack", 150, 12, 6);
+  healthTrack.background = "#3a1414";
+  statusRow.addControl(healthTrack);
+  const healthFill = new Rectangle("healthFill");
+  healthFill.width = 1;
+  healthFill.thickness = 0;
+  healthFill.cornerRadius = 5;
+  healthFill.background = THEME.danger;
+  healthFill.horizontalAlignment = Control.HORIZONTAL_ALIGNMENT_LEFT;
+  healthTrack.addControl(healthFill);
+
+  const healthText = new TextBlock("healthText", `${playerHealth}`);
+  healthText.color = THEME.text;
+  healthText.fontSize = 15;
+  healthText.widthInPixels = 36;
+  statusRow.addControl(healthText);
 
   const objectiveText = new TextBlock("objectiveText");
-  objectiveText.color = "#ffd98a";
-  objectiveText.fontSize = 18;
-  objectiveText.resizeToFit = true;
-  objectiveText.horizontalAlignment = 0;
-  objectiveText.verticalAlignment = 0;
-  objectiveText.paddingLeft = "16px";
-  objectiveText.paddingTop = "46px";
-  ui.addControl(objectiveText);
+  objectiveText.color = THEME.warning;
+  objectiveText.fontSize = 15;
+  objectiveText.widthInPixels = 244;
+  statusRow.addControl(objectiveText);
+
+  const dashCard = createCard("dashCard", 220, 32, 16);
+  dashCard.verticalAlignment = Control.VERTICAL_ALIGNMENT_BOTTOM;
+  dashCard.topInPixels = -16;
+  ui.addControl(dashCard);
+  const dashText = new TextBlock("dashText", "");
+  dashText.fontSize = 13;
+  dashCard.addControl(dashText);
 
   for (const [name, width, height] of [["crosshairH", 18, 2], ["crosshairV", 2, 18]] as const) {
     const bar = new Rectangle(name);
@@ -394,16 +414,6 @@ export function createMissionScene(
   let dashCooldownMs = 0;
   const dashDirection = Vector3.Zero();
   const projectiles: Array<{ mesh: Mesh; velocity: Vector3; ttlMs: number }> = [];
-
-  const dashText = new TextBlock("dashText", "");
-  dashText.color = "#9fd0ff";
-  dashText.fontSize = 15;
-  dashText.resizeToFit = true;
-  dashText.horizontalAlignment = 0;
-  dashText.verticalAlignment = 0;
-  dashText.paddingLeft = "16px";
-  dashText.paddingTop = "74px";
-  ui.addControl(dashText);
 
   function fireProjectile(enemy: Enemy, angleOffset: number) {
     const origin = enemy.mesh.position.add(new Vector3(0, 0.3 * enemy.size, 0));
@@ -666,8 +676,12 @@ export function createMissionScene(
       }
     }
 
-    healthText.text = `Santé : ${Math.max(0, Math.ceil(playerHealth))}`;
-    dashText.text = dashCooldownMs <= 0 ? "Esquive prête (Espace)" : "Esquive en recharge…";
+    const health = Math.max(0, Math.ceil(playerHealth));
+    healthText.text = `${health}`;
+    healthFill.width = health / PLAYER_MAX_HEALTH;
+    const dashReady = dashCooldownMs <= 0;
+    dashText.text = dashReady ? "Esquive prête (Espace)" : "Esquive en recharge…";
+    dashText.color = dashReady ? THEME.gain : THEME.muted;
     const aliveCount = enemies.filter((en) => en.health > 0).length;
     const collected = pickups.filter((c) => c.isDisposed()).length;
     const secondsLeft = Math.max(0, Math.ceil(plan.surviveSeconds - survivedMs / 1000));

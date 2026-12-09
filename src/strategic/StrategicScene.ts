@@ -10,9 +10,7 @@ import { Container } from "@babylonjs/gui/2D/controls/container";
 import { Control } from "@babylonjs/gui/2D/controls/control";
 import { Ellipse } from "@babylonjs/gui/2D/controls/ellipse";
 import { Image } from "@babylonjs/gui/2D/controls/image";
-import { InputText } from "@babylonjs/gui/2D/controls/inputText";
 import { Rectangle } from "@babylonjs/gui/2D/controls/rectangle";
-import { ScrollViewer } from "@babylonjs/gui/2D/controls/scrollViewers/scrollViewer";
 import { StackPanel } from "@babylonjs/gui/2D/controls/stackPanel";
 import { TextBlock } from "@babylonjs/gui/2D/controls/textBlock";
 
@@ -67,18 +65,11 @@ import {
   JOURNAL_MAX_ENTRIES,
   PLANET_ICON,
   COLONIST_ICON,
-  MINERALS_ICON,
-  ENERGY_ICON,
-  POPULATION_ICON,
-  PLANETS_STAT_ICON,
-  ALLOYS_ICON,
-  TOOLS_ICON,
   CARGO_ICON,
   COMBAT_ICON,
   RADAR_ICON,
   AI_BASE_ICON,
   AI_RAIDER_ICON,
-  HOME_INTEGRITY_ICON,
   STAR_ICONS,
   PLANET_VARIANT_ICONS,
   RESOURCE_LABELS,
@@ -96,6 +87,7 @@ import {
 import { generateGalaxy, reconstructSolarSystem } from "./galaxy";
 import {
   buildingCost,
+  buildingEffect,
   buildingLevel,
   buildingToolsCost,
   canAffordFrom,
@@ -138,13 +130,18 @@ import type {
 import {
   createButton,
   createIconBadge,
-  createJournalPanel,
   createSettingsPanel,
   createSidePanel,
-  createStatsPanel,
   showEndOfGame,
   showTutorial,
 } from "./ui";
+import { createCard, THEME } from "../core/hudTheme";
+import { createTechTreePanel, type TechEra, type TechRequirement } from "./techTreeView";
+import { createStatsPanel } from "./statsView";
+import { createBasePanel, type BaseCard, type BaseTab } from "./baseView";
+import { createJournalPanel } from "./journalView";
+import { createPlanetListPanel, type PlanetRow } from "./planetListView";
+import { createDock, createTopBar, createZoomColumn, type StatId } from "./hud";
 
 /** The map stays alive while the player is on foot, so nothing in progress is lost. */
 export interface StrategicController {
@@ -184,7 +181,16 @@ export function createStrategicScene(engine: Engine, onLaunchMission: (context: 
   // which this GUI-only scene deliberately never does (no 3D content for a camera to control here).
   const onWheel = (e: WheelEvent) => {
     e.preventDefault();
+    // Over the planet list the wheel scrolls the table instead.
     if (suspended) return;
+    if (planetList.panel.isVisible) {
+      planetList.scrollBy(e.deltaY);
+      return;
+    }
+    if (journalView?.panel.isVisible) {
+      journalView.scrollBy(e.deltaY);
+      return;
+    }
     const zoomFactor = e.deltaY > 0 ? 0.9 : 1.1;
     const newScale = Math.min(MAX_ZOOM, Math.max(dynamicMinZoom, mapRoot.scaleX * zoomFactor));
     mapRoot.scaleX = newScale;
@@ -232,7 +238,7 @@ export function createStrategicScene(engine: Engine, onLaunchMission: (context: 
     if (suspended || ui.focusedControl) return;
     switch (e.key.toLowerCase()) {
       case "t":
-        toggleSidePanel(techTree.panel, rebuildTechTreeRows);
+        toggleSidePanel(techTree.panel, refreshTechTree);
         break;
       case "g":
         toggleSidePanel(settings.panel);
@@ -1041,14 +1047,14 @@ export function createStrategicScene(engine: Engine, onLaunchMission: (context: 
   const minimapPanel = new Rectangle("minimapPanel");
   minimapPanel.widthInPixels = MINIMAP_SIZE;
   minimapPanel.heightInPixels = MINIMAP_SIZE;
-  minimapPanel.cornerRadius = 8;
+  minimapPanel.cornerRadius = 10;
   minimapPanel.thickness = 1;
-  minimapPanel.color = "#3a4a66";
-  minimapPanel.background = "rgba(5, 8, 18, 0.72)";
+  minimapPanel.color = THEME.border;
+  minimapPanel.background = THEME.panel;
   minimapPanel.horizontalAlignment = Control.HORIZONTAL_ALIGNMENT_LEFT;
   minimapPanel.verticalAlignment = Control.VERTICAL_ALIGNMENT_BOTTOM;
-  minimapPanel.leftInPixels = 16;
-  minimapPanel.topInPixels = -16;
+  minimapPanel.leftInPixels = 12;
+  minimapPanel.topInPixels = -12;
   ui.addControl(minimapPanel);
 
   solarSystem.forEach((body, i) => {
@@ -1665,26 +1671,7 @@ export function createStrategicScene(engine: Engine, onLaunchMission: (context: 
   // ---------------------------------------------------------------------
   // GUI: OGame-style top resource bar
   // ---------------------------------------------------------------------
-  const hudPanel = new Rectangle("hudPanel");
-  // Wide enough for 7 stat groups (130px + 18px spacing each) now that Home Integrity joined them.
-  hudPanel.width = "1040px";
-  hudPanel.height = "56px";
-  hudPanel.cornerRadius = 8;
-  hudPanel.thickness = 1;
-  hudPanel.color = "#3a4a66";
-  hudPanel.background = "rgba(5, 8, 18, 0.72)";
-  hudPanel.horizontalAlignment = Control.HORIZONTAL_ALIGNMENT_LEFT;
-  hudPanel.verticalAlignment = Control.VERTICAL_ALIGNMENT_TOP;
-  hudPanel.leftInPixels = 16;
-  hudPanel.topInPixels = 12;
-  ui.addControl(hudPanel);
-
-  const hudStack = new StackPanel("hudStack");
-  hudStack.isVertical = false;
-  hudStack.spacing = 18;
-  hudStack.horizontalAlignment = Control.HORIZONTAL_ALIGNMENT_CENTER;
-  hudStack.verticalAlignment = Control.VERTICAL_ALIGNMENT_CENTER;
-  hudPanel.addControl(hudStack);
+  const topBar = createTopBar(ui);
 
   // ---------------------------------------------------------------------
   // GUI: notifications ("toast") — a lightweight event log so a completed
@@ -1696,7 +1683,8 @@ export function createStrategicScene(engine: Engine, onLaunchMission: (context: 
   notificationStack.spacing = 6;
   notificationStack.horizontalAlignment = Control.HORIZONTAL_ALIGNMENT_CENTER;
   notificationStack.verticalAlignment = Control.VERTICAL_ALIGNMENT_TOP;
-  notificationStack.topInPixels = 78;
+  notificationStack.topInPixels = 66;
+  notificationStack.zIndex = 15;
   notificationStack.isHitTestVisible = false;
   ui.addControl(notificationStack);
   const notificationTimeouts: number[] = [];
@@ -1708,26 +1696,18 @@ export function createStrategicScene(engine: Engine, onLaunchMission: (context: 
   // Colorblind-safe palette — swaps the afford/can't-afford tile colors (the one color-coded
   // signal that actually gates a gameplay decision) from red/green to blue/orange.
   let colorblindMode = localStorage.getItem("orbitalConquest.accessibility.colorblind") === "1";
-  function affordColor(kind: "bg" | "border", state: "inProgress" | "ok" | "no"): string {
-    if (state === "inProgress") return kind === "bg" ? "#3a3a3a" : "#666666";
-    if (colorblindMode) {
-      return state === "ok" ? (kind === "bg" ? "#163a52" : "#2a86c7") : kind === "bg" ? "#4a2f12" : "#c77a2a";
-    }
-    return state === "ok" ? (kind === "bg" ? "#1a3a24" : "#3a7a4a") : kind === "bg" ? "#3a241a" : "#7a4a2a";
-  }
-
   function notify(message: string) {
     if (suppressNotifications) return;
     journal.push({ at: Date.now(), text: message });
     if (journal.length > JOURNAL_MAX_ENTRIES) journal.shift();
     journalView?.refresh();
     const row = new Rectangle(`notify-${Date.now()}-${Math.random().toString(36).slice(2)}`);
-    row.widthInPixels = 400;
+    row.widthInPixels = 340;
     row.heightInPixels = 36;
     row.cornerRadius = 6;
     row.thickness = 1;
-    row.color = "#3a4a66";
-    row.background = "rgba(10, 14, 28, 0.88)";
+    row.color = THEME.border;
+    row.background = THEME.panel;
     row.isHitTestVisible = false;
     const text = new TextBlock(`${row.name}-text`, message);
     text.color = "#e8edf7";
@@ -1742,43 +1722,14 @@ export function createStrategicScene(engine: Engine, onLaunchMission: (context: 
     notificationTimeouts.push(timeoutId);
   }
 
-  function createStat(iconUrl: string, color: string): TextBlock {
-    const group = new StackPanel(`statGroup-${iconUrl}`);
-    group.isVertical = false;
-    group.spacing = 6;
-    group.width = "130px";
-    group.height = "32px";
-
-    group.addControl(createIconBadge(`stat-${iconUrl}`, iconUrl, color, 26));
-
-    const text = new TextBlock(`statText-${iconUrl}`);
-    text.color = "white";
-    text.fontSize = 14;
-    text.width = "100px";
-    text.textHorizontalAlignment = Control.HORIZONTAL_ALIGNMENT_LEFT;
-    group.addControl(text);
-
-    hudStack.addControl(group);
-    return text;
-  }
-
-  const mineralsText = createStat(MINERALS_ICON, "#8a6a2a");
-  const energyText = createStat(ENERGY_ICON, "#8a7a2a");
-  const toolsText = createStat(TOOLS_ICON, "#5a6678");
-  const alloysText = createStat(ALLOYS_ICON, "#6a4a8a");
-  const populationText = createStat(POPULATION_ICON, "#2a6f3a");
-  const planetsStatText = createStat(PLANETS_STAT_ICON, "#2a4a7a");
-  const homeIntegrityText = createStat(HOME_INTEGRITY_ICON, "#7a2a2a");
-
   function refreshPlanetsStat() {
-    planetsStatText.text = `${ownedPlanetsCount}/${solarSystem.length}`;
+    topBar.set("planet", `${ownedPlanetsCount}/${solarSystem.length}`, "planètes");
   }
-  refreshPlanetsStat();
 
   function refreshHomeIntegrityStat() {
-    homeIntegrityText.text = `${Math.round(homeIntegrity)}/${HOME_INTEGRITY_MAX}`;
+    const hurt = homeIntegrity < HOME_INTEGRITY_MAX * 0.4;
+    topBar.set("shield", `${Math.round(homeIntegrity)}/${HOME_INTEGRITY_MAX}`, "intégrité", hurt ? THEME.danger : THEME.muted);
   }
-  refreshHomeIntegrityStat();
 
   // ---------------------------------------------------------------------
   // GUI: victory/defeat overlay
@@ -1815,13 +1766,25 @@ export function createStrategicScene(engine: Engine, onLaunchMission: (context: 
     // This bar always shows the HOME planet's storage specifically — colonized planets keep
     // their own separate stock, visible only in their own development panel.
     const s = homeTarget.storage;
-    mineralsText.text = `${Math.floor(s.minerals)}/${homeTarget.capacity}`;
-    energyText.text = `${Math.floor(s.energy)}/${homeTarget.capacity}`;
-    toolsText.text = `${Math.floor(s.tools)}/${homeTarget.capacity}`;
-    alloysText.text = alloysDiscovered ? `${Math.floor(s.alloys)}/${homeTarget.capacity}` : "—";
-    populationText.text = `${Math.floor(homeTarget.population)}/${homeTarget.populationCap}`;
+    const income = computeProduction(homeTarget.buildings, homeTarget.specialization, alloysDiscovered);
+    for (const [index, node] of resourceNodeClaims) {
+      if (node.isOwned()) income[solarSystem[index].yieldType] += Math.min(MINERALS_PER_TICK, node.getRemaining());
+    }
+    for (const resource of ["minerals", "energy", "tools", "alloys"] as const satisfies readonly StatId[]) {
+      if (resource === "alloys" && !alloysDiscovered) {
+        topBar.set(resource, "—", "alliages");
+      } else if (s[resource] >= homeTarget.capacity) {
+        topBar.set(resource, `${Math.floor(s[resource])}`, "stock plein", THEME.warning);
+      } else {
+        const perMinute = Math.round((income[resource] * 60_000) / PASSIVE_TICK_MS);
+        topBar.set(resource, `${Math.floor(s[resource])}`, `+${perMinute}/min`, perMinute > 0 ? THEME.gain : THEME.muted);
+      }
+    }
+    topBar.set("population", `${Math.floor(homeTarget.population)}/${homeTarget.populationCap}`, "citoyens");
   }
   refreshHud();
+  refreshPlanetsStat();
+  refreshHomeIntegrityStat();
 
   // ---------------------------------------------------------------------
   // Production queue: ships and building upgrades all take
@@ -1831,17 +1794,16 @@ export function createStrategicScene(engine: Engine, onLaunchMission: (context: 
   let nextProductionId = 0;
 
   const productionPanel = new Rectangle("productionPanel");
-  productionPanel.width = "260px";
-  productionPanel.height = "140px";
+  productionPanel.width = "220px";
+  productionPanel.adaptHeightToChildren = true;
   productionPanel.cornerRadius = 8;
   productionPanel.thickness = 1;
-  productionPanel.color = "#3a4a66";
-  productionPanel.background = "rgba(5, 8, 18, 0.72)";
-  // Bottom-left, beside the minimap, so it never covers the button column.
-  productionPanel.horizontalAlignment = Control.HORIZONTAL_ALIGNMENT_LEFT;
-  productionPanel.verticalAlignment = Control.VERTICAL_ALIGNMENT_BOTTOM;
-  productionPanel.leftInPixels = 196;
-  productionPanel.topInPixels = -16;
+  productionPanel.color = THEME.border;
+  productionPanel.background = THEME.panel;
+  productionPanel.horizontalAlignment = Control.HORIZONTAL_ALIGNMENT_RIGHT;
+  productionPanel.verticalAlignment = Control.VERTICAL_ALIGNMENT_TOP;
+  productionPanel.leftInPixels = -12;
+  productionPanel.topInPixels = 66;
   productionPanel.isVisible = false;
   ui.addControl(productionPanel);
 
@@ -1879,7 +1841,7 @@ export function createStrategicScene(engine: Engine, onLaunchMission: (context: 
     productionQueue.forEach((item) => {
       const row = new TextBlock(`queueRow-${item.id}`);
       row.color = "#e8eef7";
-      row.fontSize = 13;
+      row.fontSize = 11;
       row.height = "20px";
       row.textHorizontalAlignment = Control.HORIZONTAL_ALIGNMENT_LEFT;
       queueStack.addControl(row);
@@ -1958,21 +1920,22 @@ export function createStrategicScene(engine: Engine, onLaunchMission: (context: 
   let pendingMission: { context: MissionContext; baseIndex?: number } | null = null;
 
   const cornerStack = new StackPanel("cornerStack");
-  cornerStack.widthInPixels = 250;
+  cornerStack.widthInPixels = 220;
   cornerStack.spacing = 6;
   cornerStack.horizontalAlignment = Control.HORIZONTAL_ALIGNMENT_RIGHT;
   cornerStack.verticalAlignment = Control.VERTICAL_ALIGNMENT_BOTTOM;
-  cornerStack.leftInPixels = -16;
-  cornerStack.topInPixels = -16;
+  cornerStack.leftInPixels = -12;
+  // Raised above the dock, which can reach this far on narrow windows.
+  cornerStack.topInPixels = -84;
   ui.addControl(cornerStack);
 
-  const incursionButton = createButton("incursionButton", "", { width: 250, height: 36, background: "#8a2a2a" }, () => {
+  const incursionButton = createButton("incursionButton", "", { width: 220, height: 36, background: "#8a2a2a" }, () => {
     if (incursion.remainingMs <= 0) return;
     startMission({ planetName: "Base", specialization: "balanced", eraIndex: currentEraIndex, kind: "incursion" });
   });
   cornerStack.addControl(incursionButton);
 
-  const assaultButton = createButton("assaultButton", "", { width: 250, height: 36, background: "#6a2a5a" }, () => {
+  const assaultButton = createButton("assaultButton", "", { width: 220, height: 36, background: "#6a2a5a" }, () => {
     const base = assaultTarget();
     if (!base || missionCooldownRemaining(missionReadyAt, Date.now()) > 0) return;
     const planet = decorativePlanets.find((p) => p.index === base.planetIndex);
@@ -1989,14 +1952,12 @@ export function createStrategicScene(engine: Engine, onLaunchMission: (context: 
   });
   cornerStack.addControl(assaultButton);
 
-  const objectiveCard = new Rectangle("objectiveCard");
-  objectiveCard.widthInPixels = 250;
-  objectiveCard.heightInPixels = 62;
-  objectiveCard.cornerRadius = 8;
-  objectiveCard.thickness = 1;
-  objectiveCard.color = "#3a4a66";
-  objectiveCard.background = "rgba(5, 8, 18, 0.72)";
-  cornerStack.addControl(objectiveCard);
+  const objectiveCard = createCard("objectiveCard", 210, 60);
+  objectiveCard.horizontalAlignment = Control.HORIZONTAL_ALIGNMENT_LEFT;
+  objectiveCard.verticalAlignment = Control.VERTICAL_ALIGNMENT_TOP;
+  objectiveCard.leftInPixels = 12;
+  objectiveCard.topInPixels = 66;
+  ui.addControl(objectiveCard);
   const objectiveText = new TextBlock("objectiveText", "");
   objectiveText.color = "#ffd98a";
   objectiveText.fontSize = 12;
@@ -2212,217 +2173,30 @@ export function createStrategicScene(engine: Engine, onLaunchMission: (context: 
     if (developPanel.isVisible) refreshDevelopPanel();
   }, PASSIVE_TICK_MS);
 
-  const developPanel = new Rectangle("developPanel");
-  developPanel.width = "420px";
-  // Grown from 760px to make room for the Launch Mission button added below the Shipyard.
-  developPanel.height = "820px";
-  developPanel.cornerRadius = 10;
-  developPanel.thickness = 1;
-  developPanel.color = "#3a4a66";
-  developPanel.background = "#0a0e18";
-  developPanel.horizontalAlignment = Control.HORIZONTAL_ALIGNMENT_CENTER;
-  developPanel.verticalAlignment = Control.VERTICAL_ALIGNMENT_CENTER;
-  developPanel.isVisible = false;
-  ui.addControl(developPanel);
-
-  const developStack = new StackPanel("developStack");
-  developStack.isVertical = true;
-  developStack.spacing = 10;
-  developPanel.addControl(developStack);
-
-  const developHeaderRow = new StackPanel("developHeaderRow");
-  developHeaderRow.isVertical = false;
-  developHeaderRow.width = "380px";
-  developHeaderRow.height = "48px";
-  developHeaderRow.spacing = 10;
-  developStack.addControl(developHeaderRow);
-
-  const developPortrait = new Image("developPortrait", PLANET_ICON);
-  developPortrait.widthInPixels = 44;
-  developPortrait.heightInPixels = 44;
-  developHeaderRow.addControl(developPortrait);
-
-  const developTitle = new TextBlock("developTitle", homeTarget.getName());
-  developTitle.color = "white";
-  developTitle.fontSize = 18;
-  developTitle.width = "320px";
-  developTitle.textWrapping = true;
-  developTitle.resizeToFit = true;
-  developTitle.textHorizontalAlignment = Control.HORIZONTAL_ALIGNMENT_LEFT;
-  developHeaderRow.addControl(developTitle);
-
-  const storageText = new TextBlock("storageText", "");
-  storageText.color = "#9fd0ff";
-  storageText.fontSize = 11;
-  storageText.height = "16px";
-  storageText.textWrapping = true;
-  storageText.resizeToFit = true;
-  storageText.textHorizontalAlignment = Control.HORIZONTAL_ALIGNMENT_LEFT;
-  developStack.addControl(storageText);
-
-  const rateText = new TextBlock("rateText", "");
-  rateText.color = "#8fe08f";
-  rateText.fontSize = 10;
-  rateText.height = "14px";
-  rateText.textWrapping = true;
-  rateText.resizeToFit = true;
-  rateText.textHorizontalAlignment = Control.HORIZONTAL_ALIGNMENT_LEFT;
-  developStack.addControl(rateText);
-
-  // Transfer row — only shown for colonized planets. Resources no longer teleport instantly:
-  // this dispatches the nearest idle Cargo Ship to physically fly the run.
-  const transferRow = new StackPanel("transferRow");
-  transferRow.isVertical = false;
-  transferRow.width = "380px";
-  transferRow.height = "32px";
-  transferRow.spacing = 6;
-  developStack.addControl(transferRow);
-
   const TRANSFER_RESOURCES: Array<keyof PlanetStorage> = ["minerals", "energy", "tools", "alloys"];
   let transferResourceIndex = 0;
+  const DEFENCE_IDS = ["shield", "flak", "minefield", "missileBattery"];
+  const SHIP_LOOKS: Record<ShipKind, { icon: BaseCard["icon"]; role: string }> = {
+    transport: { icon: "rocket", role: "Colonise une planète" },
+    cargo: { icon: "cargo", role: "Transporte les ressources" },
+    combat: { icon: "plane", role: "Combat et défense" },
+    radar: { icon: "radar", role: "Alerte dès le départ d'un raid" },
+  };
 
-  const transferCycleButton = Button.CreateSimpleButton("transferCycleButton", "Minerais");
-  transferCycleButton.width = "100px";
-  transferCycleButton.height = "28px";
-  transferCycleButton.fontSize = 11;
-  transferCycleButton.color = "white";
-  transferCycleButton.background = "#3a4a66";
-  transferCycleButton.cornerRadius = 4;
-  transferCycleButton.onPointerUpObservable.add(() => {
-    transferResourceIndex = (transferResourceIndex + 1) % TRANSFER_RESOURCES.length;
-    refreshTransferRow();
-  });
-  transferRow.addControl(transferCycleButton);
-
-  const transferInButton = Button.CreateSimpleButton("transferInButton", "⇦ Faire venir");
-  transferInButton.width = "130px";
-  transferInButton.height = "28px";
-  transferInButton.fontSize = 11;
-  transferInButton.color = "white";
-  transferInButton.background = "#2a6f3a";
-  transferInButton.cornerRadius = 4;
-  transferInButton.onPointerUpObservable.add(() => {
-    const resource = TRANSFER_RESOURCES[transferResourceIndex];
-    if (currentDevelopTarget === homeTarget) return;
-    dispatchCargoShip(homeTarget, currentDevelopTarget, resource, CARGO_TRIP_AMOUNT);
-  });
-  transferRow.addControl(transferInButton);
-
-  const transferOutButton = Button.CreateSimpleButton("transferOutButton", "Envoyer ⇨");
-  transferOutButton.width = "130px";
-  transferOutButton.height = "28px";
-  transferOutButton.fontSize = 11;
-  transferOutButton.color = "white";
-  transferOutButton.background = "#7a4a2a";
-  transferOutButton.cornerRadius = 4;
-  transferOutButton.onPointerUpObservable.add(() => {
-    const resource = TRANSFER_RESOURCES[transferResourceIndex];
-    if (currentDevelopTarget === homeTarget) return;
-    dispatchCargoShip(currentDevelopTarget, homeTarget, resource, CARGO_TRIP_AMOUNT);
-  });
-  transferRow.addControl(transferOutButton);
-
-  function refreshTransferRow() {
-    const resource = TRANSFER_RESOURCES[transferResourceIndex];
-    if (transferCycleButton.textBlock) {
-      transferCycleButton.textBlock.text = RESOURCE_LABELS[resource].charAt(0).toUpperCase() + RESOURCE_LABELS[resource].slice(1);
-    }
-  }
-
-  // Rename row — only shown for colonized planets, not the home Town Center.
-  const renameRow = new StackPanel("renameRow");
-  renameRow.isVertical = false;
-  renameRow.width = "380px";
-  renameRow.height = "36px";
-  renameRow.spacing = 8;
-  developStack.addControl(renameRow);
-
-  const renameInput = new InputText("renameInput");
-  renameInput.width = "190px";
-  renameInput.height = "32px";
-  renameInput.color = "white";
-  renameInput.background = "#1a2436";
-  renameInput.fontSize = 13;
-  renameRow.addControl(renameInput);
-
-  const renameButton = Button.CreateSimpleButton("renameButton", "Renommer");
-  renameButton.width = "90px";
-  renameButton.height = "32px";
-  renameButton.fontSize = 12;
-  renameButton.color = "white";
-  renameButton.background = "#2a4a7a";
-  renameButton.cornerRadius = 5;
-  renameButton.onPointerUpObservable.add(() => {
-    const newName = renameInput.text.trim();
-    if (newName && currentDevelopTarget.rename) {
-      currentDevelopTarget.rename(newName);
-      developTitle.text = currentDevelopTarget.getName();
-    }
-  });
-  renameRow.addControl(renameButton);
-
-  // Specialization — shown only for colonized planets, not Home, which stays "balanced".
-  const specializationText = new TextBlock("specializationText", "");
-  specializationText.color = "#9fd0ff";
-  specializationText.fontSize = 12;
-  specializationText.height = "18px";
-  specializationText.textHorizontalAlignment = Control.HORIZONTAL_ALIGNMENT_LEFT;
-  developStack.addControl(specializationText);
-
-  // Colony Integrity — only colonies take raid damage this way (Home has its own HUD stat).
-  const colonyIntegrityText = new TextBlock("colonyIntegrityText", "");
-  colonyIntegrityText.color = "#e2a04a";
-  colonyIntegrityText.fontSize = 12;
-  colonyIntegrityText.height = "18px";
-  colonyIntegrityText.textHorizontalAlignment = Control.HORIZONTAL_ALIGNMENT_LEFT;
-  developStack.addControl(colonyIntegrityText);
-
-  const defenseText = new TextBlock("defenseText", "");
-  defenseText.color = "#9fe0c0";
-  defenseText.fontSize = 11;
-  defenseText.height = "16px";
-  defenseText.textHorizontalAlignment = Control.HORIZONTAL_ALIGNMENT_LEFT;
-  developStack.addControl(defenseText);
-
-  // Era section lives outside the scroll area entirely — it's short, home-only, and multi-line
-  // cost text would otherwise get clipped by the ScrollViewer's fixed viewport.
-  const eraSectionStack = new StackPanel("eraSectionStack");
-  eraSectionStack.isVertical = true;
-  eraSectionStack.width = "380px";
-  eraSectionStack.spacing = 4;
-  developStack.addControl(eraSectionStack);
-
-  // Shipyard also lives outside the scroll area — it's the most-used action on any colonized
-  // planet, and burying it below several rows of building tiles made it easy to miss entirely.
-  const shipyardSectionStack = new StackPanel("shipyardSectionStack");
-  shipyardSectionStack.isVertical = true;
-  shipyardSectionStack.width = "380px";
-  shipyardSectionStack.spacing = 4;
-  developStack.addControl(shipyardSectionStack);
-
-  const developRowsScroll = new ScrollViewer("developRowsScroll");
-  developRowsScroll.width = "380px";
-  developRowsScroll.height = "220px";
-  developRowsScroll.thickness = 1;
-  developRowsScroll.color = "#2a3a52";
-  developRowsScroll.barSize = 10;
-  developRowsScroll.barColor = "#4a5a76";
-  developRowsScroll.barBackground = "#141c2c";
-  developRowsScroll.thumbLength = 0.4;
-  developStack.addControl(developRowsScroll);
-
-  const developRowsStack = new StackPanel("developRowsStack");
-  developRowsStack.isVertical = true;
-  developRowsStack.spacing = 10;
-  developRowsStack.width = "370px";
-  developRowsScroll.addControl(developRowsStack);
-
-  // Hands off to the on-foot phase; the reward is applied to the save when the mission ends.
-  const launchMissionButton = createButton(
-    "launchMissionButton",
-    "Lancer une mission",
-    { width: 360, height: 36, background: "#4a2a7a" },
-    () => {
+  const baseView = createBasePanel(ui, {
+    onCard: (tab: BaseTab, id: string) => {
+      if (tab === "ships") {
+        const def = SHIP_DEFS.find((d) => d.kind === id);
+        if (def) buildShip(currentDevelopTarget, def);
+      } else {
+        const b = currentDevelopTarget.buildings.find((candidate) => candidate.id === id);
+        if (b) upgradeBuilding(currentDevelopTarget, b);
+      }
+      refreshDevelopPanel();
+    },
+    onResearch: () => tryAdvanceEra(),
+    // Hands off to the on-foot phase; the reward is applied to the save when the mission ends.
+    onMission: () => {
       if (missionCooldownRemaining(missionReadyAt, Date.now()) > 0) return;
       // Set before saving, so reloading mid-mission doesn't skip the cooldown.
       missionReadyAt = Date.now() + MISSION_COOLDOWN_MS;
@@ -2431,45 +2205,31 @@ export function createStrategicScene(engine: Engine, onLaunchMission: (context: 
         specialization: currentDevelopTarget.specialization,
         eraIndex: currentEraIndex,
       });
-    }
-  );
-  developStack.addControl(launchMissionButton);
+    },
+    onRename: (name: string) => {
+      currentDevelopTarget.rename?.(name);
+      refreshDevelopPanel();
+    },
+    onCycleResource: () => {
+      transferResourceIndex = (transferResourceIndex + 1) % TRANSFER_RESOURCES.length;
+      refreshDevelopPanel();
+    },
+    // Resources don't teleport: this sends the nearest idle cargo ship on the run.
+    onTransfer: (direction: "in" | "out") => {
+      if (currentDevelopTarget === homeTarget) return;
+      const resource = TRANSFER_RESOURCES[transferResourceIndex];
+      const [from, to] = direction === "in" ? [homeTarget, currentDevelopTarget] : [currentDevelopTarget, homeTarget];
+      dispatchCargoShip(from, to, resource, CARGO_TRIP_AMOUNT);
+    },
+  });
+  const developPanel = baseView.panel;
 
-  function refreshMissionButton() {
-    const remaining = missionCooldownRemaining(missionReadyAt, Date.now());
-    launchMissionButton.background = remaining > 0 ? "#3a3a3a" : "#4a2a7a";
-    if (launchMissionButton.textBlock) {
-      launchMissionButton.textBlock.text = remaining > 0 ? `Prochaine mission dans ${formatMs(remaining)}` : "Lancer une mission";
-    }
-  }
   let lastEventTick = Date.now();
   window.setInterval(() => {
     const now = Date.now();
     tickWorldEvents(now - lastEventTick);
     lastEventTick = now;
-    if (developPanel.isVisible) refreshMissionButton();
   }, 1000);
-
-  const closeButton = Button.CreateSimpleButton("developCloseButton", "Fermer");
-  closeButton.width = "100px";
-  closeButton.height = "32px";
-  closeButton.fontSize = 13;
-  closeButton.color = "white";
-  closeButton.background = "#7a2a2a";
-  closeButton.cornerRadius = 5;
-  closeButton.onPointerUpObservable.add(() => {
-    developPanel.isVisible = false;
-  });
-  developStack.addControl(closeButton);
-
-  let buildingRows: Array<{
-    b: PlanetBuilding;
-    tile: Rectangle;
-    nameText: TextBlock;
-    levelText: TextBlock;
-    costText: TextBlock;
-  }> = [];
-  let shipyardRows: Array<{ def: ShipDef; tile: Rectangle; costText: TextBlock }> = [];
 
   function buildShip(target: DevelopTarget, def: ShipDef) {
     if (!isShipUnlocked(def.kind)) return;
@@ -2486,281 +2246,109 @@ export function createStrategicScene(engine: Engine, onLaunchMission: (context: 
     queueProduction({ type: "ship", targetKey: target.key, kind: def.kind }, `${target.getName()} : ${def.label}`, def.buildMs);
   }
 
-  function refreshDevelopPanel() {
-    const s = currentDevelopTarget.storage;
-    storageText.text =
-      `Stock (max ${currentDevelopTarget.capacity}) : ` +
-      `min. ${Math.floor(s.minerals)} · énergie ${Math.floor(s.energy)} · outils ${Math.floor(s.tools)}` +
-      (alloysDiscovered ? ` · alliages ${Math.floor(s.alloys)}` : "") +
-      ` · citoyens ${Math.floor(currentDevelopTarget.population)}/${currentDevelopTarget.populationCap}`;
-    if (currentDevelopTarget !== homeTarget) {
-      const grace = currentDevelopTarget.graceMs > 0 ? ` (répit ${formatMs(currentDevelopTarget.graceMs)})` : "";
-      colonyIntegrityText.text = `Intégrité : ${Math.round(currentDevelopTarget.integrity)}/${COLONY_INTEGRITY_MAX}${grace}`;
-    }
-    const defended = currentDevelopTarget.buildings;
-    defenseText.text =
-      `Défenses : tir ${buildingLevel(defended, "flak") * FLAK_POWER_PER_LEVEL}` +
-      ` · bouclier ${buildingLevel(defended, "shield") * SHIELD_ABSORB_PER_LEVEL}` +
-      ` · mines -${buildingLevel(defended, "minefield") * MINEFIELD_REDUCTION_PER_LEVEL}` +
-      ` · missiles ${buildingLevel(defended, "missileBattery") * MISSILE_DAMAGE_PER_LEVEL}`;
-    refreshMissionButton();
-
-    const rates = computeProduction(currentDevelopTarget.buildings, currentDevelopTarget.specialization, alloysDiscovered);
-    const tickSeconds = PASSIVE_TICK_MS / 1000;
-    rateText.text =
-      `Toutes les ${tickSeconds} s : +${rates.minerals} min. · +${rates.energy} énergie · +${rates.tools} outils` +
-      (alloysDiscovered ? ` · +${rates.alloys} alliages` : "");
-
-    buildingRows.forEach(({ b, tile, nameText, levelText, costText }) => {
-      nameText.text = buildingDisplayName(b);
-      levelText.text = `Niv. ${b.level}`;
-      const buildingKey = `${currentDevelopTarget.key}:${b.id}`;
-      const inProgress = isQueued(buildingKey);
-      const cost = buildingCost(b);
-      const toolsCost = buildingToolsCost(b);
-      const canAfford = canAffordFrom(s, { minerals: cost, tools: toolsCost });
-      costText.text = toolsCost > 0 ? `${cost}·${toolsCost} o.` : `${cost}`;
-      const buildingState = inProgress ? "inProgress" : canAfford ? "ok" : "no";
-      tile.background = affordColor("bg", buildingState);
-      tile.color = affordColor("border", buildingState);
-    });
-
-    shipyardRows.forEach(({ def, tile, costText }) => {
-      if (!isShipUnlocked(def.kind)) {
-        costText.text = `Débloqué à : ${shipUnlockEraName(def.kind)}`;
-        tile.background = "#1c1f28";
-        tile.color = "#444c5c";
-        return;
-      }
-      const shipKey = `${currentDevelopTarget.key}:ship-${def.kind}`;
-      const inProgress = isQueued(shipKey);
-      const hasCrew = currentDevelopTarget.population >= CREW_PER_SHIP;
-      const canAfford = hasCrew && canAffordFrom(s, def.cost);
-      costText.text = `${formatCost(def.cost).join(" · ")} · ${CREW_PER_SHIP} équipage`;
-      const shipTileState = inProgress ? "inProgress" : canAfford ? "ok" : "no";
-      tile.background = affordColor("bg", shipTileState);
-      tile.color = affordColor("border", shipTileState);
-    });
-
-    if (currentDevelopTarget !== homeTarget) refreshTransferRow();
+  function buildingCard(target: DevelopTarget, b: PlanetBuilding): BaseCard {
+    const cost = buildingCost(b);
+    const toolsCost = buildingToolsCost(b);
+    const busy = isQueued(`${target.key}:${b.id}`);
+    const affordable = canAffordFrom(target.storage, { minerals: cost, tools: toolsCost });
+    return {
+      id: b.id,
+      image: b.icon,
+      name: buildingDisplayName(b),
+      detail: `Niveau ${b.level}`,
+      effect: buildingEffect(target.buildings, b.id, target.specialization, alloysDiscovered, 60_000 / PASSIVE_TICK_MS),
+      cost: formatCost({ minerals: cost, tools: toolsCost }).join(" · "),
+      action: busy ? "En cours…" : b.level === 0 ? "Construire" : "Améliorer",
+      state: busy ? "busy" : affordable ? "ok" : "no",
+    };
   }
 
-  function rebuildDevelopRows() {
-    developTitle.text = currentDevelopTarget.getName();
-    developPortrait.source =
-      currentDevelopTarget === homeTarget
-        ? PLANET_ICON
-        : PLANET_VARIANT_ICONS[Math.abs(currentDevelopTarget.key.length * 7) % PLANET_VARIANT_ICONS.length];
-    renameRow.isVisible = Boolean(currentDevelopTarget.rename);
-    specializationText.isVisible = currentDevelopTarget !== homeTarget;
-    if (specializationText.isVisible) {
-      const info = SPECIALIZATION_INFO[currentDevelopTarget.specialization];
-      specializationText.text = `${info.label} : ${info.bonus}`;
+  function shipCard(target: DevelopTarget, def: ShipDef): BaseCard {
+    const look = SHIP_LOOKS[def.kind];
+    const card = { id: def.kind, icon: look.icon, color: def.color, name: def.label, detail: look.role };
+    if (!isShipUnlocked(def.kind)) {
+      return { ...card, effect: "", cost: "", action: `${shipUnlockEraName(def.kind)} requis`, state: "locked" };
     }
-    colonyIntegrityText.isVisible = currentDevelopTarget !== homeTarget;
-    renameInput.text = "";
-    transferRow.isVisible = currentDevelopTarget !== homeTarget;
-    if (transferRow.isVisible) refreshTransferRow();
+    const busy = isQueued(`${target.key}:ship-${def.kind}`);
+    const affordable = target.population >= CREW_PER_SHIP && canAffordFrom(target.storage, def.cost);
+    return {
+      ...card,
+      effect: `${CREW_PER_SHIP} citoyen d'équipage`,
+      cost: formatCost(def.cost).join(" · "),
+      action: busy ? "En cours…" : `Construire (${Math.round(def.buildMs / 1000)} s)`,
+      state: busy ? "busy" : affordable ? "ok" : "no",
+    };
+  }
 
-    developRowsStack.clearControls();
-    buildingRows = [];
-    shipyardRows = [];
+  function refreshDevelopPanel() {
+    const target = currentDevelopTarget;
+    const isHome = target === homeTarget;
+    const s = target.storage;
+    const rates = computeProduction(target.buildings, target.specialization, alloysDiscovered);
+    const perMinute = (value: number) => Math.round((value * 60_000) / PASSIVE_TICK_MS);
+    const shown = (["minerals", "energy", "tools", "alloys"] as const).filter((r) => r !== "alloys" || alloysDiscovered);
 
-    eraSectionStack.clearControls();
-    eraSectionStack.isVisible = currentDevelopTarget === homeTarget;
-    if (currentDevelopTarget === homeTarget) {
-      const eraRow = new StackPanel("eraRow");
-      eraRow.isVertical = true;
-      eraRow.width = "380px";
-      eraRow.spacing = 4;
-
-      const eraNameText = new TextBlock("eraNameText", `Ère : ${ERA_NAMES[currentEraIndex]}`);
-      eraNameText.color = "#9fd0ff";
-      eraNameText.fontSize = 14;
-      eraNameText.height = "20px";
-      eraNameText.textHorizontalAlignment = Control.HORIZONTAL_ALIGNMENT_LEFT;
-      eraRow.addControl(eraNameText);
-
-      const nextEra = ERAS[currentEraIndex];
-      if (nextEra) {
-        const costParts = eraRequirements(nextEra);
-
-        const eraAdvanceRow = new StackPanel("eraAdvanceRow");
-        eraAdvanceRow.isVertical = false;
-        eraAdvanceRow.width = "380px";
-        eraAdvanceRow.height = "36px";
-        eraAdvanceRow.spacing = 8;
-
-        const eraButton = Button.CreateSimpleButton("eraAdvanceButton", "Rechercher");
-        eraButton.width = "130px";
-        eraButton.height = "32px";
-        eraButton.fontSize = 12;
-        eraButton.color = "white";
-        eraButton.cornerRadius = 5;
-        const eraInProgress = isQueued("era-advance");
-        const eraPlanetsBlocked = Boolean(nextEra.requiredOwnedPlanets && ownedPlanetsCount < nextEra.requiredOwnedPlanets);
-        const eraBuildingsBlocked = (nextEra.requiredBuildings ?? []).some((req) => {
-          const b = homeTarget.buildings.find((bb) => bb.id === req.id);
-          return !b || b.level < req.level;
-        });
-        eraButton.background = eraInProgress
-          ? "#555555"
-          : eraPlanetsBlocked || eraBuildingsBlocked
-          ? "#5a3a2a"
-          : "#2a4a7a";
-        eraButton.onPointerUpObservable.add(() => tryAdvanceEra());
-        eraAdvanceRow.addControl(eraButton);
-        eraRow.addControl(eraAdvanceRow);
-
-        const eraCostText = new TextBlock("eraCostText", eraInProgress ? `Recherche en cours : ${nextEra.name}` : `${nextEra.name} : ${costParts.join(", ")}`);
-        eraCostText.color = "#cfd8e6";
-        eraCostText.fontSize = 11;
-        eraCostText.width = "380px";
-        eraCostText.textWrapping = true;
-        eraCostText.resizeToFit = true;
-        eraCostText.textHorizontalAlignment = Control.HORIZONTAL_ALIGNMENT_LEFT;
-        eraRow.addControl(eraCostText);
-      } else {
-        const doneText = new TextBlock("eraDoneText", "Empire intergalactique atteint : votre histoire est complète.");
-        doneText.color = "#8fe08f";
-        doneText.fontSize = 12;
-        doneText.height = "18px";
-        doneText.textWrapping = true;
-        doneText.textHorizontalAlignment = Control.HORIZONTAL_ALIGNMENT_LEFT;
-        eraRow.addControl(doneText);
-      }
-
-      eraSectionStack.addControl(eraRow);
+    let subtitle = `${ERA_NAMES[currentEraIndex]} · ${Math.floor(target.population)}/${target.populationCap} citoyens`;
+    if (!isHome) {
+      const grace = target.graceMs > 0 ? ` (répit ${formatMs(target.graceMs)})` : "";
+      const info = SPECIALIZATION_INFO[target.specialization];
+      subtitle =
+        `${info.label} (${info.bonus}) · ${Math.floor(target.population)}/${target.populationCap} citoyens` +
+        ` · intégrité ${Math.round(target.integrity)}/${COLONY_INTEGRITY_MAX}${grace}`;
     }
 
-    const TILE_COLUMNS = 3;
-    const TILE_SIZE = 116;
-    const TILE_SPACING = 10;
-    let tileRow: StackPanel | null = null;
+    const nextEra = ERAS[currentEraIndex];
+    const eraQueued = productionQueue.some((item) => item.order.type === "era");
+    const era = !nextEra
+      ? { text: "Empire intergalactique atteint : votre histoire est complète.", button: "", ready: false }
+      : {
+          text: eraQueued ? `Recherche en cours : ${nextEra.name}` : `${nextEra.name} : ${eraRequirements(nextEra).join(", ")}`,
+          button: eraQueued ? "En cours…" : "Rechercher",
+          ready: !eraQueued && canAffordFrom(homeTarget.storage, nextEra.cost),
+        };
 
-    currentDevelopTarget.buildings.forEach((b, idx) => {
-      if (idx % TILE_COLUMNS === 0) {
-        tileRow = new StackPanel(`tileRow-${currentDevelopTarget.key}-${idx}`);
-        tileRow.isVertical = false;
-        tileRow.spacing = TILE_SPACING;
-        tileRow.height = `${TILE_SIZE}px`;
-        developRowsStack.addControl(tileRow);
-      }
+    const queued = productionQueue.find((item) => item.order.type !== "era" && item.order.targetKey === target.key);
+    const cooldown = missionCooldownRemaining(missionReadyAt, Date.now());
+    const resource = RESOURCE_LABELS[TRANSFER_RESOURCES[transferResourceIndex]];
 
-      const tileKey = `${currentDevelopTarget.key}-${b.id}`;
-      const tile = new Rectangle(`tile-${tileKey}`);
-      tile.width = `${TILE_SIZE}px`;
-      tile.height = `${TILE_SIZE}px`;
-      tile.cornerRadius = 8;
-      tile.thickness = 1;
-      tile.color = "#2a3a52";
-
-      const tileStack = new StackPanel(`tileStack-${tileKey}`);
-      tileStack.isVertical = true;
-      tileStack.spacing = 3;
-      tile.addControl(tileStack);
-
-      const buildingIcon = new Image(`tileIcon-${tileKey}`, b.icon);
-      buildingIcon.widthInPixels = 44;
-      buildingIcon.heightInPixels = 44;
-      buildingIcon.stretch = Image.STRETCH_UNIFORM;
-      tileStack.addControl(buildingIcon);
-
-      const nameText = new TextBlock(`tileName-${tileKey}`, buildingDisplayName(b));
-      nameText.color = "white";
-      nameText.fontSize = 11;
-      nameText.height = "28px";
-      nameText.width = `${TILE_SIZE - 10}px`;
-      nameText.textWrapping = true;
-      nameText.textHorizontalAlignment = Control.HORIZONTAL_ALIGNMENT_CENTER;
-      tileStack.addControl(nameText);
-
-      const levelText = new TextBlock(`tileLevel-${tileKey}`, `Niv. ${b.level}`);
-      levelText.color = "#9fd0ff";
-      levelText.fontSize = 11;
-      levelText.height = "14px";
-      tileStack.addControl(levelText);
-
-      const costText = new TextBlock(`tileCost-${tileKey}`, `${buildingCost(b)}`);
-      costText.color = "#cfd8e6";
-      costText.fontSize = 10;
-      costText.height = "14px";
-      tileStack.addControl(costText);
-
-      tile.isPointerBlocker = true;
-      tile.onPointerClickObservable.add(() => upgradeBuilding(currentDevelopTarget, b));
-
-      tileRow!.addControl(tile);
-      buildingRows.push({ b, tile, nameText, levelText, costText });
+    baseView.update({
+      title: target.getName(),
+      subtitle,
+      portrait: isHome ? PLANET_ICON : PLANET_VARIANT_ICONS[Math.abs(target.key.length * 7) % PLANET_VARIANT_ICONS.length],
+      stock: `Stock (max ${target.capacity}) : ` + shown.map((r) => `${Math.floor(s[r])} ${RESOURCE_LABELS[r]}`).join(" · "),
+      production: "Par minute : " + shown.map((r) => `+${perMinute(rates[r])} ${RESOURCE_LABELS[r]}`).join(" · "),
+      defences:
+        `Tir ${buildingLevel(target.buildings, "flak") * FLAK_POWER_PER_LEVEL}` +
+        ` · bouclier ${buildingLevel(target.buildings, "shield") * SHIELD_ABSORB_PER_LEVEL}` +
+        ` · mines -${buildingLevel(target.buildings, "minefield") * MINEFIELD_REDUCTION_PER_LEVEL}` +
+        ` · missiles ${buildingLevel(target.buildings, "missileBattery") * MISSILE_DAMAGE_PER_LEVEL}`,
+      era: isHome ? era : null,
+      transferResource: resource.charAt(0).toUpperCase() + resource.slice(1),
+      canRename: Boolean(target.rename),
+      cards: {
+        buildings: target.buildings.filter((b) => !DEFENCE_IDS.includes(b.id)).map((b) => buildingCard(target, b)),
+        ships: SHIP_DEFS.map((def) => shipCard(target, def)),
+        defences: target.buildings.filter((b) => DEFENCE_IDS.includes(b.id)).map((b) => buildingCard(target, b)),
+      },
+      queue: queued
+        ? {
+            label: queued === productionQueue[0] ? `${queued.label} : ${formatMs(queued.remainingMs)}` : `${queued.label} : en attente`,
+            ratio: 1 - queued.remainingMs / queued.totalMs,
+          }
+        : null,
+      mission: cooldown > 0 ? `Prochaine mission dans ${formatMs(cooldown)}` : "Lancer une mission",
+      missionReady: cooldown <= 0,
     });
+  }
 
-    shipyardSectionStack.clearControls();
-    // Always visible, even before any ship kind unlocks — locked tiles show what's coming and
-    // at which era, instead of hiding the whole section until Space Age.
-    shipyardSectionStack.isVisible = true;
-    {
-      const shipyardHeader = new TextBlock("shipyardHeader", "Chantier spatial");
-      shipyardHeader.color = "#9fd0ff";
-      shipyardHeader.fontSize = 13;
-      shipyardHeader.height = "20px";
-      shipyardHeader.textHorizontalAlignment = Control.HORIZONTAL_ALIGNMENT_LEFT;
-      shipyardSectionStack.addControl(shipyardHeader);
-
-      // All ship kinds fit in a single, narrower row (not TILE_COLUMNS=3 at building size) so
-      // this always-visible section stays short enough to never get clipped by the panel height.
-      const SHIP_TILE_WIDTH = 84;
-      const SHIP_TILE_HEIGHT = 128;
-      const SHIP_TILE_SPACING = 8;
-      const shipTileRow = new StackPanel(`shipTileRow-${currentDevelopTarget.key}`);
-      shipTileRow.isVertical = false;
-      shipTileRow.spacing = SHIP_TILE_SPACING;
-      shipTileRow.height = `${SHIP_TILE_HEIGHT}px`;
-      shipyardSectionStack.addControl(shipTileRow);
-
-      SHIP_DEFS.forEach((def) => {
-        const tileKey = `${currentDevelopTarget.key}-ship-${def.kind}`;
-        const tile = new Rectangle(`tile-${tileKey}`);
-        tile.width = `${SHIP_TILE_WIDTH}px`;
-        tile.height = `${SHIP_TILE_HEIGHT}px`;
-        tile.cornerRadius = 8;
-        tile.thickness = 1;
-        tile.color = "#2a3a52";
-
-        const tileStack = new StackPanel(`tileStack-${tileKey}`);
-        tileStack.isVertical = true;
-        tileStack.spacing = 3;
-        tile.addControl(tileStack);
-
-        const shipIcon = createIconBadge(`tileIcon-${tileKey}`, def.icon, def.color, 32);
-        tileStack.addControl(shipIcon);
-
-        const nameText = new TextBlock(`tileName-${tileKey}`, def.label);
-        nameText.color = "white";
-        nameText.fontSize = 10;
-        nameText.height = "26px";
-        nameText.width = `${SHIP_TILE_WIDTH - 6}px`;
-        nameText.textWrapping = true;
-        nameText.textHorizontalAlignment = Control.HORIZONTAL_ALIGNMENT_CENTER;
-        tileStack.addControl(nameText);
-
-        const costText = new TextBlock(`tileCost-${tileKey}`, "");
-        costText.color = "#cfd8e6";
-        costText.fontSize = 9;
-        costText.height = "48px";
-        costText.width = `${SHIP_TILE_WIDTH - 6}px`;
-        costText.textWrapping = true;
-        tileStack.addControl(costText);
-
-        tile.isPointerBlocker = true;
-        tile.onPointerClickObservable.add(() => buildShip(currentDevelopTarget, def));
-
-        shipTileRow!.addControl(tile);
-        shipyardRows.push({ def, tile, costText });
-      });
-    }
-
+  /** Called when the panel changes planet; the per-frame refresh handles everything else. */
+  function rebuildDevelopRows() {
+    baseView.clearRename();
     refreshDevelopPanel();
   }
+  scene.onBeforeRenderObservable.add(() => {
+    if (developPanel.isVisible) refreshDevelopPanel();
+  });
 
   function eraRequirements(era: (typeof ERAS)[number]): string[] {
     const parts = formatCost(era.cost);
@@ -2815,38 +2403,19 @@ export function createStrategicScene(engine: Engine, onLaunchMission: (context: 
     revealVisibleBodies();
   };
 
-  // One column, laid out by the StackPanel: adding a button can never overlap another.
-  const sidebar = new StackPanel("sidebar");
-  sidebar.widthInPixels = 170;
-  sidebar.spacing = 6;
-  sidebar.horizontalAlignment = Control.HORIZONTAL_ALIGNMENT_RIGHT;
-  sidebar.verticalAlignment = Control.VERTICAL_ALIGNMENT_TOP;
-  sidebar.leftInPixels = -16;
-  sidebar.topInPixels = 76;
-  ui.addControl(sidebar);
-  const addSidebarButton = (name: string, label: string, onClick: () => void, background?: string) => {
-    const button = createButton(name, label, { width: 170, height: 32, background }, onClick);
-    sidebar.addControl(button);
-    return button;
-  };
-
-  const zoomRow = new StackPanel("zoomRow");
-  zoomRow.isVertical = false;
-  zoomRow.heightInPixels = 32;
-  zoomRow.spacing = 6;
-  sidebar.addControl(zoomRow);
-  zoomRow.addControl(
-    createButton("zoomOutButton", "Zoom −", { width: 82, height: 32 }, () => changeZoom(Math.max(dynamicMinZoom, mapRoot.scaleX / 1.2)))
-  );
-  zoomRow.addControl(
-    createButton("zoomInButton", "Zoom +", { width: 82, height: 32 }, () => changeZoom(Math.min(MAX_ZOOM, mapRoot.scaleX * 1.2)))
-  );
-  addSidebarButton("fitViewButton", "Vue d'ensemble", () => {
-    mapRoot.leftInPixels = 0;
-    mapRoot.topInPixels = 0;
-    changeZoom(dynamicMinZoom);
-    revealAllBodies();
-  });
+  createZoomColumn(ui, [
+    { icon: "plus", onClick: () => changeZoom(Math.min(MAX_ZOOM, mapRoot.scaleX * 1.2)) },
+    { icon: "minus", onClick: () => changeZoom(Math.max(dynamicMinZoom, mapRoot.scaleX / 1.2)) },
+    {
+      icon: "fit",
+      onClick: () => {
+        mapRoot.leftInPixels = 0;
+        mapRoot.topInPixels = 0;
+        changeZoom(dynamicMinZoom);
+        revealAllBodies();
+      },
+    },
+  ]);
 
   // ---------------------------------------------------------------------
   // Planet List: a guaranteed way to see and reach every one of the system's
@@ -2858,87 +2427,102 @@ export function createStrategicScene(engine: Engine, onLaunchMission: (context: 
     mapRoot.topInPixels = -pos.z * BASE_SCALE * mapRoot.scaleY;
   }
 
-  const planetList = createSidePanel(ui, "planetListPanel", "Astres découverts", 440);
-
-  const planetListScroll = new ScrollViewer("planetListScroll");
-  planetListScroll.width = "280px";
-  planetListScroll.height = "360px";
-  planetListScroll.thickness = 0;
-  planetList.body.addControl(planetListScroll);
-
-  const planetListStack = new StackPanel("planetListStack");
-  planetListStack.isVertical = true;
-  planetListStack.spacing = 2;
-  planetListStack.width = "260px";
-  planetListScroll.addControl(planetListStack);
-
-  function rebuildPlanetListRows() {
-    planetListStack.clearControls();
-    planetList.titleText.text = `Astres découverts (${discoveredCount}/${solarSystem.length})`;
-    solarSystem.forEach((body, i) => {
-      if (!discovered[i]) return;
-      const row = Button.CreateSimpleButton(`planetListRow-${body.name}`, "");
-      row.width = "255px";
-      row.height = "26px";
-      row.thickness = 0;
-      row.background = "transparent";
-      row.cornerRadius = 3;
-      if (row.textBlock) {
-        row.textBlock.text = `${body.mineable ? (body.yieldType === "tools" ? "⚙" : "⛏") : body.kind === "planet" ? "●" : "·"} ${body.name}`;
-        row.textBlock.color = body.mineable ? "#ffd98a" : "#cfd8e6";
-        row.textBlock.fontSize = 13;
-        row.textBlock.textHorizontalAlignment = Control.HORIZONTAL_ALIGNMENT_LEFT;
-        row.textBlock.paddingLeft = "6px";
-      }
-      row.onPointerUpObservable.add(() => focusOnPlanet(body.pos));
-      row.onPointerEnterObservable.add(() => {
-        row.background = "#223148";
-      });
-      row.onPointerOutObservable.add(() => {
-        row.background = "transparent";
-      });
-      planetListStack.addControl(row);
+  function planetRows(): PlanetRow[] {
+    return solarSystem.flatMap((body, index) => {
+      if (!discovered[index]) return [];
+      const node = resourceNodeClaims.get(index);
+      return [{
+        index,
+        name: body.name,
+        isPlanet: body.kind === "planet",
+        resource: body.mineable ? body.yieldType : null,
+        remaining: node ? Math.floor(node.getRemaining()) : 0,
+        specialty: body.mineable ? "—" : SPECIALIZATION_INFO[body.specialization].label.replace("Colonie ", ""),
+        distance: body.pos.length(),
+        owned: node?.isOwned() ?? decorativePlanets.some((p) => p.index === index && p.colonized),
+        enemy: Boolean(aiBaseByIndex.get(index)?.alive),
+      }];
     });
   }
 
-  const techTree = createSidePanel(ui, "techTreePanel", "Feuille de route", 440);
-  const techTreeRowsStack = techTree.body;
+  const planetList = createPlanetListPanel(ui, () => ({ rows: planetRows(), total: solarSystem.length }), (index) => {
+    // The panel sits over the middle of the map, which is where the body is about to appear.
+    planetList.panel.isVisible = false;
+    focusOnPlanet(solarSystem[index].pos);
+  });
 
-  function rebuildTechTreeRows() {
-    techTreeRowsStack.clearControls();
-
-    function addRow(text: string, color: string) {
-      const row = new TextBlock(`techRow-${text}`, text);
-      row.color = color;
-      row.fontSize = 13;
-      row.height = "20px";
-      row.textWrapping = true;
-      row.resizeToFit = true;
-      row.textHorizontalAlignment = Control.HORIZONTAL_ALIGNMENT_LEFT;
-      techTreeRowsStack.addControl(row);
+  const eraIcons: TechEra["icon"][] = ["home", "alloys", "cargo", "plane", "rocket", "flag", "sword", "crown"];
+  const eraShortNames = ["Pierre", "Bronze", "Industriel", "Aviation", "Spatial", "Coloniale", "Domination", "Empire"];
+  const techTree = createTechTreePanel(
+    ui,
+    ERA_NAMES.map((_, index) => {
+      const ships = SHIP_DEFS.filter((d) => SHIP_UNLOCK_ERA_INDEX[d.kind] === index).map((d) => d.label);
+      const era = ERAS[index - 1];
+      const planets = era?.requiredOwnedPlanets ? `${era.requiredOwnedPlanets} planètes` : "";
+      const unlock = index === 0 ? "Départ" : era.discoversAlloys ? "Alliages" : ships.join(", ") || planets;
+      return { name: eraShortNames[index], unlock, icon: eraIcons[index] };
+    }),
+    () => {
+      tryAdvanceEra();
+      refreshTechTree();
     }
+  );
 
-    // Ships unlock progressively across eras (see SHIP_UNLOCK_ERA_INDEX) — tagging that onto the
-    // relevant era row here, inline, instead of as extra rows the fixed-height panel can't fit.
-    function shipUnlockSuffix(idx: number): string {
-      const unlocked = SHIP_DEFS.filter((d) => SHIP_UNLOCK_ERA_INDEX[d.kind] === idx + 1);
-      return unlocked.length > 0 ? ` [débloque ${unlocked.map((d) => d.label).join(", ")}]` : "";
+  function refreshTechTree() {
+    const era = ERAS[currentEraIndex];
+    if (!era) {
+      techTree.update({ currentIndex: currentEraIndex, requirements: [], button: "", ready: false, hint: "" });
+      return;
     }
-
-    addRow(`✓ ${ERA_NAMES[0]}`, "#8fe08f");
-    ERAS.forEach((era, idx) => {
-      if (idx < currentEraIndex) {
-        addRow(`✓ ${era.name}${shipUnlockSuffix(idx)}`, "#8fe08f");
-      } else if (idx === currentEraIndex) {
-        addRow(`▶ ${era.name} : ${eraRequirements(era).join(", ")}${shipUnlockSuffix(idx)}`, "#ffd98a");
-      } else {
-        addRow(`🔒 ${era.name}${shipUnlockSuffix(idx)}`, "#6a7488");
+    const queued = productionQueue.find((item) => item.order.type === "era");
+    const requirements: TechRequirement[] = [];
+    // Once the research is queued its cost has been paid, so there is nothing left to gather.
+    if (!queued) {
+      for (const resource of ["minerals", "alloys", "energy", "tools"] as const) {
+        const need = era.cost[resource];
+        if (!need) continue;
+        const name = RESOURCE_LABELS[resource];
+        requirements.push({ icon: resource, label: name[0].toUpperCase() + name.slice(1), have: homeTarget.storage[resource], need });
       }
+      if (era.requiredOwnedPlanets) {
+        requirements.push({ icon: "planet", label: "Planètes", have: ownedPlanetsCount, need: era.requiredOwnedPlanets });
+      }
+      for (const req of era.requiredBuildings ?? []) {
+        requirements.push({ icon: "building", label: buildingName(req.id), have: buildingLevel(homeTarget.buildings, req.id), need: req.level });
+      }
+    }
+    const ready = !queued && requirements.every((req) => req.have >= req.need);
+    const overCapacity = !queued && Object.values(era.cost).some((need) => need > homeTarget.capacity);
+    let button = ready ? `Rechercher (${Math.round(era.durationMs / 1000)} s)` : "Conditions manquantes";
+    if (queued) {
+      button = queued === productionQueue[0] ? `En cours : ${Math.ceil(queued.remainingMs / 1000)} s` : "En file d'attente";
+    }
+    techTree.update({
+      currentIndex: currentEraIndex,
+      requirements,
+      button,
+      ready,
+      hint: overCapacity ? `Stock maximum : ${homeTarget.capacity}. Agrandissez votre stockage.` : queued ? "Coût payé, recherche lancée." : "",
     });
   }
+  scene.onBeforeRenderObservable.add(() => {
+    if (techTree.panel.isVisible) refreshTechTree();
+  });
 
   journalView = createJournalPanel(ui, journal);
-  const statsView = createStatsPanel(ui, stats);
+  const statsView = createStatsPanel(ui, () => ({
+    stats,
+    eraIndex: currentEraIndex,
+    eraCount: ERAS.length,
+    eraName: ERA_NAMES[currentEraIndex],
+    integrity: homeIntegrity,
+    integrityMax: HOME_INTEGRITY_MAX,
+    planetsOwned: ownedPlanetsCount,
+    planetsTotal: solarSystem.length,
+  }));
+  scene.onBeforeRenderObservable.add(() => {
+    if (statsView.panel.isVisible) statsView.refresh();
+  });
   const settings = createSettingsPanel(ui, engine, scene, {
     get: () => colorblindMode,
     toggle: () => {
@@ -2949,19 +2533,26 @@ export function createStrategicScene(engine: Engine, onLaunchMission: (context: 
   });
 
   // The left-docked panels share one spot, so opening one closes the others.
-  const sidePanels = [planetList.panel, techTree.panel, journalView.panel, statsView.panel, settings.panel];
+  const gameMenu = createSidePanel(ui, "gamePanel", "Partie", 300);
+  const sidePanels = [planetList.panel, techTree.panel, journalView.panel, statsView.panel, settings.panel, gameMenu.panel];
   function toggleSidePanel(panel: Rectangle, refresh?: () => void) {
     const show = !panel.isVisible;
     sidePanels.forEach((p) => (p.isVisible = false));
     panel.isVisible = show;
+    // All but the two side panels are centred, where the development panel also sits.
+    if (show && (panel !== settings.panel && panel !== gameMenu.panel)) developPanel.isVisible = false;
     if (show) refresh?.();
   }
 
-  addSidebarButton("planetListButton", "Astres", () => toggleSidePanel(planetList.panel, rebuildPlanetListRows));
-  addSidebarButton("techTreeButton", "Technologies", () => toggleSidePanel(techTree.panel, rebuildTechTreeRows));
-  addSidebarButton("journalButton", "Journal", () => toggleSidePanel(journalView!.panel, journalView!.refresh));
-  addSidebarButton("statsButton", "Bilan", () => toggleSidePanel(statsView.panel, statsView.refresh));
-  addSidebarButton("settingsButton", "Réglages", () => toggleSidePanel(settings.panel));
+  const dock = createDock(ui, [
+    { icon: "planet", label: "Astres", panel: planetList.panel, onClick: () => toggleSidePanel(planetList.panel, planetList.refresh) },
+    { icon: "tech", label: "Tech", panel: techTree.panel, onClick: () => toggleSidePanel(techTree.panel, refreshTechTree) },
+    { icon: "journal", label: "Journal", panel: journalView.panel, onClick: () => toggleSidePanel(journalView!.panel, journalView!.refresh) },
+    { icon: "stats", label: "Bilan", panel: statsView.panel, onClick: () => toggleSidePanel(statsView.panel, statsView.refresh) },
+    { icon: "settings", label: "Réglages", panel: settings.panel, onClick: () => toggleSidePanel(settings.panel) },
+    { icon: "save", label: "Partie", panel: gameMenu.panel, onClick: () => toggleSidePanel(gameMenu.panel) },
+  ]);
+  scene.onBeforeRenderObservable.add(() => dock.refresh());
 
   function showVictoryOverlay() {
     showEndOfGame(ui, {
@@ -3124,9 +2715,10 @@ export function createStrategicScene(engine: Engine, onLaunchMission: (context: 
   window.setInterval(saveGame, AUTOSAVE_INTERVAL_MS);
 
   let saveFeedbackTimeout: number | null = null;
-  const saveButton: Button = addSidebarButton(
+  const saveButton: Button = createButton(
     "saveGameButton",
     "Sauvegarder",
+    { width: 200, height: 32, background: "#2a6f3a" },
     () => {
       saveGame();
       if (!saveButton.textBlock) return;
@@ -3135,18 +2727,20 @@ export function createStrategicScene(engine: Engine, onLaunchMission: (context: 
       saveFeedbackTimeout = window.setTimeout(() => {
         if (saveButton.textBlock) saveButton.textBlock.text = "Sauvegarder";
       }, 1200);
-    },
-    "#2a6f3a"
+    }
   );
-  addSidebarButton("newGameButton", "Nouvelle partie", restartGame, "#7a2a2a");
+  gameMenu.body.addControl(saveButton);
 
   // Manual save slots, separate from the autosave slot above.
   const SAVE_SLOT_COUNT = 3;
   const slotKey = (slot: number) => `${SAVE_KEY}.slot${slot}`;
   const slotsPanel = new StackPanel("slotsPanel");
   slotsPanel.spacing = 4;
-  slotsPanel.widthInPixels = 170;
-  sidebar.addControl(slotsPanel);
+  slotsPanel.widthInPixels = 200;
+  gameMenu.body.addControl(slotsPanel);
+  gameMenu.body.addControl(
+    createButton("newGameButton", "Nouvelle partie", { width: 200, height: 32, background: "#7a2a2a" }, restartGame)
+  );
 
   for (let slot = 1; slot <= SAVE_SLOT_COUNT; slot++) {
     const row = new StackPanel(`slotRow-${slot}`);
@@ -3156,7 +2750,7 @@ export function createStrategicScene(engine: Engine, onLaunchMission: (context: 
     slotsPanel.addControl(row);
 
     const saveSlotBtn = Button.CreateSimpleButton(`saveSlot-${slot}`, `Sauver ${slot}`);
-    saveSlotBtn.width = "83px";
+    saveSlotBtn.width = "98px";
     saveSlotBtn.height = "28px";
     saveSlotBtn.fontSize = 11;
     saveSlotBtn.color = "white";
@@ -3174,7 +2768,7 @@ export function createStrategicScene(engine: Engine, onLaunchMission: (context: 
     row.addControl(saveSlotBtn);
 
     const loadSlotBtn = Button.CreateSimpleButton(`loadSlot-${slot}`, `Charger ${slot}`);
-    loadSlotBtn.width = "83px";
+    loadSlotBtn.width = "98px";
     loadSlotBtn.height = "28px";
     loadSlotBtn.fontSize = 11;
     loadSlotBtn.color = "white";
