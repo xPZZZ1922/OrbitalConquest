@@ -87,7 +87,6 @@ import {
 import { generateGalaxy, reconstructSolarSystem } from "./galaxy";
 import {
   buildingCost,
-  buildingEffect,
   buildingLevel,
   buildingToolsCost,
   canAffordFrom,
@@ -132,17 +131,26 @@ import {
   createButton,
   createIconBadge,
   createSettingsPanel,
-  createSidePanel,
   showEndOfGame,
-  showTutorial,
 } from "./ui";
-import { createCard, createIcon, iconSource, label, place, THEME } from "../core/hudTheme";
+import { createCard, iconSource, THEME } from "../core/hudTheme";
 import { createTechTreePanel, type TechEra, type TechRequirement } from "./techTreeView";
 import { createStatsPanel } from "./statsView";
-import { createBasePanel, type BaseCard, type BaseTab } from "./baseView";
+import { createBasePanel, type BaseTab } from "./baseView";
 import { createJournalPanel } from "./journalView";
 import { createPlanetListPanel, type PlanetRow } from "./planetListView";
 import { speechFor, type SpeechKind } from "./speeches";
+import { buildingCard, DEFENCE_IDS, shipCard } from "./baseCards";
+import { createGameMenu } from "./gameMenu";
+import { createNotifications } from "./notifications";
+import { createPause } from "./pause";
+import { startRandomEvents } from "./randomEvents";
+import { createShipMarker, placeMarker } from "./shipMarkers";
+import { createDiplomacy, declareWar, lootFactor, raidIntervalFactor, signTruce, tickDiplomacy, tributeCost } from "./diplomacy";
+import { createDiplomacyPanel } from "./diplomacyView";
+import { startGuide, type GuideStep } from "./guide";
+import { DIFFICULTIES, readProfile, RULERS } from "./profile";
+import { showProfileSetup } from "./profileSetup";
 import { createDock, createTopBar, createZoomColumn, type StatId } from "./hud";
 
 /** The map stays alive while the player is on foot, so nothing in progress is lost. */
@@ -152,6 +160,8 @@ export interface StrategicController {
   update(dtSeconds: number): void;
   /** Ignores all input while a mission is on screen. */
   setSuspended(suspended: boolean): void;
+  /** Drives the mood of the music. */
+  eraIndex(): number;
   /** Called with raid warnings and damage reports while a mission is on screen. */
   setMissionAlertListener(listener: (message: string) => void): void;
   finishMission(result: MissionResult): void;
@@ -159,6 +169,12 @@ export interface StrategicController {
 
 export function createStrategicScene(engine: Engine, onLaunchMission: (context: MissionContext) => void): StrategicController {
   const savedData = loadSaveData();
+  let profile = readProfile(savedData?.profile);
+  const ruler = () => RULERS[profile.ruler];
+  const difficulty = () => DIFFICULTIES[profile.difficulty];
+  const diplomacy = createDiplomacy(savedData?.diplomacy);
+  /** True while a new game waits for its ruler; nothing is saved until then. */
+  let choosingProfile = savedData === null || savedData === undefined;
 
   const scene = new Scene(engine);
   scene.clearColor = new Color4(0.02, 0.02, 0.06, 1);
@@ -174,12 +190,6 @@ export function createStrategicScene(engine: Engine, onLaunchMission: (context: 
   // with no corresponding pointerdown/button=2 event at all.
   let suspended = false;
   let onMissionAlert: (message: string) => void = () => {};
-  /** Paused by the player, or automatically while the tab is hidden. */
-  let userPaused = false;
-  let pausedAt: number | null = null;
-  const isPaused = () => pausedAt !== null;
-  /** Clock for countdowns, frozen during a pause. */
-  const gameNow = () => pausedAt ?? Date.now();
   const onContextMenu = (e: MouseEvent) => {
     e.preventDefault();
     if (suspended) return;
@@ -298,6 +308,10 @@ export function createStrategicScene(engine: Engine, onLaunchMission: (context: 
   window.addEventListener("keydown", onHotkeyDown);
 
   const ui = AdvancedDynamicTexture.CreateFullscreenUI("StrategicUI", true, scene);
+  const pause = createPause(ui, (paused, since) => {
+    // The mission cooldown is stored as a date: push it back by the time spent paused.
+    if (!paused && missionReadyAt > since) missionReadyAt += Date.now() - since;
+  });
 
   // ---------------------------------------------------------------------
   // Starfield background (procedurally scattered star sprites, fixed — does not pan/zoom)
@@ -880,7 +894,8 @@ export function createStrategicScene(engine: Engine, onLaunchMission: (context: 
     // Raider power climbs with every era past Space Age — the threat escalates as the player
     // advances instead of staying flat for the whole game.
     const eraEscalation = Math.max(0, currentEraIndex - SPACE_AGE_ERA_INDEX) * 3;
-    createRaider(base.pos.clone(), targetPlanet, AI_RAIDER_POWER + eraEscalation, hasRadarCoverage);
+    const power = Math.round((AI_RAIDER_POWER + eraEscalation) * difficulty().raidPowerFactor);
+    createRaider(base.pos.clone(), targetPlanet, power, hasRadarCoverage);
     if (hasRadarCoverage) {
       notify(`Radar : un raid part vers ${targetPlanet.getName()} !`);
       playSfx("raidWarning");
@@ -918,6 +933,7 @@ export function createStrategicScene(engine: Engine, onLaunchMission: (context: 
       flak: buildingLevel(target.buildings, "flak"),
       shield: buildingLevel(target.buildings, "shield"),
       defenders: defenders.length,
+      shipPowerFactor: ruler().shipPowerFactor,
     });
 
     if (repelled) {
@@ -953,23 +969,25 @@ export function createStrategicScene(engine: Engine, onLaunchMission: (context: 
   window.setInterval(() => {
     // The AI stays dormant until the player can actually build Combat Ships to fight back —
     // otherwise a raid could land before there's any way to defend against it.
-    if (gameOver || isPaused() || !isSpaceProgramUnlocked()) return;
+    if (gameOver || pause.isPaused() || !isSpaceProgramUnlocked()) return;
     maybeSpawnReinforcementBase();
+    if (tickDiplomacy(diplomacy, AI_TICK_MS)) notify("La trêve a expiré : l'ennemi reprend les armes.");
     for (const target of allDevelopTargets) target.graceMs = Math.max(0, target.graceMs - AI_TICK_MS);
     for (const base of aiBases) {
       if (!base.alive) continue;
       if (base.power < AI_BASE_MAX_POWER) {
         base.power = Math.min(AI_BASE_MAX_POWER, base.power + AI_BASE_POWER_REGEN_PER_TICK);
       }
-      base.raidCooldownMs -= AI_TICK_MS;
+      if (diplomacy.stance !== "truce") base.raidCooldownMs -= AI_TICK_MS;
       if (base.raidCooldownMs <= 0) {
-        base.raidCooldownMs = AI_BASE_RAID_COOLDOWN_MS;
+        base.raidCooldownMs = AI_BASE_RAID_COOLDOWN_MS * difficulty().raidIntervalFactor * raidIntervalFactor(diplomacy);
         spawnAiRaider(base);
       }
 
       const attackers = combatShips.filter((s) => Vector3.Distance(s.mapPosition, base.pos) <= AI_CONTACT_RANGE);
       if (attackers.length === 0) continue;
-      const attackPower = attackers.length * COMBAT_SHIP_POWER;
+      breakTruce();
+      const attackPower = attackers.length * COMBAT_SHIP_POWER * ruler().shipPowerFactor;
       if (attackPower >= base.power) {
         destroyAiBase(base);
       } else {
@@ -986,7 +1004,7 @@ export function createStrategicScene(engine: Engine, onLaunchMission: (context: 
 
     // Missile batteries on every owned planet bombard the enemy base closest to Home.
     const missileLevels = allDevelopTargets.reduce((sum, t) => sum + buildingLevel(t.buildings, "missileBattery"), 0);
-    if (missileLevels > 0) {
+    if (missileLevels > 0 && diplomacy.stance !== "truce") {
       const target = aiBases
         .filter((b) => b.alive)
         .sort((a, b) => Vector3.Distance(a.pos, townCenterPos) - Vector3.Distance(b.pos, townCenterPos))[0];
@@ -1001,55 +1019,15 @@ export function createStrategicScene(engine: Engine, onLaunchMission: (context: 
   // Random events — small, mostly-positive swings that land at Home on an
   // unpredictable cadence, independent of era/AI gating (flavor from turn one).
   // ---------------------------------------------------------------------
-  const RANDOM_EVENT_MIN_MS = 60000;
-  const RANDOM_EVENT_MAX_MS = 120000;
-  const RANDOM_EVENTS: Array<() => void> = [
-    () => {
-      const amount = 80 + Math.floor(Math.random() * 120);
-      depositTo(homeTarget.storage, "minerals", amount, homeTarget.capacity);
-      notify(`Filon découvert : la base gagne ${amount} minerais.`);
+  startRandomEvents({
+    home: () => homeTarget,
+    canRun: () => !gameOver && !pause.isPaused(),
+    notify: (message) => notify(message),
+    afterwards: () => {
+      refreshHud();
+      if (developPanel.isVisible) refreshDevelopPanel();
     },
-    () => {
-      const amount = 60 + Math.floor(Math.random() * 90);
-      depositTo(homeTarget.storage, "energy", amount, homeTarget.capacity);
-      notify(`Sursaut solaire : la base gagne ${amount} énergie.`);
-    },
-    () => {
-      const tools = 10 + Math.floor(Math.random() * 20);
-      depositTo(homeTarget.storage, "tools", tools, homeTarget.capacity);
-      notify(`Une caravane marchande laisse ${tools} outils à la base.`);
-    },
-    () => {
-      const resources: Array<keyof PlanetStorage> = ["minerals", "energy", "tools"];
-      const resource = resources[Math.floor(Math.random() * resources.length)];
-      const loss = Math.min(homeTarget.storage[resource], 20 + Math.floor(Math.random() * 30));
-      homeTarget.storage[resource] -= loss;
-      notify(`Pluie de micrométéorites : ${loss} ${RESOURCE_LABELS[resource]} perdus.`);
-    },
-    () => {
-      if (homeTarget.population >= homeTarget.populationCap) {
-        const amount = 50;
-        depositTo(homeTarget.storage, "minerals", amount, homeTarget.capacity);
-        notify(`Des réfugiés, faute de place, laissent des vivres (+${amount} minerais).`);
-        return;
-      }
-      const gained = Math.min(homeTarget.populationCap - homeTarget.population, 1 + Math.floor(Math.random() * 2));
-      homeTarget.population += gained;
-      notify(`Des réfugiés arrivent à la base : +${gained} citoyen(s).`);
-    },
-  ];
-  function scheduleNextRandomEvent() {
-    const delay = RANDOM_EVENT_MIN_MS + Math.random() * (RANDOM_EVENT_MAX_MS - RANDOM_EVENT_MIN_MS);
-    window.setTimeout(() => {
-      if (!gameOver && !isPaused()) {
-        RANDOM_EVENTS[Math.floor(Math.random() * RANDOM_EVENTS.length)]();
-        refreshHud();
-        if (developPanel.isVisible) refreshDevelopPanel();
-      }
-      scheduleNextRandomEvent();
-    }, delay);
-  }
-  scheduleNextRandomEvent();
+  });
 
   // ---------------------------------------------------------------------
   // GUI: minimap — a fixed-scale overview of the whole system, independent of
@@ -1138,42 +1116,19 @@ export function createStrategicScene(engine: Engine, onLaunchMission: (context: 
     setColonistSelected(ship, true);
   }
 
-  function updateColonistVisualPosition(ship: ColonistShip) {
-    const p = mapToPixels(ship.mapPosition.x, ship.mapPosition.z);
-    ship.image.leftInPixels = p.left;
-    ship.image.topInPixels = p.top;
-    ship.ring.leftInPixels = p.left;
-    ship.ring.topInPixels = p.top;
-  }
 
   function spawnColonistShip(origin: Vector3 = townCenterPos): ColonistShip {
     const id = colonistCounter++;
     const mapPosition = spawnPointNear(origin);
 
-    const ring = new Ellipse(`colonistRing-${id}`);
-    ring.widthInPixels = 46;
-    ring.heightInPixels = 46;
-    ring.thickness = 2;
-    ring.color = "#4a90e2";
-    ring.background = "transparent";
-    ring.isVisible = false;
-    ring.isHitTestVisible = false;
-    ring.horizontalAlignment = Control.HORIZONTAL_ALIGNMENT_CENTER;
-    ring.verticalAlignment = Control.VERTICAL_ALIGNMENT_CENTER;
-    mapRoot.addControl(ring);
-    zoomIndependentControls.push(ring);
-
-    const image = createIconBadge(`colonist-${id}`, COLONIST_ICON, "#4a90e2", 30);
-    image.horizontalAlignment = Control.HORIZONTAL_ALIGNMENT_CENTER;
-    image.verticalAlignment = Control.VERTICAL_ALIGNMENT_CENTER;
-    mapRoot.addControl(image);
-    zoomIndependentControls.push(image);
+    const { ring, image } = createShipMarker(mapRoot, `colonist-${id}`, COLONIST_ICON, "#4a90e2", 30);
+    zoomIndependentControls.push(ring, image);
     applyZoomCounterScale(mapRoot.scaleX);
 
     const ship: ColonistShip = { image, ring, mapPosition, target: null };
     image.onPointerClickObservable.add(() => selectColonist(ship));
 
-    updateColonistVisualPosition(ship);
+    placeMarker(ship);
     colonistShips.push(ship);
     return ship;
   }
@@ -1211,40 +1166,17 @@ export function createStrategicScene(engine: Engine, onLaunchMission: (context: 
     selectedCargo = ship;
     setCargoSelected(ship, true);
   }
-  function updateCargoVisualPosition(ship: CargoShip) {
-    const p = mapToPixels(ship.mapPosition.x, ship.mapPosition.z);
-    ship.image.leftInPixels = p.left;
-    ship.image.topInPixels = p.top;
-    ship.ring.leftInPixels = p.left;
-    ship.ring.topInPixels = p.top;
-  }
   function spawnCargoShip(origin: Vector3): CargoShip {
     const id = cargoCounter++;
     const mapPosition = spawnPointNear(origin);
 
-    const ring = new Ellipse(`cargoRing-${id}`);
-    ring.widthInPixels = 46;
-    ring.heightInPixels = 46;
-    ring.thickness = 2;
-    ring.color = "#e2b24a";
-    ring.background = "transparent";
-    ring.isVisible = false;
-    ring.isHitTestVisible = false;
-    ring.horizontalAlignment = Control.HORIZONTAL_ALIGNMENT_CENTER;
-    ring.verticalAlignment = Control.VERTICAL_ALIGNMENT_CENTER;
-    mapRoot.addControl(ring);
-    zoomIndependentControls.push(ring);
-
-    const image = createIconBadge(`cargo-${id}`, CARGO_ICON, "#e2b24a", 30);
-    image.horizontalAlignment = Control.HORIZONTAL_ALIGNMENT_CENTER;
-    image.verticalAlignment = Control.VERTICAL_ALIGNMENT_CENTER;
-    mapRoot.addControl(image);
-    zoomIndependentControls.push(image);
+    const { ring, image } = createShipMarker(mapRoot, `cargo-${id}`, CARGO_ICON, "#e2b24a", 30);
+    zoomIndependentControls.push(ring, image);
     applyZoomCounterScale(mapRoot.scaleX);
 
     const ship: CargoShip = { image, ring, mapPosition, target: null, job: null };
     image.onPointerClickObservable.add(() => selectCargo(ship));
-    updateCargoVisualPosition(ship);
+    placeMarker(ship);
     cargoShips.push(ship);
     return ship;
   }
@@ -1318,13 +1250,6 @@ export function createStrategicScene(engine: Engine, onLaunchMission: (context: 
     selectedCombats.add(ship);
     setCombatSelected(ship, true);
   }
-  function updateCombatVisualPosition(ship: CombatShip) {
-    const p = mapToPixels(ship.mapPosition.x, ship.mapPosition.z);
-    ship.image.leftInPixels = p.left;
-    ship.image.topInPixels = p.top;
-    ship.ring.leftInPixels = p.left;
-    ship.ring.topInPixels = p.top;
-  }
   /** Orders the whole current combat selection to move together. Shift-click queues the
    * destination as a rally waypoint instead of replacing the ship's current order. */
   function orderCombatTo(destination: Vector3, append = false) {
@@ -1341,29 +1266,13 @@ export function createStrategicScene(engine: Engine, onLaunchMission: (context: 
     const id = combatCounter++;
     const mapPosition = spawnPointNear(origin);
 
-    const ring = new Ellipse(`combatRing-${id}`);
-    ring.widthInPixels = 46;
-    ring.heightInPixels = 46;
-    ring.thickness = 2;
-    ring.color = "#e24a4a";
-    ring.background = "transparent";
-    ring.isVisible = false;
-    ring.isHitTestVisible = false;
-    ring.horizontalAlignment = Control.HORIZONTAL_ALIGNMENT_CENTER;
-    ring.verticalAlignment = Control.VERTICAL_ALIGNMENT_CENTER;
-    mapRoot.addControl(ring);
-    zoomIndependentControls.push(ring);
-
-    const image = createIconBadge(`combat-${id}`, COMBAT_ICON, "#e24a4a", 30);
-    image.horizontalAlignment = Control.HORIZONTAL_ALIGNMENT_CENTER;
-    image.verticalAlignment = Control.VERTICAL_ALIGNMENT_CENTER;
-    mapRoot.addControl(image);
-    zoomIndependentControls.push(image);
+    const { ring, image } = createShipMarker(mapRoot, `combat-${id}`, COMBAT_ICON, "#e24a4a", 30);
+    zoomIndependentControls.push(ring, image);
     applyZoomCounterScale(mapRoot.scaleX);
 
     const ship: CombatShip = { image, ring, mapPosition, target: null, hp: COMBAT_SHIP_MAX_HP, queue: [] };
     image.onPointerClickObservable.add(() => selectCombat(ship));
-    updateCombatVisualPosition(ship);
+    placeMarker(ship);
     combatShips.push(ship);
     return ship;
   }
@@ -1390,13 +1299,6 @@ export function createStrategicScene(engine: Engine, onLaunchMission: (context: 
     selectedRadars.add(ship);
     setRadarSelected(ship, true);
   }
-  function updateRadarVisualPosition(ship: RadarShip) {
-    const p = mapToPixels(ship.mapPosition.x, ship.mapPosition.z);
-    ship.image.leftInPixels = p.left;
-    ship.image.topInPixels = p.top;
-    ship.ring.leftInPixels = p.left;
-    ship.ring.topInPixels = p.top;
-  }
   /** Orders the whole current radar selection to move together. Shift-click queues the
    * destination as a rally waypoint instead of replacing the ship's current order. */
   function orderRadarTo(destination: Vector3, append = false) {
@@ -1413,29 +1315,13 @@ export function createStrategicScene(engine: Engine, onLaunchMission: (context: 
     const id = radarCounter++;
     const mapPosition = spawnPointNear(origin);
 
-    const ring = new Ellipse(`radarRing-${id}`);
-    ring.widthInPixels = 46;
-    ring.heightInPixels = 46;
-    ring.thickness = 2;
-    ring.color = "#4ae2d0";
-    ring.background = "transparent";
-    ring.isVisible = false;
-    ring.isHitTestVisible = false;
-    ring.horizontalAlignment = Control.HORIZONTAL_ALIGNMENT_CENTER;
-    ring.verticalAlignment = Control.VERTICAL_ALIGNMENT_CENTER;
-    mapRoot.addControl(ring);
-    zoomIndependentControls.push(ring);
-
-    const image = createIconBadge(`radar-${id}`, RADAR_ICON, "#4ae2d0", 30);
-    image.horizontalAlignment = Control.HORIZONTAL_ALIGNMENT_CENTER;
-    image.verticalAlignment = Control.VERTICAL_ALIGNMENT_CENTER;
-    mapRoot.addControl(image);
-    zoomIndependentControls.push(image);
+    const { ring, image } = createShipMarker(mapRoot, `radar-${id}`, RADAR_ICON, "#4ae2d0", 30);
+    zoomIndependentControls.push(ring, image);
     applyZoomCounterScale(mapRoot.scaleX);
 
     const ship: RadarShip = { image, ring, mapPosition, target: null, queue: [] };
     image.onPointerClickObservable.add(() => selectRadar(ship));
-    updateRadarVisualPosition(ship);
+    placeMarker(ship);
     radarShips.push(ship);
     return ship;
   }
@@ -1444,7 +1330,7 @@ export function createStrategicScene(engine: Engine, onLaunchMission: (context: 
   // Per-frame ship movement
   // ---------------------------------------------------------------------
   function updateWorld(dt: number) {
-    if (isPaused() || !isFinite(dt) || dt <= 0) return;
+    if (pause.isPaused() || !isFinite(dt) || dt <= 0) return;
 
     for (const ship of colonistShips) {
       if (!ship.target) continue;
@@ -1457,14 +1343,14 @@ export function createStrategicScene(engine: Engine, onLaunchMission: (context: 
         pos.x = ship.target.x;
         pos.z = ship.target.z;
         ship.target = null;
-        updateColonistVisualPosition(ship);
+        placeMarker(ship);
         continue;
       }
 
       const step = Math.min(COLONIST_SPEED * dt, distance);
       const direction = toTarget.scale(1 / distance);
       pos.addInPlace(direction.scale(step));
-      updateColonistVisualPosition(ship);
+      placeMarker(ship);
     }
 
     for (const ship of cargoShips) {
@@ -1478,7 +1364,7 @@ export function createStrategicScene(engine: Engine, onLaunchMission: (context: 
         pos.x = ship.target.x;
         pos.z = ship.target.z;
         ship.target = null;
-        updateCargoVisualPosition(ship);
+        placeMarker(ship);
         if (ship.job) {
           if (ship.job.phase === "toPickup") beginCargoPickup(ship);
           else completeCargoDropoff(ship);
@@ -1489,7 +1375,7 @@ export function createStrategicScene(engine: Engine, onLaunchMission: (context: 
       const step = Math.min(CARGO_SPEED * dt, distance);
       const direction = toTarget.scale(1 / distance);
       pos.addInPlace(direction.scale(step));
-      updateCargoVisualPosition(ship);
+      placeMarker(ship);
     }
 
     for (const ship of combatShips) {
@@ -1503,14 +1389,14 @@ export function createStrategicScene(engine: Engine, onLaunchMission: (context: 
         pos.x = ship.target.x;
         pos.z = ship.target.z;
         ship.target = ship.queue.shift() ?? null;
-        updateCombatVisualPosition(ship);
+        placeMarker(ship);
         continue;
       }
 
       const step = Math.min(COMBAT_SPEED * dt, distance);
       const direction = toTarget.scale(1 / distance);
       pos.addInPlace(direction.scale(step));
-      updateCombatVisualPosition(ship);
+      placeMarker(ship);
     }
 
     for (const ship of radarShips) {
@@ -1528,7 +1414,7 @@ export function createStrategicScene(engine: Engine, onLaunchMission: (context: 
           const direction = toTarget.scale(1 / distance);
           pos.addInPlace(direction.scale(step));
         }
-        updateRadarVisualPosition(ship);
+        placeMarker(ship);
       }
       // Passive area scan, independent of what the camera is currently looking at.
       solarSystem.forEach((body, i) => {
@@ -1694,17 +1580,7 @@ export function createStrategicScene(engine: Engine, onLaunchMission: (context: 
   // GUI: notifications ("toast") — a lightweight event log so a completed
   // build, a colonization, or a newly claimed node don't pass by silently.
   // ---------------------------------------------------------------------
-  const NOTIFICATION_DURATION_MS = 3500;
-  const notificationStack = new StackPanel("notificationStack");
-  notificationStack.isVertical = true;
-  notificationStack.spacing = 6;
-  notificationStack.horizontalAlignment = Control.HORIZONTAL_ALIGNMENT_CENTER;
-  notificationStack.verticalAlignment = Control.VERTICAL_ALIGNMENT_TOP;
-  notificationStack.topInPixels = 66;
-  notificationStack.zIndex = 15;
-  notificationStack.isHitTestVisible = false;
-  ui.addControl(notificationStack);
-  const notificationTimeouts: number[] = [];
+  const showNotification = createNotifications(ui);
   // Assigned once the side panels exist; events raised before that still reach the journal array.
   let journalView: ReturnType<typeof createJournalPanel> | undefined;
   /** Suppressed while replaying a save on load — those events already happened, nothing "new" to announce. */
@@ -1713,53 +1589,19 @@ export function createStrategicScene(engine: Engine, onLaunchMission: (context: 
   // Colorblind-safe palette — swaps the afford/can't-afford tile colors (the one color-coded
   // signal that actually gates a gameplay decision) from red/green to blue/orange.
   let colorblindMode = localStorage.getItem("orbitalConquest.accessibility.colorblind") === "1";
-  const PROCLAIMED: SpeechKind[] = ["objective", "era", "defended", "hit", "alert", "conquest", "setback", "colony"];
+  const PROCLAIMED: SpeechKind[] = ["objective", "era", "defended", "hit", "alert", "conquest", "setback", "colony", "truce", "war"];
   function notify(message: string) {
     if (suppressNotifications) return;
     const entry = { at: Date.now(), text: message };
     journal.push(entry);
     if (journal.length > JOURNAL_MAX_ENTRIES) journal.shift();
     journalView?.refresh();
-    const { kind, quote } = speechFor(entry);
+    const { kind, quote } = speechFor(entry, ruler().voice);
     if (suspended && (kind === "alert" || kind === "hit")) onMissionAlert(message);
 
     // Only the events that matter get the ruler's voice; routine ones stay discreet.
-    const solemn = PROCLAIMED.includes(kind);
-    const row = new Rectangle(`notify-${entry.at}-${Math.random().toString(36).slice(2)}`);
-    row.widthInPixels = solemn ? 400 : 340;
-    row.heightInPixels = solemn ? 62 : 36;
-    row.cornerRadius = solemn ? 12 : 6;
-    row.thickness = 1;
-    row.color = solemn ? (kind === "alert" || kind === "hit" ? THEME.danger : THEME.warning) : THEME.border;
-    row.background = THEME.panel;
-    row.isHitTestVisible = false;
-    if (solemn) {
-      const emblem = createIcon("crown", row.color, 28);
-      emblem.horizontalAlignment = Control.HORIZONTAL_ALIGNMENT_LEFT;
-      emblem.leftInPixels = 14;
-      row.addControl(emblem);
-      const words = label(`${row.name}-quote`, 13, THEME.text);
-      words.text = `« ${quote} »`;
-      words.fontFamily = "Georgia, serif";
-      words.textWrapping = true;
-      place(row, words, 48, 4, 342, 34);
-      const fact = label(`${row.name}-fact`, 11, THEME.muted);
-      fact.text = message;
-      fact.textWrapping = true;
-      place(row, fact, 48, 37, 342, 22);
-    } else {
-      const text = new TextBlock(`${row.name}-text`, message);
-      text.color = THEME.text;
-      text.fontSize = 13;
-      text.textWrapping = true;
-      row.addControl(text);
-    }
-    notificationStack.addControl(row);
-    const timeoutId = window.setTimeout(() => {
-      notificationStack.removeControl(row);
-      row.dispose();
-    }, NOTIFICATION_DURATION_MS);
-    notificationTimeouts.push(timeoutId);
+    const grave = kind === "alert" || kind === "hit";
+    showNotification(message, PROCLAIMED.includes(kind) ? { quote, emblem: profile.emblem, grave } : undefined);
   }
 
   function refreshPlanetsStat() {
@@ -1989,7 +1831,7 @@ export function createStrategicScene(engine: Engine, onLaunchMission: (context: 
 
   const assaultButton = createButton("assaultButton", "", { width: 220, height: 36, background: "#6a2a5a" }, () => {
     const base = assaultTarget();
-    if (!base || missionCooldownRemaining(missionReadyAt, gameNow()) > 0) return;
+    if (!base || missionCooldownRemaining(missionReadyAt, pause.now()) > 0) return;
     const planet = decorativePlanets.find((p) => p.index === base.planetIndex);
     missionReadyAt = Date.now() + MISSION_COOLDOWN_MS;
     startMission(
@@ -2016,7 +1858,31 @@ export function createStrategicScene(engine: Engine, onLaunchMission: (context: 
   objectiveText.textWrapping = true;
   objectiveCard.addControl(objectiveText);
 
-  function startMission(context: MissionContext, baseIndex?: number) {
+  function breakTruce() {
+    if (diplomacy.stance !== "truce") return;
+    declareWar(diplomacy);
+    notify("La trêve est rompue : c'est la guerre.");
+  }
+
+  function payTribute() {
+    if (!spendFrom(homeTarget.storage, tributeCost(diplomacy))) {
+      notify("La base n'a pas de quoi payer ce tribut.");
+      return;
+    }
+    signTruce(diplomacy);
+    [...aiRaiders].forEach(destroyAiRaider);
+    notify("Trêve conclue : l'ennemi rappelle ses raids.");
+    refreshHud();
+    saveGame();
+  }
+
+  function startMission(request: MissionContext, baseIndex?: number) {
+    if (request.kind === "assault") breakTruce();
+    const context: MissionContext = {
+      ...request,
+      damageFactor: difficulty().missionDamageFactor,
+      lootFactor: request.kind === "assault" ? lootFactor(diplomacy) : 1,
+    };
     pendingMission = { context, baseIndex };
     saveGame();
     onLaunchMission(context);
@@ -2036,7 +1902,7 @@ export function createStrategicScene(engine: Engine, onLaunchMission: (context: 
     }
     const base = assaultTarget();
     assaultButton.isVisible = Boolean(base);
-    const cooldown = missionCooldownRemaining(missionReadyAt, gameNow());
+    const cooldown = missionCooldownRemaining(missionReadyAt, pause.now());
     assaultButton.background = cooldown > 0 ? "#3a3a3a" : "#6a2a5a";
     if (assaultButton.textBlock) {
       assaultButton.textBlock.text =
@@ -2171,7 +2037,7 @@ export function createStrategicScene(engine: Engine, onLaunchMission: (context: 
     }
     if (!spendFrom(homeTarget.storage, nextEra.cost)) return;
     refreshHud();
-    queueProduction({ type: "era" }, `Recherche : ${nextEra.name}`, nextEra.durationMs);
+    queueProduction({ type: "era" }, `Recherche : ${nextEra.name}`, nextEra.durationMs * ruler().researchTimeFactor);
     if (currentDevelopTarget === homeTarget) rebuildDevelopRows();
   }
 
@@ -2185,7 +2051,7 @@ export function createStrategicScene(engine: Engine, onLaunchMission: (context: 
     if (isQueued(buildingKey)) return; // one upgrade in flight at a time
     if (!spendFrom(target.storage, { minerals: buildingCost(b), tools: buildingToolsCost(b) })) return;
     refreshHud();
-    const durationMs = BUILDING_BASE_DURATION_MS + b.level * BUILDING_DURATION_PER_LEVEL_MS;
+    const durationMs = (BUILDING_BASE_DURATION_MS + b.level * BUILDING_DURATION_PER_LEVEL_MS) * ruler().buildTimeFactor;
     queueProduction(
       { type: "building", targetKey: target.key, buildingId: b.id },
       `${target.getName()} : ${buildingDisplayName(b)} niv. ${b.level + 1}`,
@@ -2195,7 +2061,7 @@ export function createStrategicScene(engine: Engine, onLaunchMission: (context: 
   }
 
   window.setInterval(() => {
-    if (isPaused()) return;
+    if (pause.isPaused()) return;
     for (const target of allDevelopTargets) {
       if (target.population < target.populationCap) {
         const growthMult = target.specialization === "agricultural" ? 1.5 : 1;
@@ -2228,14 +2094,6 @@ export function createStrategicScene(engine: Engine, onLaunchMission: (context: 
 
   const TRANSFER_RESOURCES: Array<keyof PlanetStorage> = ["minerals", "energy", "tools", "alloys"];
   let transferResourceIndex = 0;
-  const DEFENCE_IDS = ["shield", "flak", "minefield", "missileBattery"];
-  const SHIP_LOOKS: Record<ShipKind, { icon: BaseCard["icon"]; role: string }> = {
-    transport: { icon: "rocket", role: "Colonise une planète" },
-    cargo: { icon: "cargo", role: "Transporte les ressources" },
-    combat: { icon: "plane", role: "Combat et défense" },
-    radar: { icon: "radar", role: "Alerte dès le départ d'un raid" },
-  };
-
   const baseView = createBasePanel(ui, {
     onCard: (tab: BaseTab, id: string) => {
       if (tab === "ships") {
@@ -2250,7 +2108,7 @@ export function createStrategicScene(engine: Engine, onLaunchMission: (context: 
     onResearch: () => tryAdvanceEra(),
     // Hands off to the on-foot phase; the reward is applied to the save when the mission ends.
     onMission: () => {
-      if (missionCooldownRemaining(missionReadyAt, gameNow()) > 0) return;
+      if (missionCooldownRemaining(missionReadyAt, pause.now()) > 0) return;
       // Set before saving, so reloading mid-mission doesn't skip the cooldown.
       missionReadyAt = Date.now() + MISSION_COOLDOWN_MS;
       startMission({
@@ -2280,7 +2138,7 @@ export function createStrategicScene(engine: Engine, onLaunchMission: (context: 
   let lastEventTick = Date.now();
   window.setInterval(() => {
     const now = Date.now();
-    if (!isPaused()) tickWorldEvents(now - lastEventTick);
+    if (!pause.isPaused()) tickWorldEvents(now - lastEventTick);
     lastEventTick = now;
   }, 1000);
 
@@ -2299,43 +2157,8 @@ export function createStrategicScene(engine: Engine, onLaunchMission: (context: 
     queueProduction({ type: "ship", targetKey: target.key, kind: def.kind }, `${target.getName()} : ${def.label}`, def.buildMs);
   }
 
-  function buildingCard(target: DevelopTarget, b: PlanetBuilding): BaseCard {
-    const cost = buildingCost(b);
-    const toolsCost = buildingToolsCost(b);
-    const busy = isQueued(`${target.key}:${b.id}`);
-    const affordable = canAffordFrom(target.storage, { minerals: cost, tools: toolsCost });
-    return {
-      id: b.id,
-      image: b.icon,
-      name: buildingDisplayName(b),
-      detail: `Niveau ${b.level}`,
-      effect: buildingEffect(target.buildings, b.id, target.specialization, alloysDiscovered, 60_000 / PASSIVE_TICK_MS),
-      cost: formatCost({ minerals: cost, tools: toolsCost }).join(" · "),
-      action: busy ? "En cours…" : Math.max(cost, toolsCost) > target.capacity ? "Stockage insuffisant" : b.level === 0 ? "Construire" : "Améliorer",
-      state: busy ? "busy" : affordable ? "ok" : "no",
-    };
-  }
-
-  function shipCard(target: DevelopTarget, def: ShipDef): BaseCard {
-    const look = SHIP_LOOKS[def.kind];
-    const card = { id: def.kind, icon: look.icon, color: def.color, name: def.label, detail: look.role };
-    if (!isShipUnlocked(def.kind)) {
-      return { ...card, effect: "", cost: "", action: `${shipUnlockEraName(def.kind)} requis`, state: "locked" };
-    }
-    const busy = isQueued(`${target.key}:ship-${def.kind}`);
-    const affordable = target.population >= CREW_PER_SHIP && canAffordFrom(target.storage, def.cost);
-    return {
-      ...card,
-      effect: `${CREW_PER_SHIP} citoyen d'équipage`,
-      cost: formatCost(def.cost).join(" · "),
-      action: busy
-        ? "En cours…"
-        : Object.values(def.cost).some((need) => need > target.capacity)
-          ? "Stockage insuffisant"
-          : `Construire (${Math.round(def.buildMs / 1000)} s)`,
-      state: busy ? "busy" : affordable ? "ok" : "no",
-    };
-  }
+  const cardFor = (target: DevelopTarget, b: PlanetBuilding) =>
+    buildingCard(target, b, isQueued(`${target.key}:${b.id}`), alloysDiscovered);
 
   function refreshDevelopPanel() {
     const target = currentDevelopTarget;
@@ -2369,7 +2192,7 @@ export function createStrategicScene(engine: Engine, onLaunchMission: (context: 
         };
 
     const queued = productionQueue.find((item) => item.order.type !== "era" && item.order.targetKey === target.key);
-    const cooldown = missionCooldownRemaining(missionReadyAt, gameNow());
+    const cooldown = missionCooldownRemaining(missionReadyAt, pause.now());
     const resource = RESOURCE_LABELS[TRANSFER_RESOURCES[transferResourceIndex]];
 
     baseView.update({
@@ -2387,9 +2210,11 @@ export function createStrategicScene(engine: Engine, onLaunchMission: (context: 
       transferResource: resource.charAt(0).toUpperCase() + resource.slice(1),
       canRename: Boolean(target.rename),
       cards: {
-        buildings: target.buildings.filter((b) => !DEFENCE_IDS.includes(b.id)).map((b) => buildingCard(target, b)),
-        ships: SHIP_DEFS.map((def) => shipCard(target, def)),
-        defences: target.buildings.filter((b) => DEFENCE_IDS.includes(b.id)).map((b) => buildingCard(target, b)),
+        buildings: target.buildings.filter((b) => !DEFENCE_IDS.includes(b.id)).map((b) => cardFor(target, b)),
+        ships: SHIP_DEFS.map((def) =>
+          shipCard(target, def, isQueued(`${target.key}:ship-${def.kind}`), isShipUnlocked(def.kind) ? null : shipUnlockEraName(def.kind))
+        ),
+        defences: target.buildings.filter((b) => DEFENCE_IDS.includes(b.id)).map((b) => cardFor(target, b)),
       },
       queue: queued
         ? {
@@ -2464,37 +2289,9 @@ export function createStrategicScene(engine: Engine, onLaunchMission: (context: 
     revealVisibleBodies();
   };
 
-  const pauseBanner = createCard("pauseBanner", 260, 34, 17);
-  pauseBanner.color = THEME.warning;
-  pauseBanner.verticalAlignment = Control.VERTICAL_ALIGNMENT_BOTTOM;
-  pauseBanner.topInPixels = -86;
-  pauseBanner.zIndex = 14;
-  pauseBanner.isVisible = false;
-  pauseBanner.isHitTestVisible = false;
-  const pauseText = new TextBlock("pauseText", "Jeu en pause · P pour reprendre");
-  pauseText.color = THEME.warning;
-  pauseText.fontSize = 13;
-  pauseBanner.addControl(pauseText);
-  ui.addControl(pauseBanner);
-
-  function applyPause() {
-    const wanted = userPaused || document.hidden;
-    if (wanted === isPaused()) return;
-    if (wanted) {
-      pausedAt = Date.now();
-    } else {
-      // The mission cooldown is stored as a date: push it back by the time spent paused.
-      if (missionReadyAt > pausedAt!) missionReadyAt += Date.now() - pausedAt!;
-      pausedAt = null;
-    }
-    pauseBanner.isVisible = wanted;
-    pauseControl.icon.source = iconSource(wanted ? "play" : "pause", "#cfe0ff");
-  }
   function togglePause() {
-    userPaused = !userPaused;
-    applyPause();
+    pauseControl.icon.source = iconSource(pause.toggle() ? "play" : "pause", "#cfe0ff");
   }
-  document.addEventListener("visibilitychange", applyPause);
 
   const [pauseControl] = createZoomColumn(ui, [
     { icon: "pause", onClick: togglePause },
@@ -2587,7 +2384,7 @@ export function createStrategicScene(engine: Engine, onLaunchMission: (context: 
     }
     const ready = !queued && requirements.every((req) => req.have >= req.need);
     const overCapacity = !queued && Object.values(era.cost).some((need) => need > homeTarget.capacity);
-    let button = ready ? `Rechercher (${Math.round(era.durationMs / 1000)} s)` : "Conditions manquantes";
+    let button = ready ? `Rechercher (${Math.round((era.durationMs * ruler().researchTimeFactor) / 1000)} s)` : "Conditions manquantes";
     if (queued) {
       button = queued === productionQueue[0] ? `En cours : ${Math.ceil(queued.remainingMs / 1000)} s` : "En file d'attente";
     }
@@ -2603,7 +2400,7 @@ export function createStrategicScene(engine: Engine, onLaunchMission: (context: 
     if (techTree.panel.isVisible) refreshTechTree();
   });
 
-  journalView = createJournalPanel(ui, journal);
+  journalView = createJournalPanel(ui, journal, () => ({ name: profile.name, emblem: profile.emblem, voice: ruler().voice }));
   const statsView = createStatsPanel(ui, () => ({
     stats,
     eraIndex: currentEraIndex,
@@ -2627,8 +2424,23 @@ export function createStrategicScene(engine: Engine, onLaunchMission: (context: 
   });
 
   // The left-docked panels share one spot, so opening one closes the others.
-  const gameMenu = createSidePanel(ui, "gamePanel", "Partie", 300);
-  const sidePanels = [planetList.panel, techTree.panel, journalView.panel, statsView.panel, settings.panel, gameMenu.panel];
+  const gameMenu = createGameMenu(ui, {
+    save: () => saveGame(),
+    snapshot: () => collectSaveData(),
+    notify,
+    restart: () => restartGame(),
+  });
+  const diplomacyView = createDiplomacyPanel(ui, {
+    state: diplomacy,
+    known: isSpaceProgramUnlocked,
+    canPay: () => canAffordFrom(homeTarget.storage, tributeCost(diplomacy)),
+    pay: payTribute,
+    declare: () => {
+      declareWar(diplomacy);
+      notify("Guerre déclarée à l'empire ennemi !");
+    },
+  });
+  const sidePanels = [diplomacyView.panel, planetList.panel, techTree.panel, journalView.panel, statsView.panel, settings.panel, gameMenu.panel];
   function toggleSidePanel(panel: Rectangle, refresh?: () => void) {
     const show = !panel.isVisible;
     sidePanels.forEach((p) => (p.isVisible = false));
@@ -2641,12 +2453,16 @@ export function createStrategicScene(engine: Engine, onLaunchMission: (context: 
   const dock = createDock(ui, [
     { icon: "planet", label: "Astres", panel: planetList.panel, onClick: () => toggleSidePanel(planetList.panel, planetList.refresh) },
     { icon: "tech", label: "Tech", panel: techTree.panel, onClick: () => toggleSidePanel(techTree.panel, refreshTechTree) },
+    { icon: "flag", label: "Diplomatie", panel: diplomacyView.panel, onClick: () => toggleSidePanel(diplomacyView.panel, diplomacyView.refresh) },
     { icon: "journal", label: "Journal", panel: journalView.panel, onClick: () => toggleSidePanel(journalView!.panel, journalView!.refresh) },
     { icon: "stats", label: "Bilan", panel: statsView.panel, onClick: () => toggleSidePanel(statsView.panel, statsView.refresh) },
     { icon: "settings", label: "Réglages", panel: settings.panel, onClick: () => toggleSidePanel(settings.panel) },
     { icon: "save", label: "Partie", panel: gameMenu.panel, onClick: () => toggleSidePanel(gameMenu.panel) },
   ]);
-  scene.onBeforeRenderObservable.add(() => dock.refresh());
+  scene.onBeforeRenderObservable.add(() => {
+    dock.refresh();
+    diplomacyView.refresh();
+  });
 
   function showVictoryOverlay() {
     showEndOfGame(ui, {
@@ -2678,6 +2494,8 @@ export function createStrategicScene(engine: Engine, onLaunchMission: (context: 
 
   function collectSaveData(): SaveData {
     return {
+      profile,
+      diplomacy,
       version: 1,
       currentEraIndex,
       alloysDiscovered,
@@ -2742,6 +2560,7 @@ export function createStrategicScene(engine: Engine, onLaunchMission: (context: 
   }
 
   function saveGame() {
+    if (choosingProfile) return;
     try {
       window.localStorage.setItem(SAVE_KEY, JSON.stringify(collectSaveData()));
     } catch (err) {
@@ -2787,7 +2606,7 @@ export function createStrategicScene(engine: Engine, onLaunchMission: (context: 
     savedData.colonistShips.forEach((s) => {
       const ship = spawnColonistShip();
       placeShip(ship, s);
-      updateColonistVisualPosition(ship);
+      placeMarker(ship);
     });
     (savedData.cargoShips ?? []).forEach((s) => {
       const ship = spawnCargoShip(townCenterPos);
@@ -2795,20 +2614,20 @@ export function createStrategicScene(engine: Engine, onLaunchMission: (context: 
       const from = allDevelopTargets.find((t) => t.key === s.job?.from);
       const to = allDevelopTargets.find((t) => t.key === s.job?.to);
       if (s.job && from && to) ship.job = { ...s.job, from, to };
-      updateCargoVisualPosition(ship);
+      placeMarker(ship);
     });
     (savedData.combatShips ?? []).forEach((s) => {
       const ship = spawnCombatShip(townCenterPos);
       placeShip(ship, s);
       ship.queue = (s.queue ?? []).map(({ x, z }) => new Vector3(x, 0, z));
       ship.hp = s.hp ?? COMBAT_SHIP_MAX_HP;
-      updateCombatVisualPosition(ship);
+      placeMarker(ship);
     });
     (savedData.radarShips ?? []).forEach((s) => {
       const ship = spawnRadarShip(townCenterPos);
       placeShip(ship, s);
       ship.queue = (s.queue ?? []).map(({ x, z }) => new Vector3(x, 0, z));
-      updateRadarVisualPosition(ship);
+      placeMarker(ship);
     });
 
     (savedData.aiBases ?? []).forEach((saved) => {
@@ -2840,68 +2659,58 @@ export function createStrategicScene(engine: Engine, onLaunchMission: (context: 
   const AUTOSAVE_INTERVAL_MS = 30000;
   window.setInterval(saveGame, AUTOSAVE_INTERVAL_MS);
 
-  let saveFeedbackTimeout: number | null = null;
-  const saveButton: Button = createButton(
-    "saveGameButton",
-    "Sauvegarder",
-    { width: 200, height: 32 },
-    () => {
-      saveGame();
-      if (!saveButton.textBlock) return;
-      saveButton.textBlock.text = "Sauvegardé !";
-      if (saveFeedbackTimeout !== null) window.clearTimeout(saveFeedbackTimeout);
-      saveFeedbackTimeout = window.setTimeout(() => {
-        if (saveButton.textBlock) saveButton.textBlock.text = "Sauvegarder";
-      }, 1200);
-    }
-  );
-  gameMenu.body.addControl(saveButton);
-
-  // Manual save slots, separate from the autosave slot above.
-  const SAVE_SLOT_COUNT = 3;
-  const slotKey = (slot: number) => `${SAVE_KEY}.slot${slot}`;
-  const slotsPanel = new StackPanel("slotsPanel");
-  slotsPanel.spacing = 6;
-  slotsPanel.widthInPixels = 200;
-  gameMenu.body.addControl(slotsPanel);
-  gameMenu.body.addControl(
-    createButton("newGameButton", "Nouvelle partie", { width: 200, height: 32, background: "#7a2a2a" }, restartGame)
-  );
-
-  for (let slot = 1; slot <= SAVE_SLOT_COUNT; slot++) {
-    const row = new StackPanel(`slotRow-${slot}`);
-    row.isVertical = false;
-    row.spacing = 4;
-    row.height = "30px";
-    slotsPanel.addControl(row);
-
-    const saveSlotBtn = createButton(`saveSlot-${slot}`, `Sauver ${slot}`, { width: 98, height: 28, fontSize: 11 }, () => {
-      try {
-        window.localStorage.setItem(slotKey(slot), JSON.stringify(collectSaveData()));
-        notify(`Partie enregistrée dans l'emplacement ${slot}.`);
-      } catch (err) {
-        console.warn("[SaveGame] Failed to save slot.", err);
-      }
+  function guideSteps(): GuideStep[] {
+    const onScreen = (pos: Vector3) => ({
+      x: mapRoot.leftInPixels + pos.x * BASE_SCALE * mapRoot.scaleX,
+      y: mapRoot.topInPixels + pos.z * BASE_SCALE * mapRoot.scaleY,
     });
-    row.addControl(saveSlotBtn);
-
-    const loadSlotBtn = createButton(`loadSlot-${slot}`, `Charger ${slot}`, { width: 98, height: 28, fontSize: 11, background: "#2a3246" }, () => {
-      const raw = window.localStorage.getItem(slotKey(slot));
-      if (!raw) {
-        notify(`L'emplacement ${slot} est vide.`);
-        return;
-      }
-      try {
-        window.localStorage.setItem(SAVE_KEY, raw);
-        window.location.reload();
-      } catch (err) {
-        console.warn("[SaveGame] Failed to load slot.", err);
-      }
-    });
-    row.addControl(loadSlotBtn);
+    const nearestFreeNode = () =>
+      [...resourceNodeClaims]
+        .filter(([, node]) => !node.isOwned())
+        .map(([index]) => solarSystem[index].pos)
+        .sort((a, b) => Vector3.Distance(a, townCenterPos) - Vector3.Distance(b, townCenterPos))[0];
+    return [
+      {
+        text: () => "Cliquez sur votre base, entourée en jaune, pour ouvrir son panneau.",
+        target: () => onScreen(townCenterPos),
+        done: () => developPanel.isVisible && currentDevelopTarget === homeTarget,
+      },
+      {
+        text: () => "Construisez l'extracteur minier : il produira des minerais en continu.",
+        // Offsets of the first building card inside the centred base panel.
+        target: () => (developPanel.isVisible ? { x: -236, y: 23 } : onScreen(townCenterPos)),
+        done: () => buildingLevel(homeTarget.buildings, "extractor") > 0 || isQueued(`${homeTarget.key}:extractor`),
+      },
+      {
+        text: () => "Fermez le panneau (croix ou Échap), puis cliquez un gisement pour le revendiquer.",
+        target: () => {
+          if (developPanel.isVisible) return { x: 306, y: -326 };
+          const node = nearestFreeNode();
+          return node ? onScreen(node) : null;
+        },
+        done: () => stats.nodesClaimed > 0,
+      },
+      {
+        text: () => "Ouvrez « Tech » en bas : vous verrez ce qu'exige la prochaine ère.",
+        // Second of the seven dock buttons.
+        target: () => ({ x: -148, y: ui.getSize().height / 2 - 43 }),
+        done: () => techTree.panel.isVisible,
+      },
+    ];
   }
-
-  showTutorial(ui);
+  if (choosingProfile) {
+    pause.hold(true);
+    showProfileSetup(ui, (chosen) => {
+      profile = chosen;
+      choosingProfile = false;
+      pause.hold(false);
+      saveGame();
+      startGuide(ui, scene, guideSteps());
+    });
+  } else {
+    pause.hold(false);
+    startGuide(ui, scene, guideSteps());
+  }
 
   return {
     scene,
@@ -2913,6 +2722,7 @@ export function createStrategicScene(engine: Engine, onLaunchMission: (context: 
       else scene.attachControl();
     },
     finishMission,
+    eraIndex: () => currentEraIndex,
     setMissionAlertListener(listener) {
       onMissionAlert = listener;
     },

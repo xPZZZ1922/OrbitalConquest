@@ -8,7 +8,7 @@ import {
   INCURSION_INTERVAL_MS,
   tickIncursion,
 } from "../src/strategic/incursions.ts";
-import { aimAssist } from "../src/mission/missions.ts";
+import { aimAssist, isCovered, planMission, pushOut } from "../src/mission/missions.ts";
 import { buildingEffect } from "../src/strategic/rules.ts";
 import { createDefaultBuildings } from "../src/strategic/config.ts";
 import { advanceObjectives, OBJECTIVES, type ObjectiveSnapshot } from "../src/strategic/objectives.ts";
@@ -63,4 +63,19 @@ test("aim assist helps with near misses, never with enemies behind", () => {
   assert.equal(hit({ x: 0, y: 1, z: -2 }), -1); // behind the character
   assert.equal(hit({ x: 6, y: 1, z: 10 }), -1); // well off to the side
   assert.equal(hit({ x: 0, y: 12, z: 20 }), -1); // far and far above
+});
+
+test("solid props stop walkers and shots, and never cover a starting position", () => {
+  const rock = [{ file: "rock.glb", x: 0, z: 5, size: 2, solid: 1 }];
+  assert.ok(isCovered({ x: 0, z: 0 }, { x: 0, z: 10 }, rock));
+  assert.ok(!isCovered({ x: 3, z: 0 }, { x: 3, z: 10 }, rock));
+  assert.equal(pushOut(0, 4.5, 0.5, rock).z, 3.5);
+
+  const starts = [[0, 0], [10, 0], [-10, 5], [0, 14], [-6, -9], [9, -6], [13, 11], [0, 18], [0, 9], [-11, -3], [11, -9], [-4, 15]];
+  const themes = ["balanced", "mining", "energy", "industrial", "agricultural"] as const;
+  const plans = themes.map((specialization) => planMission({ planetName: "x", specialization, eraIndex: 0 }));
+  for (const kind of ["incursion", "assault"] as const) plans.push(planMission({ planetName: "x", specialization: "balanced", eraIndex: 0, kind }));
+  for (const plan of plans) {
+    for (const [x, z] of starts) assert.deepEqual(pushOut(x, z, 0.45, plan.scenery.props), { x, z });
+  }
 });

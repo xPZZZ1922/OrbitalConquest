@@ -1,3 +1,4 @@
+import { startMusic } from "./core/music";
 import { Engine } from "@babylonjs/core/Engines/engine";
 // Side effects the deep imports rely on: pointer picking and GUI textures.
 import "@babylonjs/core/Culling/ray";
@@ -13,6 +14,7 @@ const engine = new Engine(canvas, true);
 const strategic = createStrategicScene(engine, launchMission);
 let mission: (IGameScene & { showAlert(message: string): void }) | null = null;
 strategic.setMissionAlertListener((message) => mission?.showAlert(message));
+startMusic(() => ({ era: strategic.eraIndex(), mission: mission !== null }));
 
 async function launchMission(context: MissionContext) {
   // Suspended first, so a second click can't start another mission while the code loads.

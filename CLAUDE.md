@@ -22,6 +22,7 @@ npm run build          # typecheck (tsc -b) + production build to dist/
 npm run preview         # serve the production build locally
 npm run typecheck        # tsc -b --noEmit only
 npm test                 # node --test on tests/ (Node 22.18+, no extra dependency)
+npm run balance          # pacing report from the real game values (scripts/balance.ts)
 ```
 
 Tests cover the pure modules only (see Architecture); keep those free of Babylon imports.
@@ -30,7 +31,7 @@ Tests cover the pure modules only (see Architecture); keep those free of Babylon
 
 - `src/main.ts` — render loop. The strategic scene is created once and lives as long as the page; a mission scene is created on top of it and disposed afterwards. While a mission is on screen the map is suspended (no input) but `update()` and its timers keep running, so nothing in progress is lost.
 - `src/strategic/StrategicScene.ts` — map, ships, AI, develop panel, save/load wiring. The main windows each have a `*View.ts` module that only draws a snapshot the scene hands it; `ui.ts` holds the remaining dialogs, `config.ts` the constants, `core/hudTheme.ts` the shared colours, icons and layout helpers.
-- Pure modules (`rules.ts`, `save.ts`, `incursions.ts`, `objectives.ts`, `mission/missions.ts`) hold the testable game rules.
+- Pure modules (`rules.ts`, `save.ts`, `incursions.ts`, `objectives.ts`, `profile.ts`, `diplomacy.ts`, `mission/missions.ts`) hold the testable game rules.
 - `src/mission/MissionScene.ts` — third-person phase, loaded lazily; `characters.ts` builds the articulated low-poly figures.
 - The map can be paused (P, or automatically while the tab is hidden): any new map timer must check `isPaused()`.
 - Saves live in `localStorage` (version 1). New fields must be optional with a fallback so older saves keep loading. The production queue is stored as data (`ProductionOrder`), never as callbacks.

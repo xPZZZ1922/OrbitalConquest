@@ -1,0 +1,69 @@
+import type { AdvancedDynamicTexture } from "@babylonjs/gui/2D/advancedDynamicTexture";
+import { StackPanel } from "@babylonjs/gui/2D/controls/stackPanel";
+import { SAVE_KEY } from "./save";
+import { createButton, createSidePanel } from "./ui";
+
+interface GameMenuActions {
+  save: () => void;
+  snapshot: () => unknown;
+  notify: (message: string) => void;
+  restart: () => void;
+}
+
+const SLOT_COUNT = 3;
+const slotKey = (slot: number) => `${SAVE_KEY}.slot${slot}`;
+
+/** Save now, three manual slots, new game. */
+export function createGameMenu(ui: AdvancedDynamicTexture, actions: GameMenuActions) {
+  const { panel, body } = createSidePanel(ui, "gamePanel", "Partie", 300);
+
+  let feedback: number | undefined;
+  const save = createButton("saveGameButton", "Sauvegarder", { width: 200, height: 32 }, () => {
+    actions.save();
+    if (!save.textBlock) return;
+    save.textBlock.text = "Sauvegardé !";
+    window.clearTimeout(feedback);
+    feedback = window.setTimeout(() => {
+      if (save.textBlock) save.textBlock.text = "Sauvegarder";
+    }, 1200);
+  });
+  body.addControl(save);
+
+  for (let slot = 1; slot <= SLOT_COUNT; slot++) {
+    const row = new StackPanel(`slotRow-${slot}`);
+    row.isVertical = false;
+    row.spacing = 4;
+    row.heightInPixels = 30;
+    row.widthInPixels = 200;
+    body.addControl(row);
+
+    row.addControl(
+      createButton(`saveSlot-${slot}`, `Sauver ${slot}`, { width: 98, height: 28, fontSize: 11 }, () => {
+        try {
+          window.localStorage.setItem(slotKey(slot), JSON.stringify(actions.snapshot()));
+          actions.notify(`Partie enregistrée dans l'emplacement ${slot}.`);
+        } catch (err) {
+          console.warn("[SaveGame] Failed to save slot.", err);
+        }
+      })
+    );
+    row.addControl(
+      createButton(`loadSlot-${slot}`, `Charger ${slot}`, { width: 98, height: 28, fontSize: 11, background: "#2a3246" }, () => {
+        const raw = window.localStorage.getItem(slotKey(slot));
+        if (!raw) {
+          actions.notify(`L'emplacement ${slot} est vide.`);
+          return;
+        }
+        try {
+          window.localStorage.setItem(SAVE_KEY, raw);
+          window.location.reload();
+        } catch (err) {
+          console.warn("[SaveGame] Failed to load slot.", err);
+        }
+      })
+    );
+  }
+
+  body.addControl(createButton("newGameButton", "Nouvelle partie", { width: 200, height: 32, background: "#7a2a2a" }, actions.restart));
+  return { panel };
+}

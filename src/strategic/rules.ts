@@ -97,9 +97,11 @@ export function raidOutcome(input: {
   flak: number;
   shield: number;
   defenders: number;
+  /** Multiplier from the ruler's bonus. */
+  shipPowerFactor?: number;
 }) {
   const effectivePower = Math.max(0, input.raiderPower - input.minefield * MINEFIELD_REDUCTION_PER_LEVEL);
-  const defensePower = input.defenders * COMBAT_SHIP_POWER + input.flak * FLAK_POWER_PER_LEVEL;
+  const defensePower = input.defenders * COMBAT_SHIP_POWER * (input.shipPowerFactor ?? 1) + input.flak * FLAK_POWER_PER_LEVEL;
   const repelled = defensePower >= effectivePower;
   const damage = repelled
     ? 0

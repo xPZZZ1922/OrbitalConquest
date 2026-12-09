@@ -17,12 +17,16 @@ export type SpeechKind =
   | "defeat"
   | "fortune"
   | "misfortune"
+  | "truce"
+  | "war"
   /** Practical messages (missing requirement, save slot…) that nobody would proclaim. */
   | "note";
 
 // Matched in order against the French messages sent to notify().
 const PATTERNS: Array<[SpeechKind, RegExp]> = [
   ["objective", /^Objectif atteint/],
+  ["truce", /^Trêve conclue/],
+  ["war", /^Guerre déclarée|^La trêve (est rompue|a expiré)/],
   ["era", /^Nouvelle ère/],
   ["setback", /^Assaut repoussé/],
   ["defended", /^Raid repoussé|dôme bouclier a absorbé|^Incursion repoussée/],
@@ -56,6 +60,8 @@ const QUOTES: Record<Exclude<SpeechKind, "note">, string[]> = {
   victory: ["Nos braves reviennent victorieux !", "Je savais pouvoir compter sur vous.", "Le butin servira tout notre peuple."],
   defeat: ["Une bataille perdue, pas la guerre.", "Soignez nos braves. Nous y retournerons.", "Que cette leçon ne soit pas oubliée."],
   fortune: ["La fortune sourit à notre peuple.", "Un présent du ciel : ne le gaspillons pas.", "Voilà une nouvelle qui réchauffe le palais."],
+  truce: ["La paix s'achète. Profitons de chaque instant.", "Qu'ils croient nous avoir domptés.", "Les armes se taisent, les chantiers non."],
+  war: ["Qu'il en soit ainsi : ce sera eux ou nous.", "Aux armes ! Plus de paroles.", "L'heure des diplomates est passée."],
   misfortune: ["Le ciel lui-même nous met à l'épreuve.", "Ramassons ce qui peut l'être.", "Aucune pierre tombée du ciel ne nous arrêtera."],
 };
 
@@ -64,11 +70,14 @@ export function speechKind(text: string): SpeechKind {
 }
 
 /** The same entry always gets the same line, so reopening the journal does not rewrite history. */
-export function speechFor(entry: { at: number; text: string }): { kind: SpeechKind; quote: string } {
+export function speechFor(
+  entry: { at: number; text: string },
+  voice: Partial<Record<SpeechKind, string[]>> = {}
+): { kind: SpeechKind; quote: string } {
   const kind = speechKind(entry.text);
   if (kind === "note") return { kind, quote: "" };
   let hash = Math.floor(entry.at / 1000);
   for (let i = 0; i < entry.text.length; i++) hash = (hash * 31 + entry.text.charCodeAt(i)) >>> 0;
-  const lines = QUOTES[kind];
+  const lines = voice[kind] ?? QUOTES[kind];
   return { kind, quote: lines[hash % lines.length] };
 }

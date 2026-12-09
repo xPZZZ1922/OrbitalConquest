@@ -9,7 +9,6 @@ import { block, createCard, createIcon, iconSource, label, place, THEME, type Ic
 import { speechFor, type SpeechKind } from "./speeches";
 import type { JournalEntry } from "./types";
 
-const RULER_NAME = "Le Souverain";
 const WIDTH = 580;
 const HEIGHT = 470;
 const LIST_HEIGHT = 262;
@@ -34,6 +33,8 @@ const LOOKS: Record<SpeechKind, [IconName, string]> = {
   defeat: ["flag", THEME.danger],
   fortune: ["energy", THEME.gain],
   misfortune: ["energy", THEME.danger],
+  truce: ["flag", THEME.gain],
+  war: ["sword", THEME.danger],
   note: ["journal", "#8fa3c4"],
 };
 
@@ -46,7 +47,11 @@ function line(parent: Parameters<typeof place>[0], name: string, x: number, y: n
 }
 
 /** The ruler's latest declaration in large, and the earlier ones below. */
-export function createJournalPanel(ui: AdvancedDynamicTexture, journal: JournalEntry[]) {
+export function createJournalPanel(
+  ui: AdvancedDynamicTexture,
+  journal: JournalEntry[],
+  ruler: () => { name: string; emblem: IconName; voice: Partial<Record<SpeechKind, string[]>> }
+) {
   const panel = createCard("journalPanel", WIDTH, HEIGHT, 12);
   panel.zIndex = 12;
   panel.isPointerBlocker = true;
@@ -71,8 +76,9 @@ export function createJournalPanel(ui: AdvancedDynamicTexture, journal: JournalE
   portrait.thickness = 2;
   portrait.color = THEME.warning;
   place(audience, portrait, 16, 32, 76, 76);
-  portrait.addControl(createIcon("crown", THEME.warning, 38));
-  line(audience, "journalRuler", 112, 10, 410, 20, 13, THEME.warning).text = RULER_NAME;
+  const emblem = createIcon("crown", THEME.warning, 38);
+  portrait.addControl(emblem);
+  const rulerName = line(audience, "journalRuler", 112, 10, 410, 20, 13, THEME.warning);
   const declaration = line(audience, "journalDeclaration", 112, 32, 415, 56, 18, THEME.text);
   declaration.fontFamily = SERIF;
   const fact = line(audience, "journalFact", 112, 92, 415, 40, 11, THEME.muted);
@@ -87,7 +93,7 @@ export function createJournalPanel(ui: AdvancedDynamicTexture, journal: JournalE
   scroll.addControl(list);
 
   function createRow(entry: JournalEntry, index: number) {
-    const { kind, quote } = speechFor(entry);
+    const { kind, quote } = speechFor(entry, ruler().voice);
     const row = block(`journalRow-${index}`, "transparent");
     row.widthInPixels = WIDTH - 54;
     row.heightInPixels = ROW_HEIGHT;
@@ -108,11 +114,14 @@ export function createJournalPanel(ui: AdvancedDynamicTexture, journal: JournalE
 
   function refresh() {
     if (!panel.isVisible) return;
+    const { name, emblem: icon, voice } = ruler();
+    rulerName.text = name;
+    emblem.source = iconSource(icon, THEME.warning);
     // The latest entry worth a speech; practical notes never take the stage.
     let featured = journal.length - 1;
     while (featured >= 0 && speechFor(journal[featured]).kind === "note") featured--;
     const entry = journal[featured];
-    declaration.text = `« ${entry ? speechFor(entry).quote : "Notre histoire reste à écrire."} »`;
+    declaration.text = `« ${entry ? speechFor(entry, voice).quote : "Notre histoire reste à écrire."} »`;
     fact.text = entry ? `${entry.text} · ${timeOf(entry.at)}` : "";
 
     for (const child of [...list.children]) child.dispose();

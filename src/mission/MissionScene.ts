@@ -34,7 +34,7 @@ import type { IGameScene } from "../core/SceneManager";
 import { playSfx } from "../core/AudioManager";
 import { createCard, createIcon, THEME } from "../core/hudTheme";
 import { createCharacter, createLook, type Character } from "./characters";
-import { aimAssist, MissionContext, MissionResult, planMission } from "./missions";
+import { aimAssist, isCovered, MissionContext, MissionResult, planMission, pushOut } from "./missions";
 
 interface Enemy {
   mesh: Mesh;
@@ -58,6 +58,11 @@ const ENEMY_ATTACK_DAMAGE = 8;
 const ENEMY_ATTACK_INTERVAL_MS = 1000;
 const SHOT_DAMAGE = 15;
 const SHOT_RANGE = 100;
+const PLASMA_DAMAGE = 35;
+const PLASMA_SPLASH_DAMAGE = 20;
+const PLASMA_SPLASH_RADIUS = 4;
+const PLASMA_COOLDOWN_MS = 1600;
+const WALKER_RADIUS = 0.45;
 const MOUSE_SENSITIVITY = 0.0025;
 const CAMERA_DISTANCE_BEHIND = 7;
 const CAMERA_HEIGHT = 3.2;
@@ -115,12 +120,16 @@ export function createMissionScene(
   skyBox.isPickable = false;
   const skyMaterial = new SkyMaterial("skyMaterial", scene);
   skyMaterial.backFaceCulling = false;
-  skyMaterial.turbidity = 10;
+  skyMaterial.turbidity = plan.scenery.turbidity;
   skyMaterial.luminance = 1;
-  skyMaterial.rayleigh = 2;
+  skyMaterial.rayleigh = plan.scenery.rayleigh;
   skyMaterial.useSunPosition = true;
   skyMaterial.sunPosition = sunPosition;
   skyBox.material = skyMaterial;
+  skyBox.applyFog = false;
+  scene.fogMode = Scene.FOGMODE_EXP2;
+  scene.fogDensity = 0.014;
+  scene.fogColor = new Color3(...plan.scenery.haze);
 
   // ---- Ground (procedural sandy/rock textures, tiled) ----
   const ground = MeshBuilder.CreateGround("ground", { width: 80, height: 80 }, scene);
@@ -193,16 +202,8 @@ export function createMissionScene(
     shadowGenerator.addShadowCaster(root, true);
   }
 
-  const obstacleConfigs: Array<{ x: number; z: number; size: number; file: string }> = [
-    { x: 6, z: -4, size: 2.5, file: "platform_small.glb" },
-    { x: -8, z: 3, size: 3, file: "hangar_smallA.glb" },
-    { x: 10, z: 8, size: 2, file: "rock_largeA.glb" },
-    { x: -5, z: -10, size: 2.2, file: "barrels.glb" },
-    { x: 2, z: 12, size: 4, file: "platform_large.glb" },
-    { x: -12, z: -6, size: 2.6, file: "rock_largeB.glb" },
-  ];
-
-  obstacleConfigs.forEach((config, i) => {
+  const props = plan.scenery.props;
+  props.forEach((config, i) => {
     SceneLoader.ImportMeshAsync("", SPACE_KIT_ROOT, config.file, scene)
       .then((result) => {
         const root = result.meshes[0];
@@ -212,24 +213,6 @@ export function createMissionScene(
       .catch((err) => {
         console.warn(`[MissionScene] failed to load obstacle model ${config.file}`, err);
       });
-  });
-
-  // Small emissive beacon lights on a couple of structures for sci-fi glow accents.
-  const beaconMat = new StandardMaterial("beaconMat", scene);
-  beaconMat.diffuseColor = Color3.Black();
-  beaconMat.specularColor = Color3.Black();
-  beaconMat.emissiveColor = new Color3(0.2, 0.9, 1.0);
-  beaconMat.disableLighting = true;
-
-  const beaconConfigs: Array<{ x: number; z: number; y: number }> = [
-    { x: -8, z: 3, y: 4.2 },
-    { x: 2, z: 12, y: 5.4 },
-  ];
-  beaconConfigs.forEach((cfg, i) => {
-    const beacon = MeshBuilder.CreateSphere(`beacon${i}`, { diameter: 0.4, segments: 8 }, scene);
-    beacon.position.set(cfg.x, cfg.y, cfg.z);
-    beacon.material = beaconMat;
-    beacon.isPickable = false;
   });
 
   // ---- Player ----
@@ -397,7 +380,7 @@ export function createMissionScene(
   centerMsg.heightInPixels = 150;
   centerMsg.topInPixels = -110;
   centerMsg.isHitTestVisible = false;
-  const controlsHelp = "ZQSD / WASD : se déplacer · souris : viser\nClic : tirer · Espace : esquiver · Échap : pause";
+  const controlsHelp = "ZQSD / WASD : se déplacer · souris : viser\nClic : tirer · E : changer d'arme · Espace : esquiver · Échap : pause";
   centerMsg.text = `${context.planetName} : ${plan.briefing}\nCliquez pour commencer.\n${controlsHelp}`;
   ui.addControl(centerMsg);
 
@@ -412,6 +395,8 @@ export function createMissionScene(
   let dashMs = 0;
   let dashSafeMs = 0;
   let dashCooldownMs = 0;
+  let weapon: "rifle" | "plasma" = "rifle";
+  let plasmaCooldownMs = 0;
   const dashDirection = Vector3.Zero();
   const projectiles: Array<{ mesh: Mesh; velocity: Vector3; ttlMs: number }> = [];
 
@@ -430,7 +415,7 @@ export function createMissionScene(
 
   function damagePlayer(amount: number) {
     if (dashSafeMs > 0) return;
-    playerHealth -= amount;
+    playerHealth -= amount * (context.damageFactor ?? 1);
   }
 
   function pause() {
@@ -489,6 +474,9 @@ export function createMissionScene(
   const onKeyDown = (e: KeyboardEvent) => {
     keys[e.code] = true;
     if (e.key === "Escape") pause();
+    if (e.code === "KeyE") weapon = weapon === "rifle" ? "plasma" : "rifle";
+    if (e.code === "Digit1") weapon = "rifle";
+    if (e.code === "Digit2") weapon = "plasma";
     if (e.code === "Space") {
       e.preventDefault();
       if (!paused && !missionEnded && dashCooldownMs <= 0) {
@@ -543,31 +531,9 @@ export function createMissionScene(
   document.addEventListener("pointerlockchange", onPointerLockChange);
   canvas.addEventListener("pointerdown", onCanvasPointerDown);
 
-  function fireShot() {
-    const ray = camera.getForwardRay(SHOT_RANGE);
-    const pick = scene.pickWithRay(ray, (mesh) => enemies.some((en) => en.mesh === mesh));
-    let target = enemies.find((en) => en.mesh === pick?.pickedMesh);
-    let impact = pick?.pickedPoint ?? ray.origin.add(ray.direction.scale(30));
-    if (!target) {
-      // A near miss still hits: close enemies would otherwise require aiming at the ground.
-      const alive = enemies.filter((en) => en.health > 0 && !en.mesh.isDisposed());
-      const index = aimAssist(ray.origin, ray.direction, player.position, alive.map((en) => en.mesh.position), SHOT_RANGE);
-      if (index >= 0) {
-        target = alive[index];
-        impact = target.mesh.position.clone();
-      }
-    }
-
-    tracer?.dispose();
-    tracer = MeshBuilder.CreateLines("tracer", { points: [player.position.add(new Vector3(0, 0.6, 0)), impact] }, scene);
-    tracer.color = new Color3(0.4, 0.95, 1);
-    tracer.isPickable = false;
-    tracerMs = 90;
-    playSfx("click");
-
-    const enemy = target;
-    if (!enemy || enemy.health <= 0) return;
-    enemy.health -= SHOT_DAMAGE;
+  function hurt(enemy: Enemy, amount: number) {
+    if (enemy.health <= 0) return;
+    enemy.health -= amount;
     enemy.healthFill.width = Math.max(0, enemy.health / enemy.maxHealth);
     if (enemy.health <= 0) {
       enemy.healthBar.dispose();
@@ -576,6 +542,65 @@ export function createMissionScene(
       enemy.mesh.scaling.setAll(enemy.size * 1.15); // eased back in the main loop as a hit flinch
     }
   }
+
+  const blastMat = new StandardMaterial("blastMat", scene);
+  blastMat.emissiveColor = new Color3(0.5, 1, 0.5);
+  blastMat.disableLighting = true;
+  blastMat.alpha = 0.45;
+  let blast: Mesh | null = null;
+  let blastMs = 0;
+
+  function fireShot() {
+    const plasma = weapon === "plasma";
+    if (plasma && plasmaCooldownMs > 0) return;
+    const ray = camera.getForwardRay(SHOT_RANGE);
+    const pick = scene.pickWithRay(ray, (mesh) => enemies.some((en) => en.mesh === mesh));
+    const exposed = enemies.filter((en) => en.health > 0 && !isCovered(player.position, en.mesh.position, props));
+    let target = exposed.find((en) => en.mesh === pick?.pickedMesh);
+    let impact = pick?.pickedPoint ?? ray.origin.add(ray.direction.scale(30));
+    if (!target) {
+      // A near miss still hits: close enemies would otherwise require aiming at the ground.
+      const index = aimAssist(ray.origin, ray.direction, player.position, exposed.map((en) => en.mesh.position), SHOT_RANGE);
+      if (index >= 0) {
+        target = exposed[index];
+        impact = target.mesh.position.clone();
+      }
+    }
+
+    tracer?.dispose();
+    tracer = MeshBuilder.CreateLines("tracer", { points: [player.position.add(new Vector3(0, 0.6, 0)), impact] }, scene);
+    tracer.color = plasma ? new Color3(0.5, 1, 0.5) : new Color3(0.4, 0.95, 1);
+    tracer.isPickable = false;
+    tracerMs = 90;
+    playSfx(plasma ? "build" : "click");
+
+    if (!plasma) {
+      if (target) hurt(target, SHOT_DAMAGE);
+      return;
+    }
+    plasmaCooldownMs = PLASMA_COOLDOWN_MS;
+    blast?.dispose();
+    blast = MeshBuilder.CreateSphere("blast", { diameter: PLASMA_SPLASH_RADIUS * 2, segments: 10 }, scene);
+    blast.position.copyFrom(impact);
+    blast.material = blastMat;
+    blast.isPickable = false;
+    blastMs = 130;
+    const centre = impact.clone();
+    if (target) hurt(target, PLASMA_DAMAGE);
+    for (const other of enemies) {
+      if (other !== target && other.health > 0 && Vector3.Distance(other.mesh.position, centre) <= PLASMA_SPLASH_RADIUS) {
+        hurt(other, PLASMA_SPLASH_DAMAGE);
+      }
+    }
+  }
+
+  const weaponCard = createCard("weaponCard", 260, 32, 16);
+  weaponCard.verticalAlignment = Control.VERTICAL_ALIGNMENT_BOTTOM;
+  weaponCard.topInPixels = -54;
+  ui.addControl(weaponCard);
+  const weaponText = new TextBlock("weaponText", "");
+  weaponText.fontSize = 13;
+  weaponCard.addControl(weaponText);
 
   const alertCard = createCard("alertCard", 460, 36, 18);
   alertCard.color = THEME.danger;
@@ -625,6 +650,11 @@ export function createMissionScene(
     playerBody.animate(dt, walking);
     if (!paused) {
       dashCooldownMs -= dtMs;
+      plasmaCooldownMs -= dtMs;
+      if (blast && (blastMs -= dtMs) <= 0) {
+        blast.dispose();
+        blast = null;
+      }
       dashSafeMs -= dtMs;
       if (dashMs > 0) {
         // Dodges along the movement keys, or straight back when standing still.
@@ -634,8 +664,9 @@ export function createMissionScene(
       } else if (walking) {
         player.position.addInPlace(move.scale(PLAYER_MOVE_SPEED * dt));
       }
-      player.position.x = Scalar.Clamp(player.position.x, -ARENA_HALF_SIZE, ARENA_HALF_SIZE);
-      player.position.z = Scalar.Clamp(player.position.z, -ARENA_HALF_SIZE, ARENA_HALF_SIZE);
+      const free = pushOut(player.position.x, player.position.z, WALKER_RADIUS, props);
+      player.position.x = Scalar.Clamp(free.x, -ARENA_HALF_SIZE, ARENA_HALF_SIZE);
+      player.position.z = Scalar.Clamp(free.z, -ARENA_HALF_SIZE, ARENA_HALF_SIZE);
     }
 
     // Camera follow (behind + above player, looking where yaw/pitch point)
@@ -657,10 +688,15 @@ export function createMissionScene(
       dir.normalize();
       const awake = plan.objective === "survive" || enemy.kind === "boss" || dist <= ENEMY_CHASE_RADIUS;
       const stopAt = enemy.kind === "ranged" ? RANGED_DISTANCE : ENEMY_ATTACK_RADIUS;
-      const walkingEnemy = awake && dist > stopAt;
+      const covered = isCovered(enemy.mesh.position, player.position, props);
+      // A shooter behind a rock keeps moving until it has a line of fire.
+      const walkingEnemy = awake && (dist > stopAt || (covered && dist > ENEMY_ATTACK_RADIUS));
       if (walkingEnemy) {
         const speed = enemy.kind === "boss" ? ENEMY_MOVE_SPEED * 0.7 : ENEMY_MOVE_SPEED;
         enemy.mesh.position.addInPlace(dir.scale(speed * dt));
+        const around = pushOut(enemy.mesh.position.x, enemy.mesh.position.z, WALKER_RADIUS * enemy.size, props, speed * dt * 0.5);
+        enemy.mesh.position.x = around.x;
+        enemy.mesh.position.z = around.z;
       }
       if (awake) enemy.mesh.rotation.y = Math.atan2(dir.x, dir.z);
       enemy.body.animate(dt, walkingEnemy);
@@ -685,7 +721,8 @@ export function createMissionScene(
           Math.hypot(shot.mesh.position.x - player.position.x, shot.mesh.position.z - player.position.z) <= PROJECTILE_HIT_RADIUS &&
           Math.abs(shot.mesh.position.y - player.position.y) <= 1.2;
         if (hit) damagePlayer(PROJECTILE_DAMAGE);
-        if (hit || shot.ttlMs <= 0) {
+        const stopped = props.some((p) => p.solid > 0 && Math.hypot(shot.mesh.position.x - p.x, shot.mesh.position.z - p.z) < p.solid);
+        if (hit || stopped || shot.ttlMs <= 0) {
           shot.mesh.dispose();
           projectiles.splice(i, 1);
         }
@@ -711,6 +748,9 @@ export function createMissionScene(
     const dashReady = dashCooldownMs <= 0;
     dashText.text = dashReady ? "Esquive prête (Espace)" : "Esquive en recharge…";
     dashText.color = dashReady ? THEME.gain : THEME.muted;
+    weaponText.text =
+      weapon === "rifle" ? "Fusil · E pour le plasma" : plasmaCooldownMs > 0 ? "Canon à plasma : recharge…" : "Canon à plasma prêt · E : fusil";
+    weaponText.color = weapon === "plasma" && plasmaCooldownMs > 0 ? THEME.muted : THEME.text;
     const aliveCount = enemies.filter((en) => en.health > 0).length;
     const collected = pickups.filter((c) => c.isDisposed()).length;
     const secondsLeft = Math.max(0, Math.ceil(plan.surviveSeconds - survivedMs / 1000));

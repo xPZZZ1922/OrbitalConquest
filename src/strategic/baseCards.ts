@@ -1,0 +1,49 @@
+// What each card of the base panel says. Type imports and pure rules only.
+import type { BaseCard } from "./baseView";
+import { buildingDisplayName, CREW_PER_SHIP, formatCost, PASSIVE_TICK_MS } from "./config.ts";
+import { buildingCost, buildingEffect, buildingToolsCost, canAffordFrom } from "./rules.ts";
+import type { DevelopTarget, PlanetBuilding, ShipDef, ShipKind } from "./types";
+
+const SHIP_LOOKS: Record<ShipKind, { icon: BaseCard["icon"]; role: string }> = {
+  transport: { icon: "rocket", role: "Colonise une planète" },
+  cargo: { icon: "cargo", role: "Transporte les ressources" },
+  combat: { icon: "plane", role: "Combat et défense" },
+  radar: { icon: "radar", role: "Alerte dès le départ d'un raid" },
+};
+
+export const DEFENCE_IDS = ["shield", "flak", "minefield", "missileBattery"];
+
+export function buildingCard(target: DevelopTarget, b: PlanetBuilding, busy: boolean, alloysDiscovered: boolean): BaseCard {
+  const cost = buildingCost(b);
+  const tools = buildingToolsCost(b);
+  let action = b.level === 0 ? "Construire" : "Améliorer";
+  if (Math.max(cost, tools) > target.capacity) action = "Stockage insuffisant";
+  if (busy) action = "En cours…";
+  return {
+    id: b.id,
+    image: b.icon,
+    name: buildingDisplayName(b),
+    detail: `Niveau ${b.level}`,
+    effect: buildingEffect(target.buildings, b.id, target.specialization, alloysDiscovered, 60_000 / PASSIVE_TICK_MS),
+    cost: formatCost({ minerals: cost, tools }).join(" · "),
+    action,
+    state: busy ? "busy" : canAffordFrom(target.storage, { minerals: cost, tools }) ? "ok" : "no",
+  };
+}
+
+export function shipCard(target: DevelopTarget, def: ShipDef, busy: boolean, lockedUntil: string | null): BaseCard {
+  const look = SHIP_LOOKS[def.kind];
+  const card = { id: def.kind, icon: look.icon, color: def.color, name: def.label, detail: look.role };
+  if (lockedUntil) return { ...card, effect: "", cost: "", action: `${lockedUntil} requis`, state: "locked" };
+  let action = `Construire (${Math.round(def.buildMs / 1000)} s)`;
+  if (Object.values(def.cost).some((need) => need > target.capacity)) action = "Stockage insuffisant";
+  if (busy) action = "En cours…";
+  const affordable = target.population >= CREW_PER_SHIP && canAffordFrom(target.storage, def.cost);
+  return {
+    ...card,
+    effect: `${CREW_PER_SHIP} citoyen d'équipage`,
+    cost: formatCost(def.cost).join(" · "),
+    action,
+    state: busy ? "busy" : affordable ? "ok" : "no",
+  };
+}

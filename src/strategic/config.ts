@@ -13,7 +13,7 @@ export const BUILDING_BASE_DURATION_MS = 8000;
 export const BUILDING_DURATION_PER_LEVEL_MS = 2000;
 export const HOME_STORAGE_CAPACITY = 900;
 export const PLANET_STORAGE_CAPACITY = 300;
-export const MOON_STORAGE_CAPACITY = 120;
+export const MOON_STORAGE_CAPACITY = 220;
 export const CARGO_SPEED = 4.5;
 /** Max units of a single resource a cargo ship can carry per run. */
 export const CARGO_TRIP_AMOUNT = 120;
@@ -165,3 +165,6 @@ export function formatCost(cost: { minerals?: number; energy?: number; alloys?: 
     .filter((r) => cost[r])
     .map((r) => `${cost[r]} ${RESOURCE_LABELS[r]}`);
 }
+
+export const RANDOM_EVENT_MIN_MS = 60000;
+export const RANDOM_EVENT_MAX_MS = 120000;

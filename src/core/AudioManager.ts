@@ -21,7 +21,7 @@ let audioCtx: AudioContext | null = null;
 let masterVolume = Number(localStorage.getItem(VOLUME_STORAGE_KEY) ?? "0.5");
 let muted = localStorage.getItem(MUTED_STORAGE_KEY) === "1";
 
-function getContext(): AudioContext | null {
+export function getContext(): AudioContext | null {
   if (typeof window === "undefined") return null;
   if (!audioCtx) {
     const Ctor = window.AudioContext ?? (window as unknown as { webkitAudioContext?: typeof AudioContext }).webkitAudioContext;

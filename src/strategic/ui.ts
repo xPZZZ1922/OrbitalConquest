@@ -1,3 +1,4 @@
+import { isMusicOn, setMusicOn } from "../core/music";
 import type { Engine } from "@babylonjs/core/Engines/engine";
 import type { Scene } from "@babylonjs/core/scene";
 import { AdvancedDynamicTexture } from "@babylonjs/gui/2D/advancedDynamicTexture";
@@ -46,7 +47,7 @@ export function createButton(
   return button;
 }
 
-function createText(name: string, text: string, color: string, fontSize: number, height: number): TextBlock {
+export function createText(name: string, text: string, color: string, fontSize: number, height: number): TextBlock {
   const block = new TextBlock(name, text);
   block.color = color;
   block.fontSize = fontSize;
@@ -104,7 +105,7 @@ export function createSettingsPanel(
   scene: Scene,
   colorblind: { get: () => boolean; toggle: () => void }
 ) {
-  const { panel, body } = createSidePanel(ui, "settingsPanel", "Réglages", 480);
+  const { panel, body } = createSidePanel(ui, "settingsPanel", "Réglages", 520);
   body.spacing = 8;
   const label = (text: string) => body.addControl(createText(`settings-${text}`, text, "#9fd0ff", 12, 16));
   const toggle = (name: string, text: () => string, onClick: () => void) => {
@@ -141,6 +142,7 @@ export function createSettingsPanel(
     volumeText.text = `${Math.round(value * 100)} %`;
   });
   toggle("muteToggle", () => (isMuted() ? "Réactiver le son" : "Couper le son"), () => setMuted(!isMuted()));
+  toggle("musicToggle", () => `Musique : ${isMusicOn() ? "oui" : "non"}`, () => setMusicOn(!isMusicOn()));
 
   label("Performances");
   let lowPerformance = false;
@@ -272,25 +274,4 @@ function addSummaryRow(table: StackPanel, name: string, value: string) {
   row.addControl(left);
   row.addControl(right);
   table.addControl(row);
-}
-
-/** Shown once, on first launch. */
-export function showTutorial(ui: AdvancedDynamicTexture) {
-  const SEEN_KEY = "orbitalConquest.tutorialSeen";
-  if (window.localStorage.getItem(SEEN_KEY)) return;
-  const { backdrop, stack, addText } = createModal(ui, "tutorial", 480, 500, "#3a4a66");
-  addText("Bienvenue, commandant", "#ffd98a", 22, 1);
-  [
-    "Cliquez un gisement (cercle jaune ou gris) pour le revendiquer : il produit ensuite tout seul.",
-    "Construisez un transporteur, envoyez-le sur une planète, puis faites un clic droit dessus pour la coloniser.",
-    "Cliquez une colonie pour l'améliorer et construire des vaisseaux.",
-    "Flèches pour déplacer la carte, zoom à droite, menus en bas, mini-carte en bas à gauche.",
-    "Les cargos transportent les ressources entre planètes, et les trajets prennent du temps.",
-  ].forEach((line) => addText(`• ${line}`, "#c9d6e8", 14, 3));
-  stack.addControl(
-    createButton("tutorialDismiss", "Compris", { width: 140, height: 40, background: "#2a6f3a" }, () => {
-      window.localStorage.setItem(SEEN_KEY, "1");
-      backdrop.dispose();
-    })
-  );
 }

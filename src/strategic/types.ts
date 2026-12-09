@@ -1,3 +1,5 @@
+import type { Diplomacy } from "./diplomacy";
+import type { Profile } from "./profile";
 import type { Vector3 } from "@babylonjs/core/Maths/math.vector";
 import type { Control } from "@babylonjs/gui/2D/controls/control";
 import type { Ellipse } from "@babylonjs/gui/2D/controls/ellipse";
@@ -203,6 +205,8 @@ export interface SavedCargoJob {
 
 /** Fields added after v1 are optional so older saves keep loading. */
 export interface SaveData {
+  profile?: Profile;
+  diplomacy?: Diplomacy;
   version: 1;
   currentEraIndex: number;
   alloysDiscovered: boolean;

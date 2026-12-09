@@ -7,6 +7,10 @@ export interface MissionContext {
   eraIndex: number;
   /** Defaults to a normal expedition. */
   kind?: "expedition" | "incursion" | "assault";
+  /** From the difficulty. */
+  damageFactor?: number;
+  /** Above 1 while at war. */
+  lootFactor?: number;
 }
 
 export interface MissionReward {
@@ -33,10 +37,100 @@ export interface MissionPlan {
   surviveSeconds: number;
   /** Base ground color of the planet surface. */
   ground: string;
+  scenery: Scenery;
   reward: MissionReward;
 }
 
-type Template = Omit<MissionPlan, "bossHealth">;
+export interface Prop {
+  file: string;
+  x: number;
+  z: number;
+  size: number;
+  /** Radius that stops walkers and shots; 0 for flat decoration. */
+  solid: number;
+}
+
+export interface Scenery {
+  /** Colour of the distant haze, as 0-1 components. */
+  haze: [number, number, number];
+  turbidity: number;
+  rayleigh: number;
+  props: Prop[];
+}
+
+// Fixed spots, clear of where the player, the enemies and the pickups start.
+const SPOTS: Array<[number, number]> = [
+  [5, -3.5],
+  [-6, 2],
+  [6, 6],
+  [-3, -6],
+  [-7, 11],
+  [5, 10.5],
+  [-14, -11],
+  [15, 3],
+];
+
+const MODELS: Record<string, { size: number; solid: number }> = {
+  "rock_largeA.glb": { size: 3, solid: 1.3 },
+  "rock_largeB.glb": { size: 3, solid: 1.3 },
+  "rock.glb": { size: 2, solid: 0.8 },
+  "hangar_smallA.glb": { size: 3.4, solid: 1.6 },
+  "barrels.glb": { size: 2.2, solid: 0.9 },
+  "turret_single.glb": { size: 2.4, solid: 0.9 },
+  "rover.glb": { size: 2.6, solid: 1.1 },
+  "pipe_cross.glb": { size: 2.4, solid: 0.9 },
+  "pipe_straight.glb": { size: 2.4, solid: 0.8 },
+  "platform_large.glb": { size: 4, solid: 0 },
+  "platform_small.glb": { size: 2.5, solid: 0 },
+  "craterLarge.glb": { size: 5, solid: 0 },
+  "rocks_smallA.glb": { size: 2, solid: 0 },
+};
+
+function scenery(haze: Scenery["haze"], turbidity: number, rayleigh: number, files: string[]): Scenery {
+  const props = files.map((file, i) => ({ file, x: SPOTS[i][0], z: SPOTS[i][1], ...MODELS[file] }));
+  return { haze, turbidity, rayleigh, props };
+}
+
+type Theme = PlanetSpecialization | "incursion" | "assault";
+
+const SCENERY: Record<Theme, Scenery> = {
+  balanced: scenery([0.55, 0.45, 0.38], 10, 2, ["platform_small.glb", "hangar_smallA.glb", "rock_largeA.glb", "barrels.glb", "rock_largeB.glb", "rover.glb", "rocks_smallA.glb", "rock.glb"]),
+  mining: scenery([0.35, 0.37, 0.45], 4, 0.6, ["rock_largeA.glb", "rock_largeB.glb", "craterLarge.glb", "rock.glb", "rover.glb", "rock_largeA.glb", "rock_largeB.glb", "rocks_smallA.glb"]),
+  energy: scenery([0.65, 0.55, 0.25], 18, 3, ["pipe_cross.glb", "platform_large.glb", "pipe_straight.glb", "barrels.glb", "pipe_cross.glb", "turret_single.glb", "platform_small.glb", "pipe_straight.glb"]),
+  industrial: scenery([0.3, 0.26, 0.25], 30, 1, ["barrels.glb", "hangar_smallA.glb", "pipe_cross.glb", "barrels.glb", "hangar_smallA.glb", "platform_small.glb", "pipe_straight.glb", "rover.glb"]),
+  agricultural: scenery([0.45, 0.62, 0.55], 6, 2.5, ["rock.glb", "hangar_smallA.glb", "rover.glb", "rocks_smallA.glb", "rock.glb", "platform_small.glb", "rock_largeB.glb", "barrels.glb"]),
+  incursion: scenery([0.55, 0.3, 0.25], 14, 4, ["barrels.glb", "rover.glb", "rock.glb", "hangar_smallA.glb", "rock_largeA.glb", "craterLarge.glb", "turret_single.glb", "rock.glb"]),
+  assault: scenery([0.4, 0.14, 0.2], 20, 5, ["turret_single.glb", "hangar_smallA.glb", "turret_single.glb", "rock_largeB.glb", "pipe_cross.glb", "barrels.glb", "platform_large.glb", "turret_single.glb"]),
+};
+
+/** Moves a walker out of any solid prop it has stepped into. `slide` lets it get round one. */
+export function pushOut(x: number, z: number, radius: number, props: Prop[], slide = 0): { x: number; z: number } {
+  for (const prop of props) {
+    if (prop.solid <= 0) continue;
+    const reach = prop.solid + radius;
+    const dx = x - prop.x;
+    const dz = z - prop.z;
+    if (Math.hypot(dx, dz) >= reach) continue;
+    const angle = Math.atan2(dz, dx) + slide;
+    x = prop.x + Math.cos(angle) * reach;
+    z = prop.z + Math.sin(angle) * reach;
+  }
+  return { x, z };
+}
+
+/** True when a solid prop stands between the two points. */
+export function isCovered(from: { x: number; z: number }, to: { x: number; z: number }, props: Prop[]): boolean {
+  const dx = to.x - from.x;
+  const dz = to.z - from.z;
+  const lengthSq = dx * dx + dz * dz || 1;
+  return props.some((prop) => {
+    if (prop.solid <= 0) return false;
+    const t = Math.max(0, Math.min(1, ((prop.x - from.x) * dx + (prop.z - from.z) * dz) / lengthSq));
+    return Math.hypot(from.x + dx * t - prop.x, from.z + dz * t - prop.z) < prop.solid;
+  });
+}
+
+type Template = Omit<MissionPlan, "bossHealth" | "scenery">;
 
 const TEMPLATES: Record<PlanetSpecialization | "incursion" | "assault", Template> = {
   balanced: {
@@ -123,10 +217,12 @@ const BOSS_HEALTH = 240;
 /** Loot grows by 25 % per completed era. */
 export function planMission(context: MissionContext): MissionPlan {
   const kind = context.kind ?? "expedition";
-  const template = TEMPLATES[kind === "expedition" ? context.specialization : kind];
-  const scale = 1 + context.eraIndex * 0.25;
+  const theme = kind === "expedition" ? context.specialization : kind;
+  const template = TEMPLATES[theme];
+  const scale = (1 + context.eraIndex * 0.25) * (context.lootFactor ?? 1);
   return {
     ...template,
+    scenery: SCENERY[theme],
     bossHealth: kind === "assault" ? BOSS_HEALTH : 0,
     reward: {
       minerals: Math.round(template.reward.minerals * scale),
