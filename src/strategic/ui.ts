@@ -1,3 +1,4 @@
+import { isEnglish, toggleLanguage } from "../core/language";
 import { isMusicOn, setMusicOn } from "../core/music";
 import type { Engine } from "@babylonjs/core/Engines/engine";
 import type { Scene } from "@babylonjs/core/scene";
@@ -105,7 +106,7 @@ export function createSettingsPanel(
   scene: Scene,
   colorblind: { get: () => boolean; toggle: () => void }
 ) {
-  const { panel, body } = createSidePanel(ui, "settingsPanel", "Réglages", 520);
+  const { panel, body } = createSidePanel(ui, "settingsPanel", "Réglages", 550);
   body.spacing = 8;
   const label = (text: string) => body.addControl(createText(`settings-${text}`, text, "#9fd0ff", 12, 16));
   const toggle = (name: string, text: () => string, onClick: () => void) => {
@@ -182,6 +183,8 @@ export function createSettingsPanel(
   );
 
   label("Accessibilité");
+  // Each button names the language it switches to.
+  toggle("languageToggle", () => (isEnglish() ? "Langue : français" : "Language: English"), toggleLanguage);
   toggle("colorblindToggle", () => `Palette daltonien : ${colorblind.get() ? "oui" : "non"}`, colorblind.toggle);
 
   label("Raccourcis");

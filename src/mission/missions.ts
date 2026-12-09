@@ -12,6 +12,8 @@ export interface MissionContext {
   /** Above 1 while at war. */
   lootFactor?: number;
   commanderLevel?: number;
+  /** Which enemy leader commands the assaulted base (index in diplomacy's LEADERS). */
+  leader?: number;
 }
 
 export interface MissionReward {
@@ -34,6 +36,7 @@ export interface MissionPlan {
   rangedCount: number;
   /** 0 when the mission has no boss. */
   bossHealth: number;
+  boss: Boss | null;
   collectCount: number;
   surviveSeconds: number;
   /** Base ground color of the planet surface. */
@@ -131,7 +134,7 @@ export function isCovered(from: { x: number; z: number }, to: { x: number; z: nu
   });
 }
 
-type Template = Omit<MissionPlan, "bossHealth" | "scenery">;
+type Template = Omit<MissionPlan, "bossHealth" | "boss" | "scenery">;
 
 const TEMPLATES: Record<PlanetSpecialization | "incursion" | "assault", Template> = {
   balanced: {
@@ -213,7 +216,29 @@ const TEMPLATES: Record<PlanetSpecialization | "incursion" | "assault", Template
   },
 };
 
-const BOSS_HEALTH = 240;
+/** The champion each enemy leader sends to defend a base. */
+export interface Boss {
+  name: string;
+  health: number;
+  size: number;
+  speedFactor: number;
+  /** Angles (radians) of the shots fired together. */
+  spread: number[];
+  shotIntervalMs: number;
+  /** "charge" rushes in bursts, "blink" jumps to a new spot around the player. */
+  move: "charge" | "none" | "blink";
+  /** Guards that join once the boss falls to half health. */
+  reinforcements: number;
+  hint: string;
+}
+
+const RING = Array.from({ length: 10 }, (_, i) => (i * Math.PI * 2) / 10);
+
+export const BOSSES: Boss[] = [
+  { name: "Champion de Vharok", health: 280, size: 2, speedFactor: 0.7, spread: [0], shotIntervalMs: 2600, move: "charge", reinforcements: 0, hint: "Il charge : esquivez sur le côté." },
+  { name: "Garde d'Ilyra", health: 200, size: 1.6, speedFactor: 0.6, spread: [-0.4, -0.2, 0, 0.2, 0.4], shotIntervalMs: 3000, move: "none", reinforcements: 2, hint: "Elle appellera des renforts." },
+  { name: "Émissaire de l'Oracle", health: 220, size: 1.7, speedFactor: 0.5, spread: RING, shotIntervalMs: 3200, move: "blink", reinforcements: 0, hint: "Il se déplace d'un bond et tire en cercle." },
+];
 
 /** Loot grows by 25 % per completed era. */
 export function planMission(context: MissionContext): MissionPlan {
@@ -221,10 +246,12 @@ export function planMission(context: MissionContext): MissionPlan {
   const theme = kind === "expedition" ? context.specialization : kind;
   const template = TEMPLATES[theme];
   const scale = (1 + context.eraIndex * 0.25) * (context.lootFactor ?? 1);
+  const boss = kind === "assault" ? BOSSES[(context.leader ?? 0) % BOSSES.length] : null;
   return {
     ...template,
     scenery: SCENERY[theme],
-    bossHealth: kind === "assault" ? BOSS_HEALTH : 0,
+    boss,
+    bossHealth: boss?.health ?? 0,
     reward: {
       minerals: Math.round(template.reward.minerals * scale),
       energy: Math.round(template.reward.energy * scale),

@@ -75,7 +75,11 @@ const PICKUP_RADIUS = 1.6;
 const ARENA_HALF_SIZE = 38;
 const RANGED_DISTANCE = 9; // ranged enemies hold this far from the player
 const RANGED_SHOT_INTERVAL_MS = 2200;
-const BOSS_SHOT_INTERVAL_MS = 2800;
+const BOSS_CHARGE_EVERY_MS = 4500;
+const BOSS_CHARGE_MS = 700;
+const BOSS_CHARGE_SPEED = 13;
+const BOSS_BLINK_EVERY_MS = 5000;
+const BOSS_BLINK_DISTANCE = 11;
 const BOSS_ATTACK_DAMAGE = 16;
 const PROJECTILE_SPEED = 11; // slow enough to step aside
 const PROJECTILE_DAMAGE = 9;
@@ -277,10 +281,9 @@ export function createMissionScene(
   const ui = AdvancedDynamicTexture.CreateFullscreenUI("MissionHUD", true, scene);
   fitToScreen(ui, scene);
   const kinds: Enemy["kind"][] = Array.from({ length: plan.enemyCount }, (_, i) => (i < plan.rangedCount ? "ranged" : "melee"));
-  if (plan.bossHealth > 0) kinds.push("boss");
-  const enemies: Enemy[] = kinds.map((kind, i) => {
-    const [x, z] = kind === "boss" ? [0, 18] : enemyStartPositions[i];
-    const size = kind === "boss" ? 1.8 : 1;
+  if (plan.boss) kinds.push("boss");
+  function spawnEnemy(kind: Enemy["kind"], i: number, x: number, z: number): Enemy {
+    const size = kind === "boss" ? (plan.boss?.size ?? 1) : 1;
     const look = kind === "boss" ? bossLook : kind === "ranged" ? rangedLook : meleeLook;
     const body = createCharacter(scene, `enemy${i}`, look, kind !== "melee");
     const mesh = body.hitbox;
@@ -308,7 +311,13 @@ export function createMissionScene(
     healthBar.addControl(healthFill);
 
     return { mesh, body, kind, size, nextShotMs: 1200 + i * 350, health, maxHealth: health, lastAttackTimeMs: 0, healthBar, healthFill };
+  }
+  const enemies = kinds.map((kind, i) => {
+    const [x, z] = kind === "boss" ? [0, 18] : enemyStartPositions[i];
+    return spawnEnemy(kind, i, x, z);
   });
+  let bossMoveMs = 0;
+  let reinforced = false;
 
   // ---- Objective pickups ----
   const pickupMat = new StandardMaterial("pickupMat", scene);
@@ -389,7 +398,8 @@ export function createMissionScene(
   const controlsHelp = touch
     ? "Manette à gauche : se déplacer · glisser à droite : viser"
     : "ZQSD / WASD : se déplacer · souris : viser\nClic : tirer · E : changer d'arme · Espace : esquiver · Échap : pause";
-  centerMsg.text = `${context.planetName} : ${plan.briefing}\nCommandant niveau ${level} · ${touch ? "Touchez" : "Cliquez"} pour commencer.\n${controlsHelp}`;
+  centerMsg.text = `${context.planetName} : ${plan.briefing}\n${plan.boss ? `${plan.boss.name} : ${plan.boss.hint}
+` : ""}Commandant niveau ${level} · ${touch ? "Touchez" : "Cliquez"} pour commencer.\n${controlsHelp}`;
   ui.addControl(centerMsg);
   if (touch) {
     // Narrow screen: wrap the briefing, and keep the bottom for the stick and buttons.
@@ -567,6 +577,36 @@ export function createMissionScene(
       })
     : null;
 
+  /** What sets each leader's champion apart. */
+  function moveBoss(enemy: Enemy, towards: Vector3, distance: number, dtMs: number) {
+    const boss = plan.boss;
+    if (!boss) return;
+    if (!reinforced && boss.reinforcements > 0 && enemy.health <= enemy.maxHealth / 2) {
+      reinforced = true;
+      for (let n = 0; n < boss.reinforcements; n++) {
+        const side = n % 2 === 0 ? 5 : -5;
+        enemies.push(spawnEnemy("melee", enemies.length, enemy.mesh.position.x + side, enemy.mesh.position.z));
+      }
+      showBanner("Des renforts arrivent !");
+    }
+    bossMoveMs += dtMs;
+    const at = enemy.mesh.position;
+    if (boss.move === "charge") {
+      // The last part of each cycle is the rush.
+      if (bossMoveMs < BOSS_CHARGE_EVERY_MS || distance <= ENEMY_ATTACK_RADIUS) return;
+      at.addInPlace(towards.scale((BOSS_CHARGE_SPEED * dtMs) / 1000));
+      if (bossMoveMs >= BOSS_CHARGE_EVERY_MS + BOSS_CHARGE_MS) bossMoveMs = 0;
+    } else if (boss.move === "blink" && bossMoveMs >= BOSS_BLINK_EVERY_MS) {
+      bossMoveMs = 0;
+      const angle = Math.random() * Math.PI * 2;
+      at.x = Scalar.Clamp(player.position.x + Math.cos(angle) * BOSS_BLINK_DISTANCE, -ARENA_HALF_SIZE, ARENA_HALF_SIZE);
+      at.z = Scalar.Clamp(player.position.z + Math.sin(angle) * BOSS_BLINK_DISTANCE, -ARENA_HALF_SIZE, ARENA_HALF_SIZE);
+    } else return;
+    const free = pushOut(at.x, at.z, WALKER_RADIUS * enemy.size, props);
+    at.x = free.x;
+    at.z = free.z;
+  }
+
   function hurt(enemy: Enemy, amount: number) {
     if (enemy.health <= 0) return;
     enemy.health -= amount * commander.damageFactor;
@@ -655,7 +695,10 @@ export function createMissionScene(
   ui.addControl(alertCard);
   let alertTimeout: number | undefined;
   function showAlert(message: string) {
-    alertText.text = `Sur la carte : ${message}`;
+    showBanner(`Sur la carte : ${message}`);
+  }
+  function showBanner(message: string) {
+    alertText.text = message;
     alertCard.isVisible = true;
     window.clearTimeout(alertTimeout);
     alertTimeout = window.setTimeout(() => (alertCard.isVisible = false), 6000);
@@ -734,12 +777,13 @@ export function createMissionScene(
       // A shooter behind a rock keeps moving until it has a line of fire.
       const walkingEnemy = awake && (dist > stopAt || (covered && dist > ENEMY_ATTACK_RADIUS));
       if (walkingEnemy) {
-        const speed = enemy.kind === "boss" ? ENEMY_MOVE_SPEED * 0.7 : ENEMY_MOVE_SPEED;
+        const speed = enemy.kind === "boss" ? ENEMY_MOVE_SPEED * (plan.boss?.speedFactor ?? 1) : ENEMY_MOVE_SPEED;
         enemy.mesh.position.addInPlace(dir.scale(speed * dt));
         const around = pushOut(enemy.mesh.position.x, enemy.mesh.position.z, WALKER_RADIUS * enemy.size, props, speed * dt * 0.5);
         enemy.mesh.position.x = around.x;
         enemy.mesh.position.z = around.z;
       }
+      if (enemy.kind === "boss") moveBoss(enemy, dir, dist, dtMs);
       if (awake) enemy.mesh.rotation.y = Math.atan2(dir.x, dir.z);
       enemy.body.animate(dt, walkingEnemy);
 
@@ -748,8 +792,8 @@ export function createMissionScene(
         damagePlayer(enemy.kind === "boss" ? BOSS_ATTACK_DAMAGE : ENEMY_ATTACK_DAMAGE);
       }
       if (enemy.kind !== "melee" && awake && (enemy.nextShotMs -= dtMs) <= 0) {
-        enemy.nextShotMs = enemy.kind === "boss" ? BOSS_SHOT_INTERVAL_MS : RANGED_SHOT_INTERVAL_MS;
-        if (enemy.kind === "boss") [-0.25, 0, 0.25].forEach((offset) => fireProjectile(enemy, offset));
+        enemy.nextShotMs = enemy.kind === "boss" ? (plan.boss?.shotIntervalMs ?? RANGED_SHOT_INTERVAL_MS) : RANGED_SHOT_INTERVAL_MS;
+        if (enemy.kind === "boss") plan.boss?.spread.forEach((offset) => fireProjectile(enemy, offset));
         else fireProjectile(enemy, 0);
       }
     }

@@ -27,6 +27,7 @@ import { raidIntervalFactor, tickDiplomacy, type Diplomacy, type LeaderEvent } f
 import type { Fleet } from "./fleet";
 import type { Difficulty, Ruler } from "./profile";
 import { buildingLevel, COMBAT_SHIP_POWER, MISSILE_DAMAGE_PER_LEVEL, raidOutcome, sackStorage } from "./rules";
+import type { createBattleFx } from "./battleFx";
 import { createShipMarker } from "./shipMarkers";
 import type { AiBase, AiRaider, DevelopTarget, GameStats } from "./types";
 import { createIconBadge } from "./ui";
@@ -49,6 +50,7 @@ interface EnemyContext {
   /** The save already had the second faction's base. */
   reinforced: boolean;
   fleet: Fleet;
+  fx: ReturnType<typeof createBattleFx>;
   diplomacy: Diplomacy;
   stats: GameStats;
   home: () => DevelopTarget;
@@ -144,6 +146,7 @@ export function createEnemy(context: EnemyContext) {
     base.alive = false;
     base.ring.isVisible = false;
     base.badge.isVisible = false;
+    context.fx.blast(base.pos, "#ff6a5a");
     notify(`Base ennemie de ${context.planets.find((p) => p.index === base.planetIndex)?.name ?? "?"} détruite !`);
     context.stats.aiBasesDestroyed++;
     context.leaderSays("baseLost");
@@ -217,6 +220,7 @@ export function createEnemy(context: EnemyContext) {
       shipPowerFactor: context.ruler().shipPowerFactor,
     });
 
+    context.fx.skirmish(raider.mapPosition, target.mapPosition, repelled);
     if (repelled) {
       notify(`Raid repoussé à ${label}.`);
       playSfx("raidRepelled");
@@ -303,6 +307,7 @@ export function createEnemy(context: EnemyContext) {
       const attackers = fleet.combatShips.filter((s) => Vector3.Distance(s.mapPosition, base.pos) <= AI_CONTACT_RANGE);
       if (attackers.length === 0) continue;
       context.breakTruce();
+      context.fx.skirmish(base.pos, attackers[0].mapPosition, false);
       const attackPower = attackers.length * COMBAT_SHIP_POWER * context.ruler().shipPowerFactor;
       if (attackPower >= base.power) {
         destroyBase(base);

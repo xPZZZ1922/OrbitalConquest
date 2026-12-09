@@ -1,3 +1,4 @@
+import { tr } from "../core/language";
 /** On-screen stick and buttons for touch screens, as plain HTML over the canvas. */
 
 interface TouchActions {
@@ -12,7 +13,7 @@ const STICK_RADIUS = 56;
 function element(parent: HTMLElement, style: string, text = ""): HTMLDivElement {
   const div = document.createElement("div");
   div.style.cssText = style;
-  div.textContent = text;
+  div.textContent = tr(text);
   parent.appendChild(div);
   return div;
 }

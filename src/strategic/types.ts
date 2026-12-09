@@ -208,6 +208,8 @@ export interface SaveData {
   profile?: Profile;
   diplomacy?: Diplomacy;
   commanderXp?: number;
+  /** Index of the story chapter being lived. */
+  chapter?: number;
   /** Time played, pauses excluded. */
   playMs?: number;
   version: 1;

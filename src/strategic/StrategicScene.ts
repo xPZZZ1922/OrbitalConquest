@@ -116,8 +116,12 @@ import { createPause } from "./pause";
 import { startRandomEvents } from "./randomEvents";
 import { fitToScreen } from "../core/fitToScreen";
 import { readRecords, recordWin, unlock } from "./achievements";
+import type { Progress } from "./achievements";
 import { createRecordsPanel } from "./recordsView";
+import { CHAPTERS, currentChapter } from "./campaign";
+import { createCampaignPanel } from "./campaignView";
 import { commanderLevel, missionXp, PERKS } from "../mission/missions";
+import { createBattleFx } from "./battleFx";
 import { createEnemy } from "./enemy";
 import { createFleet } from "./fleet";
 import { placeMarker } from "./shipMarkers";
@@ -149,6 +153,7 @@ export function createStrategicScene(engine: Engine, onLaunchMission: (context: 
   const difficulty = () => DIFFICULTIES[profile.difficulty];
   const diplomacy = createDiplomacy(savedData?.diplomacy);
   let commanderXp = savedData?.commanderXp ?? 0;
+  let chapter = savedData?.chapter ?? 0;
   let playMs = savedData?.playMs ?? 0;
   const RECORDS_KEY = "orbitalConquest.records";
   const records = readRecords(localStorage.getItem(RECORDS_KEY));
@@ -693,7 +698,9 @@ export function createStrategicScene(engine: Engine, onLaunchMission: (context: 
     },
   });
   const { colonistShips, cargoShips, combatShips, radarShips, selection, selectedCombats, selectedRadars } = fleet;
+  const battleFx = createBattleFx(mapRoot);
   const enemy = createEnemy({
+    fx: battleFx,
     mapRoot,
     zoomIndependentControls,
     refreshZoom: () => applyZoomCounterScale(mapRoot.scaleX),
@@ -818,6 +825,7 @@ export function createStrategicScene(engine: Engine, onLaunchMission: (context: 
     }
 
     if (!gameOver) enemy.advance(dt);
+    battleFx.update(dt);
 
     colonizeButton.isVisible =
       selection.colonist !== null &&
@@ -1237,6 +1245,7 @@ export function createStrategicScene(engine: Engine, onLaunchMission: (context: 
         specialization: planet?.developTarget.specialization ?? "balanced",
         eraIndex: currentEraIndex,
         kind: "assault",
+        leader: diplomacy.leader,
       },
       base.planetIndex
     );
@@ -1268,8 +1277,8 @@ export function createStrategicScene(engine: Engine, onLaunchMission: (context: 
     showNotification(`${leader.name}, ${leader.title.toLowerCase()}`, { quote: leader.lines[event], emblem: "flag", grave: true });
   }
 
-  function checkAchievements() {
-    const fresh = unlock(records, {
+  function progress(): Progress {
+    return {
       eraIndex: currentEraIndex,
       planets: ownedPlanetsCount,
       shipsBuilt: stats.shipsBuilt,
@@ -1279,7 +1288,19 @@ export function createStrategicScene(engine: Engine, onLaunchMission: (context: 
       tributes: diplomacy.tributes,
       commanderLevel: commanderLevel(commanderXp),
       won: gameOver === "victory" ? profile.difficulty : null,
-    });
+    };
+  }
+
+  function checkCampaign() {
+    const next = currentChapter(progress(), chapter);
+    if (next === chapter) return;
+    chapter = next;
+    const opened = CHAPTERS[chapter];
+    notify(opened ? `Nouveau chapitre : ${opened.title}. Voir Partie, Histoire.` : "L'histoire est achevée. Voir Partie, Histoire.");
+  }
+
+  function checkAchievements() {
+    const fresh = unlock(records, progress());
     if (fresh.length === 0) return;
     localStorage.setItem(RECORDS_KEY, JSON.stringify(records));
     for (const achievement of fresh) notify(`Succès débloqué : ${achievement.label}.`);
@@ -1389,6 +1410,7 @@ export function createStrategicScene(engine: Engine, onLaunchMission: (context: 
     }
     checkObjectives();
     checkAchievements();
+    checkCampaign();
     refreshCorner();
   }
 
@@ -1855,8 +1877,10 @@ export function createStrategicScene(engine: Engine, onLaunchMission: (context: 
 
   // The left-docked panels share one spot, so opening one closes the others.
   const recordsView = createRecordsPanel(ui, records);
+  const campaignView = createCampaignPanel(ui, () => ({ chapter, ruler: profile.name }));
   const gameMenu = createGameMenu(ui, {
     showRecords: () => toggleSidePanel(recordsView.panel, recordsView.refresh),
+    showStory: () => toggleSidePanel(campaignView.panel, campaignView.refresh),
     save: () => saveGame(),
     snapshot: () => collectSaveData(),
     notify,
@@ -1933,6 +1957,7 @@ export function createStrategicScene(engine: Engine, onLaunchMission: (context: 
       profile,
       diplomacy,
       commanderXp,
+      chapter,
       playMs,
       version: 1,
       currentEraIndex,

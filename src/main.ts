@@ -1,4 +1,5 @@
 import { startMusic } from "./core/music";
+import { installLanguage } from "./core/language";
 import { Engine } from "@babylonjs/core/Engines/engine";
 // Side effects the deep imports rely on: pointer picking and GUI textures.
 import "@babylonjs/core/Culling/ray";
@@ -10,6 +11,7 @@ import type { MissionContext, MissionResult } from "./mission/missions";
 
 const canvas = document.getElementById("renderCanvas") as HTMLCanvasElement;
 const engine = new Engine(canvas, true);
+installLanguage();
 
 const strategic = createStrategicScene(engine, launchMission);
 let mission: (IGameScene & { showAlert(message: string): void }) | null = null;
