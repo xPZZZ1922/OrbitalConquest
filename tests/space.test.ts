@@ -47,3 +47,36 @@ test("waves share out every enemy and every shooter", async () => {
   const [x, z] = guardPost([0, 9], 0);
   assert.ok(Math.abs(Math.hypot(x, z - 9) - 3.5) < 1e-9);
 });
+
+test("later waves bring the special enemies, and a shield only covers the front", async () => {
+  const { roster, shielded, waveSizes } = await import("../src/mission/missions.ts");
+  const kinds = roster(waveSizes(12, 3), 3);
+  assert.equal(kinds.length, 12);
+  assert.ok(kinds.slice(0, 4).every((kind) => kind === "melee" || kind === "ranged"));
+  assert.ok(kinds.slice(4, 8).includes("shield") && kinds.slice(4, 8).includes("bomber"));
+  assert.ok(kinds.slice(8).includes("sniper") && !kinds.slice(0, 8).includes("sniper"));
+  assert.deepEqual(roster([8], 3).filter((kind) => kind === "shield").length, 1);
+  assert.ok(shielded(0, { x: 0, z: 0 }, { x: 0, z: 5 }));
+  assert.ok(!shielded(0, { x: 0, z: 0 }, { x: 5, z: 0 }));
+  assert.ok(!shielded(0, { x: 0, z: 0 }, { x: 0, z: -5 }));
+});
+
+test("stars reward health and speed, and the loot follows", async () => {
+  const { missionStars, withStarBonus, spaceRoster } = await import("../src/mission/missions.ts");
+  assert.equal(missionStars(false, 1, 1, 60), 0);
+  assert.equal(missionStars(true, 0.2, 90, 60), 1);
+  assert.equal(missionStars(true, 0.9, 30, 60), 3);
+  assert.deepEqual(withStarBonus({ minerals: 100, energy: 50, tools: 10 }, 3), { minerals: 120, energy: 60, tools: 12 });
+  const raiders = spaceRoster([3, 3, 3]);
+  assert.ok(raiders.slice(0, 3).every((kind) => kind === "fighter"));
+  assert.ok(raiders.slice(3, 6).includes("bomber") && raiders.slice(3, 6).includes("interceptor"));
+});
+
+test("a weapon stays locked until its level, and the shotgun only reaches ahead", async () => {
+  const { PRIMARIES, usable, inSpread } = await import("../src/mission/weapons.ts");
+  assert.equal(usable("marksman", PRIMARIES, 1, "rifle"), "rifle");
+  assert.equal(usable("marksman", PRIMARIES, 3, "rifle"), "marksman");
+  assert.ok(inSpread({ x: 0, z: 0 }, 0, { x: 1, z: 6 }));
+  assert.ok(!inSpread({ x: 0, z: 0 }, 0, { x: 0, z: -6 }));
+  assert.ok(!inSpread({ x: 0, z: 0 }, 0, { x: 0, z: 20 }));
+});

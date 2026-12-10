@@ -57,7 +57,7 @@ export const MAX_ZOOM = 2.4;
 export const DRAG_THRESHOLD_PX = 4;
 export const JOURNAL_MAX_ENTRIES = 50;
 
-const ASSET_BASE = "/assets";
+const ASSET_BASE = "assets";
 const SPACE = `${ASSET_BASE}/simple-space/PNG/Default`;
 export const PLANET_ICON = `${ASSET_BASE}/planets/planet00.png`;
 export const COLONIST_ICON = `${SPACE}/ship_A.png`;

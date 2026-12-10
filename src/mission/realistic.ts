@@ -18,7 +18,7 @@ import { loadModel } from "./loading";
 import "@babylonjs/core/Engines/Extensions/engine.rawTexture";
 import type { Prop } from "./missions";
 
-const ROOT = "/assets/realistic/";
+const ROOT = "assets/realistic/";
 
 interface Stage {
   ground: Mesh;

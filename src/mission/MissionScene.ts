@@ -1,3 +1,4 @@
+import type { LinesMesh } from "@babylonjs/core/Meshes/linesMesh";
 import { Engine } from "@babylonjs/core/Engines/engine";
 import { UniversalCamera } from "@babylonjs/core/Cameras/universalCamera";
 import { GlowLayer } from "@babylonjs/core/Layers/glowLayer";
@@ -39,14 +40,19 @@ import { applyRealism } from "./realistic";
 import { createWardrobe, SUITS } from "./astronaut";
 import { createExplosions } from "./effects";
 import { createPauseMenu } from "./pauseMenu";
+import { createBonuses } from "./bonus";
+import { createArsenal, savedLoadout } from "./arsenal";
+import { Recap, recapLines } from "./recap";
+import { GRENADE_RADIUS, GRENADE_RANGE, inSpread, PRIMARIES, SECONDARIES, shotgunDamage } from "./weapons";
+import { createWind } from "../core/AudioManager";
 import { attachBlade, IMPACT_MS, SWING_MS } from "./blade";
 import { isLowQuality, mouseSensitivity } from "../core/settings";
-import { aimAssist, commanderStats, isCovered, MissionContext, MissionResult, planMission, pushOut, guardPost, isRanged, waveSizes } from "./missions";
+import { aimAssist, commanderStats, isCovered, MissionContext, MissionResult, planMission, pushOut, guardPost, roster, shielded, missionStars, parSeconds, withStarBonus, waveBonuses, waveSizes, HEAL_AMOUNT, BonusKind, FoeKind } from "./missions";
 
 interface Enemy {
   mesh: Mesh;
   body: Character;
-  kind: "melee" | "ranged" | "boss";
+  kind: FoeKind | "boss";
   size: number;
   nextShotMs: number;
   health: number;
@@ -54,6 +60,8 @@ interface Enemy {
   lastAttackTimeMs: number;
   /** Came as a reinforcement, so goes for the player from anywhere. */
   alerted: boolean;
+  /** Time into a sniper's aim or a bomber's fuse; negative while idle. */
+  chargeMs: number;
   healthBar: Rectangle;
   healthFill: Rectangle;
 }
@@ -63,7 +71,6 @@ const ENEMY_MOVE_SPEED = 2.5; // units/sec
 const ENEMY_CHASE_RADIUS = 15;
 const ENEMY_ATTACK_RADIUS = 2.5;
 const ENEMY_ATTACK_DAMAGE = 8;
-const ENEMY_ATTACK_INTERVAL_MS = 1000;
 /** Between two blade swings, leaving time to strike back. */
 const SWING_INTERVAL_MS = 1400;
 /** How long to stand by an object to take it. */
@@ -72,12 +79,27 @@ const PICKUP_MS = 3000;
 const GUARD_RADIUS = 11;
 /** An evacuation sends its waves on the clock, cleared or not. */
 const SURVIVE_WAVE_MS = 15000;
-const SHOT_DAMAGE = 15;
+const BOSS_REACH = 3.8;
+/** The champion raises its blade slowly enough to be read. */
+const BOSS_SWING_RATE = 0.6;
+const BOSS_DEATH_MS = 3000;
+const BOMBER_SPEED = 4.2;
+const BOMBER_TRIGGER = 2.2;
+const BOMBER_FUSE_MS = 800;
+const BLAST_RADIUS = 3.5;
+const BLAST_DAMAGE = 22;
+const SNIPER_RANGE = 30;
+const SNIPER_DISTANCE = 18;
+const SNIPER_AIM_MS = 1400;
+/** The aim stops following this long before the shot: the moment to step aside. */
+const SNIPER_LOCK_MS = 450;
+const SNIPER_REST_MS = 2800;
+const SNIPER_DAMAGE = 24;
+/** What a shield lets through. */
+const SHIELD_LEAK = 0.15;
 const SHOT_RANGE = 100;
-const PLASMA_DAMAGE = 35;
 const PLASMA_SPLASH_DAMAGE = 20;
 const PLASMA_SPLASH_RADIUS = 4;
-const PLASMA_COOLDOWN_MS = 1600;
 const WALKER_RADIUS = 0.45;
 const MOUSE_SENSITIVITY = 0.0025;
 const TOUCH_SENSITIVITY = 0.006;
@@ -95,7 +117,7 @@ const BOSS_CHARGE_MS = 700;
 const BOSS_CHARGE_SPEED = 13;
 const BOSS_BLINK_EVERY_MS = 5000;
 const BOSS_BLINK_DISTANCE = 11;
-const BOSS_ATTACK_DAMAGE = 16;
+const BOSS_ATTACK_DAMAGE = 30;
 const PROJECTILE_SPEED = 11; // slow enough to step aside
 const PROJECTILE_DAMAGE = 9;
 const PROJECTILE_HIT_RADIUS = 0.75;
@@ -110,7 +132,7 @@ const SHAKE_MS = 280;
 const FALL_SECONDS = 0.45;
 const CORPSE_SECONDS = 1.8;
 
-const SPACE_KIT_ROOT = "/assets/space-kit/";
+const SPACE_KIT_ROOT = "assets/space-kit/";
 
 export function createMissionScene(
   engine: Engine,
@@ -299,6 +321,18 @@ export function createMissionScene(
   const meleeLook = createLook(scene, "melee", new Color3(0.45, 0.08, 0.08), new Color3(1.0, 0.25, 0.05));
   const rangedLook = createLook(scene, "ranged", new Color3(0.3, 0.1, 0.45), new Color3(0.85, 0.3, 1.0));
   const bossLook = createLook(scene, "boss", new Color3(0.22, 0.18, 0.16), new Color3(1.0, 0.75, 0.1));
+  const looks = {
+    melee: meleeLook,
+    ranged: rangedLook,
+    boss: bossLook,
+    shield: createLook(scene, "shield", new Color3(0.1, 0.2, 0.55), new Color3(0.2, 0.5, 1)),
+    bomber: createLook(scene, "bomber", new Color3(0.6, 0.3, 0.05), new Color3(1, 0.6, 0)),
+    sniper: createLook(scene, "sniper", new Color3(0.08, 0.35, 0.18), new Color3(0.2, 1, 0.45)),
+  };
+  const shieldMaterial = new StandardMaterial("enemyShield", scene);
+  shieldMaterial.emissiveColor = new Color3(0.15, 0.45, 0.9);
+  shieldMaterial.disableLighting = true;
+  shieldMaterial.alpha = 0.4;
 
   const enemyStartPositions: Array<[number, number]> = [
     [10, 0],
@@ -313,23 +347,38 @@ export function createMissionScene(
   ];
   const ui = AdvancedDynamicTexture.CreateFullscreenUI("MissionHUD", true, scene);
   fitToScreen(ui, scene);
-  const kinds: Enemy["kind"][] = Array.from({ length: plan.enemyCount }, (_, i) => (isRanged(i, plan.rangedCount, plan.enemyCount) ? "ranged" : "melee"));
   const sizes = waveSizes(plan.enemyCount, plan.waves);
+  const kinds = roster(sizes, plan.rangedCount);
   const pickupSpots: Array<[number, number]> = [[0, 9], [-11, -3], [11, -9], [-4, 15]];
   /** Where reinforcements come in from. */
   const entries: Array<[number, number]> = [[0, 24], [24, 0], [0, -24], [-24, 0], [17, 17], [-17, 17], [17, -17], [-17, -17]];
   function spawnEnemy(kind: Enemy["kind"], i: number, x: number, z: number): Enemy {
     const size = kind === "boss" ? (plan.boss?.size ?? 1) : 1;
-    const look = kind === "boss" ? bossLook : kind === "ranged" ? rangedLook : meleeLook;
-    const body = createCharacter(scene, `enemy${i}`, look, kind !== "melee");
-    dress?.(body, SUITS[kind], kind !== "melee");
+    const look = looks[kind];
+    const armed = kind === "ranged" || kind === "sniper";
+    const body = createCharacter(scene, `enemy${i}`, look, armed);
+    dress?.(body, SUITS[kind], armed);
     // After dressing, which hides the simple figure it finds.
-    if (kind === "melee") attachBlade(scene, body);
+    if (kind === "melee" || kind === "shield" || kind === "boss") attachBlade(scene, body, kind === "boss" ? 1.6 : 1);
     const mesh = body.hitbox;
+    if (kind === "shield") {
+      const plate = MeshBuilder.CreateBox(`enemy${i}-shield`, { width: 1.25, height: 1.5, depth: 0.08 }, scene);
+      plate.position.set(-0.1, 0.05, 0.62);
+      plate.material = shieldMaterial;
+      plate.parent = mesh;
+      plate.isPickable = false;
+    }
+    if (kind === "bomber") {
+      const charge = MeshBuilder.CreateSphere(`enemy${i}-charge`, { diameter: 0.55, segments: 8 }, scene);
+      charge.position.set(0, 0.35, -0.45);
+      charge.material = looks.bomber.glow;
+      charge.parent = mesh;
+      charge.isPickable = false;
+    }
     mesh.scaling.setAll(size);
     mesh.position.set(x, size, z);
     shadowGenerator.addShadowCaster(mesh, true);
-    const health = kind === "boss" ? plan.bossHealth : plan.enemyHealth;
+    const health = kind === "boss" ? plan.bossHealth : kind === "bomber" ? Math.round(plan.enemyHealth / 2) : plan.enemyHealth;
 
     const healthBar = new Rectangle(`enemyBar${i}`);
     healthBar.widthInPixels = kind === "boss" ? 110 : 52;
@@ -349,7 +398,7 @@ export function createMissionScene(
     healthFill.horizontalAlignment = Control.HORIZONTAL_ALIGNMENT_LEFT;
     healthBar.addControl(healthFill);
 
-    return { mesh, body, kind, size, alerted: false, nextShotMs: 1200 + (i % 6) * 350, health, maxHealth: health, lastAttackTimeMs: 0, healthBar, healthFill };
+    return { mesh, body, kind, size, chargeMs: -1, alerted: false, nextShotMs: 1200 + (i % 6) * 350, health, maxHealth: health, lastAttackTimeMs: 0, healthBar, healthFill };
   }
   // The first wave: guards at their posts around the objects, or spread over the field.
   const enemies = kinds.slice(0, sizes[0]).map((kind, i) => {
@@ -362,6 +411,26 @@ export function createMissionScene(
   // A champion comes with the last wave.
   if (plan.boss && plan.waves === 1) enemies.push(spawnEnemy("boss", enemies.length, 0, 18));
   let bossMoveMs = 0;
+  let bossDeathMs = 0;
+  let shieldExplained = false;
+  const bonuses = createBonuses(scene, ui);
+  const aims = new Map<Enemy, { to: Vector3; line: LinesMesh }>();
+  const bossRing = MeshBuilder.CreateTorus("bossReach", { diameter: BOSS_REACH * 2, thickness: 0.12, tessellation: 48 }, scene);
+  const ringMaterial = new StandardMaterial("bossReachMaterial", scene);
+  ringMaterial.emissiveColor = new Color3(1, 0.2, 0.1);
+  ringMaterial.disableLighting = true;
+  bossRing.material = ringMaterial;
+  bossRing.isPickable = false;
+  bossRing.setEnabled(false);
+  const boostCard = createCard("boostCard", 300, 28, 14);
+  boostCard.verticalAlignment = Control.VERTICAL_ALIGNMENT_BOTTOM;
+  boostCard.topInPixels = -94;
+  boostCard.isVisible = false;
+  ui.addControl(boostCard);
+  const boostText = new TextBlock("boostText", "");
+  boostText.fontSize = 13;
+  boostText.color = THEME.gain;
+  boostCard.addControl(boostText);
   let reinforced = false;
   let bossAnnounced = false;
 
@@ -473,8 +542,15 @@ export function createMissionScene(
   let dashCooldownMs = 0;
   let shakeMs = 0;
   const effects = createExplosions(scene);
-  let weapon: "rifle" | "plasma" = "rifle";
-  let plasmaCooldownMs = 0;
+  const loadout = savedLoadout(level);
+  let slot: "primary" | "secondary" = "primary";
+  const cooldowns = { primary: 0, secondary: 0 };
+  /** Grenades in the air. */
+  const grenades: Array<{ mesh: Mesh; from: Vector3; to: Vector3; ageMs: number }> = [];
+  let kills = 0;
+  let damageTaken = 0;
+  let stepMs = 0;
+  const wind = createWind();
   const dashDirection = Vector3.Zero();
   const projectiles: Array<{ mesh: Mesh; velocity: Vector3; ttlMs: number }> = [];
 
@@ -495,6 +571,7 @@ export function createMissionScene(
   function damagePlayer(amount: number) {
     if (dashSafeMs > 0) return;
     playerHealth -= amount * (context.damageFactor ?? 1);
+    damageTaken += amount * (context.damageFactor ?? 1);
     playSfx("hurt");
     shakeMs = SHAKE_MS;
   }
@@ -510,6 +587,8 @@ export function createMissionScene(
     if (missionEnded) return;
     paused = false;
     menu.close();
+    arsenal?.close();
+    arsenal = null;
     centerMsg.isVisible = false;
   }
   const menu = createPauseMenu({
@@ -522,8 +601,16 @@ export function createMissionScene(
       endMission(false);
     },
   });
+  let arsenal: { close(): void } | null = createArsenal(loadout, level, `${plan.briefing}\n${plan.boss ? `${plan.boss.name} : ${plan.boss.hint}\n` : ""}${controlsHelp}`, () => {
+    if (!touch) lockPointer();
+    resume();
+    if (plan.boss && !bossAnnounced) playSfx("bossIntro");
+    bossAnnounced = true;
+  });
+  // The arsenal carries the briefing until the mission starts.
+  centerMsg.isVisible = false;
 
-  function showEndScreen(result: MissionResult) {
+  function showEndScreen(result: MissionResult, recap: Recap) {
     const backdrop = new Rectangle("endBackdrop");
     backdrop.thickness = 0;
     backdrop.background = "rgba(0,0,0,0.72)";
@@ -542,6 +629,7 @@ export function createMissionScene(
       stack.addControl(line);
     };
     addLine(result.success ? "MISSION RÉUSSIE" : "MISSION ÉCHOUÉE", result.success ? "#4ae2a0" : "#e24a4a", 34);
+    for (const [text, color, size] of recapLines(recap)) addLine(text, color, size);
     const { minerals, energy, tools } = result.reward;
     addLine(
       result.success ? `Butin : +${minerals} minerais · +${energy} énergie · +${tools} outils` : "Aucun butin cette fois.",
@@ -567,7 +655,12 @@ export function createMissionScene(
     centerMsg.isVisible = false;
     if (document.pointerLockElement === canvas) document.exitPointerLock();
     playSfx(success ? "victory" : "defeat");
-    showEndScreen({ success, reward: success ? plan.reward : { minerals: 0, energy: 0, tools: 0 } });
+    const seconds = survivedMs / 1000;
+    const stars = missionStars(success, Math.max(0, playerHealth) / commander.maxHealth, seconds, parSeconds(plan));
+    showEndScreen(
+      { success, reward: success ? withStarBonus(plan.reward, stars) : { minerals: 0, energy: 0, tools: 0 } },
+      { stars, seconds, kills, damage: damageTaken }
+    );
   }
 
   function dash() {
@@ -578,14 +671,14 @@ export function createMissionScene(
     dashDirection.setAll(0); // filled from the movement input on the next frame
     playSfx("click");
   }
-  const switchWeapon = () => (weapon = weapon === "rifle" ? "plasma" : "rifle");
+  const switchWeapon = () => (slot = slot === "primary" ? "secondary" : "primary");
 
   const onKeyDown = (e: KeyboardEvent) => {
     keys[e.code] = true;
     if (e.key === "Escape") pause();
     if (e.code === "KeyE") switchWeapon();
-    if (e.code === "Digit1") weapon = "rifle";
-    if (e.code === "Digit2") weapon = "plasma";
+    if (e.code === "Digit1") slot = "primary";
+    if (e.code === "Digit2") slot = "secondary";
     if (e.code === "Space") {
       e.preventDefault();
       dash();
@@ -689,9 +782,16 @@ export function createMissionScene(
     at.z = free.z;
   }
 
-  function hurt(enemy: Enemy, amount: number) {
+  function hurt(enemy: Enemy, amount: number, piercing = false) {
     if (enemy.health <= 0) return;
-    enemy.health -= amount * commander.damageFactor;
+    // A shield takes most of a rifle shot from the front; the plasma goes round it.
+    if (enemy.kind === "shield" && !piercing && shielded(enemy.mesh.rotation.y, enemy.mesh.position, player.position)) {
+      amount *= SHIELD_LEAK;
+      if (!shieldExplained) showBanner("Bouclier : contournez-le ou utilisez le plasma.");
+      shieldExplained = true;
+    }
+    enemy.health -= amount * commander.damageFactor * bonuses.damageFactor();
+    if (enemy.health <= 0) kills += 1;
     playSfx(enemy.health <= 0 ? "enemyDown" : "hit");
     enemy.healthFill.width = Math.max(0, enemy.health / enemy.maxHealth);
     // Where the shot lands, and the jolt it gives.
@@ -704,7 +804,10 @@ export function createMissionScene(
     enemy.mesh.position.x = pushed.x;
     enemy.mesh.position.z = pushed.z;
     if (enemy.health <= 0) {
+      clearAim(enemy);
+      if (enemy.kind === "bomber") return explode(enemy);
       enemy.healthBar.dispose();
+      if (enemy.kind === "boss") championFalls(enemy);
       fall(enemy, away);
     } else {
       enemy.mesh.scaling.setAll(enemy.size * 1.15); // eased back in the main loop as a hit flinch
@@ -717,16 +820,18 @@ export function createMissionScene(
     body.animate(0, false);
     mesh.isPickable = false;
     mesh.scaling.setAll(size);
-    for (const child of mesh.getChildMeshes()) if (child.name.endsWith("-ring")) child.setEnabled(false);
+    for (const child of mesh.getChildMeshes()) if (child.name.endsWith("-ring") || child.name.endsWith("-shield")) child.setEnabled(false);
+    const lasts = enemy.kind === "boss" ? BOSS_DEATH_MS / 1000 : CORPSE_SECONDS;
+    const falls = enemy.kind === "boss" ? FALL_SECONDS * 3 : FALL_SECONDS;
     // Facing the shooter, so that backwards is away from them.
     mesh.rotation.y = Math.atan2(-away.x, -away.z);
     let age = 0;
     const observer = scene.onBeforeRenderObservable.add(() => {
       age += scene.getEngine().getDeltaTime() / 1000;
-      const tipped = Math.min(1, age / FALL_SECONDS) ** 2;
+      const tipped = Math.min(1, age / falls) ** 2;
       mesh.rotation.x = (-Math.PI / 2) * tipped;
-      mesh.position.y = size * (1 - 0.75 * tipped) - Math.max(0, age - CORPSE_SECONDS + 0.5) * 1.2 * size;
-      if (age < CORPSE_SECONDS) return;
+      mesh.position.y = size * (1 - 0.75 * tipped) - Math.max(0, age - lasts + 0.5) * 1.2 * size;
+      if (age < lasts) return;
       scene.onBeforeRenderObservable.remove(observer);
       mesh.dispose();
     });
@@ -747,12 +852,58 @@ export function createMissionScene(
   let blast: Mesh | null = null;
   let blastMs = 0;
 
+  function throwGrenade() {
+    const from = player.position.add(new Vector3(0, 0.8, 0));
+    // As far as the enemy in the sights, or else a medium throw.
+    const ahead = enemies
+      .filter((en) => en.health > 0)
+      .map((en) => ({ en, d: Math.hypot(en.mesh.position.x - player.position.x, en.mesh.position.z - player.position.z) }))
+      .filter(({ en, d }) => d <= GRENADE_RANGE && Math.cos(Math.atan2(en.mesh.position.x - player.position.x, en.mesh.position.z - player.position.z) - yaw) > 0.94)
+      .sort((a, b) => a.d - b.d)[0];
+    const reach = ahead?.d ?? 12;
+    const to = new Vector3(player.position.x + Math.sin(yaw) * reach, 0.3, player.position.z + Math.cos(yaw) * reach);
+    const mesh = MeshBuilder.CreateSphere("grenade", { diameter: 0.35, segments: 8 }, scene);
+    mesh.material = plasmaBolt;
+    mesh.isPickable = false;
+    mesh.position.copyFrom(from);
+    grenades.push({ mesh, from, to, ageMs: 0 });
+  }
+
+  function burst(at: Vector3) {
+    effects.hit(at, 1.4, 10);
+    playSfx("explosion");
+    for (const other of enemies) {
+      if (other.health > 0 && Math.hypot(other.mesh.position.x - at.x, other.mesh.position.z - at.z) <= GRENADE_RADIUS * commander.splashFactor) {
+        hurt(other, SECONDARIES.grenade.damage, true);
+      }
+    }
+  }
+
   function fireShot() {
-    const plasma = weapon === "plasma";
-    if (plasma && plasmaCooldownMs > 0) return;
+    if (cooldowns[slot] > 0) return;
+    const chosen = slot === "primary" ? PRIMARIES[loadout.primary] : SECONDARIES[loadout.secondary];
+    cooldowns[slot] = chosen.cooldownMs;
+    if (slot === "secondary" && loadout.secondary === "grenade") {
+      playerBody.fire?.();
+      playSfx("click");
+      return throwGrenade();
+    }
+    const plasma = slot === "secondary";
+    const heavy = plasma || loadout.primary === "marksman";
     const ray = camera.getForwardRay(SHOT_RANGE);
     const pick = scene.pickWithRay(ray, (mesh) => enemies.some((en) => en.mesh === mesh));
     const exposed = enemies.filter((en) => en.health > 0 && !isCovered(player.position, en.mesh.position, props));
+    if (!plasma && loadout.primary === "shotgun") {
+      playerBody.fire?.();
+      playSfx("plasma");
+      effects.hit(player.position.add(new Vector3(Math.sin(yaw) * 1.5, 0.5, Math.cos(yaw) * 1.5)), 0.5, 14);
+      for (const en of exposed) {
+        if (inSpread(player.position, yaw, en.mesh.position)) {
+          hurt(en, shotgunDamage(Math.hypot(en.mesh.position.x - player.position.x, en.mesh.position.z - player.position.z)));
+        }
+      }
+      return;
+    }
     let target = exposed.find((en) => en.mesh === pick?.pickedMesh);
     let impact = pick?.pickedPoint ?? ray.origin.add(ray.direction.scale(30));
     if (!target) {
@@ -769,7 +920,7 @@ export function createMissionScene(
     const from = playerBody.muzzle?.();
     if (from) {
       // With a modelled blaster the shot is a bolt of light leaving its muzzle.
-      tracer = MeshBuilder.CreateTube("tracer", { path: [from, impact], radius: plasma ? 0.07 : 0.035, tessellation: 6 }, scene);
+      tracer = MeshBuilder.CreateTube("tracer", { path: [from, impact], radius: heavy ? 0.07 : 0.035, tessellation: 6 }, scene);
       tracer.material = plasma ? plasmaBolt : rifleBolt;
     } else {
       const line = MeshBuilder.CreateLines("tracer", { points: [player.position.add(new Vector3(0, 0.6, 0)), impact] }, scene);
@@ -781,10 +932,9 @@ export function createMissionScene(
     playSfx(plasma ? "plasma" : "shot");
 
     if (!plasma) {
-      if (target) hurt(target, SHOT_DAMAGE);
+      if (target) hurt(target, PRIMARIES[loadout.primary].damage, loadout.primary === "marksman");
       return;
     }
-    plasmaCooldownMs = PLASMA_COOLDOWN_MS;
     blast?.dispose();
     blast = MeshBuilder.CreateSphere("blast", { diameter: PLASMA_SPLASH_RADIUS * commander.splashFactor * 2, segments: 10 }, scene);
     blast.position.copyFrom(impact);
@@ -792,10 +942,10 @@ export function createMissionScene(
     blast.isPickable = false;
     blastMs = 130;
     const centre = impact.clone();
-    if (target) hurt(target, PLASMA_DAMAGE);
+    if (target) hurt(target, SECONDARIES.plasma.damage, true);
     for (const other of enemies) {
       if (other !== target && other.health > 0 && Vector3.Distance(other.mesh.position, centre) <= PLASMA_SPLASH_RADIUS * commander.splashFactor) {
-        hurt(other, PLASMA_SPLASH_DAMAGE);
+        hurt(other, PLASMA_SPLASH_DAMAGE, true);
       }
     }
   }
@@ -854,10 +1004,101 @@ export function createMissionScene(
       playSfx("bossIntro");
     } else playSfx("raidWarning");
     showBanner("Des renforts arrivent !");
+    waveBonuses(wave).forEach((kind, n) => dropBonus(kind, n ? 3.5 : -3.5));
+  }
+
+  /** Leaves a pickup a few steps ahead of the player, clear of the props. */
+  function dropBonus(kind: BonusKind, aside: number) {
+    const x = player.position.x + Math.sin(yaw) * 5 + Math.cos(yaw) * aside;
+    const z = player.position.z + Math.cos(yaw) * 5 - Math.sin(yaw) * aside;
+    const free = pushOut(Scalar.Clamp(x, -20, 20), Scalar.Clamp(z, -20, 20), 1, props);
+    bonuses.spawn(kind, new Vector3(free.x, 0.9, free.z), 0.35);
+  }
+
+  /** A bomber goes off, for whoever stands close: the player and its own side. */
+  function explode(bomber: Enemy) {
+    const at = bomber.mesh.position.clone();
+    // Counted here when it goes off by itself; a shot one was already counted.
+    if (bomber.health > 0) kills += 1;
+    bomber.health = 0;
+    bomber.healthBar.dispose();
+    bomber.mesh.dispose();
+    effects.destroy(at, meleeLook.armor);
+    playSfx("explosion");
+    if (Math.hypot(at.x - player.position.x, at.z - player.position.z) <= BLAST_RADIUS) damagePlayer(BLAST_DAMAGE);
+    for (const other of enemies) {
+      if (other.health > 0 && Vector3.Distance(other.mesh.position, at) <= BLAST_RADIUS) hurt(other, 40, true);
+    }
+  }
+
+  /** The champion's end: it takes its time, and the mission waits for it. */
+  function championFalls(champion: Enemy) {
+    bossDeathMs = BOSS_DEATH_MS;
+    bossRing.setEnabled(false);
+    for (const shot of projectiles.splice(0)) shot.mesh.dispose();
+    showBanner(`${plan.boss!.name} est vaincu !`);
+    const at = champion.mesh.position.clone();
+    for (let n = 0; n < 5; n++) {
+      window.setTimeout(() => {
+        if (scene.isDisposed) return;
+        const spot = at.add(new Vector3(Math.sin(n * 2.4) * 1.2, 0.3 + (n % 3) * 0.6, Math.cos(n * 2.4) * 1.2));
+        effects.hit(spot, 1.2, 8);
+        shakeMs = SHAKE_MS;
+        playSfx(n === 4 ? "explosion" : "enemyDown");
+        if (n === 4) effects.destroy(at, bossLook.armor);
+      }, n * 450);
+    }
+  }
+
+  /** How far the player stands from a sniper's line of fire. */
+  const offLine = (from: Vector3, to: Vector3) => {
+    const dx = to.x - from.x;
+    const dz = to.z - from.z;
+    const t = Math.max(0, ((player.position.x - from.x) * dx + (player.position.z - from.z) * dz) / (dx * dx + dz * dz || 1));
+    return Math.hypot(from.x + dx * t - player.position.x, from.z + dz * t - player.position.z);
+  };
+
+  /** A sniper aims with a visible line, holds still on a point, then fires along it. */
+  function snipe(enemy: Enemy, covered: boolean, distance: number, dtMs: number) {
+    let aim = aims.get(enemy);
+    if (enemy.chargeMs < 0) {
+      if (covered || distance > SNIPER_RANGE || (enemy.nextShotMs -= dtMs) > 0) return;
+      enemy.chargeMs = 0;
+      playSfx("sniper");
+    }
+    enemy.chargeMs += dtMs;
+    const from = enemy.mesh.position.add(new Vector3(0, 0.4, 0));
+    if (!aim) {
+      aim = { to: player.position.clone(), line: MeshBuilder.CreateLines("aim", { points: [from, player.position], updatable: true }, scene) };
+      aim.line.color = new Color3(0.2, 1, 0.4);
+      aim.line.isPickable = false;
+      aims.set(enemy, aim);
+    }
+    const locked = enemy.chargeMs >= SNIPER_AIM_MS - SNIPER_LOCK_MS;
+    if (!locked) aim.to.copyFrom(player.position);
+    else aim.line.color.set(1, 0.2, 0.15);
+    // Drawn past the point aimed at, so stepping back doesn't help.
+    const end = from.add(aim.to.subtract(from).scale(1.6));
+    MeshBuilder.CreateLines("aim", { points: [from, end], instance: aim.line });
+    if (enemy.chargeMs < SNIPER_AIM_MS) return;
+    enemy.body.fire?.();
+    playSfx("plasma");
+    if (!covered && offLine(from, aim.to) < 0.9) damagePlayer(SNIPER_DAMAGE);
+    clearAim(enemy);
+    enemy.nextShotMs = SNIPER_REST_MS;
+  }
+
+  function clearAim(enemy: Enemy) {
+    aims.get(enemy)?.line.dispose();
+    aims.delete(enemy);
+    enemy.chargeMs = -1;
   }
 
   // ---- Main loop ----
+
+  // ---- Main loop ----
   scene.onBeforeRenderObservable.add(() => {
+    wind.set(paused || missionEnded ? 0 : 1);
     if (missionEnded) return;
     const dtMs = scene.getEngine().getDeltaTime();
     const dt = dtMs / 1000;
@@ -887,7 +1128,23 @@ export function createMissionScene(
     if (!paused) {
       playerHealth = Math.min(commander.maxHealth, playerHealth + commander.regenPerSecond * dt);
       dashCooldownMs -= dtMs;
-      plasmaCooldownMs -= dtMs;
+      cooldowns.primary -= dtMs;
+      cooldowns.secondary -= dtMs;
+      for (let i = grenades.length - 1; i >= 0; i--) {
+        const grenade = grenades[i];
+        grenade.ageMs += dtMs;
+        const t = Math.min(1, grenade.ageMs / 700);
+        Vector3.LerpToRef(grenade.from, grenade.to, t, grenade.mesh.position);
+        grenade.mesh.position.y += Math.sin(t * Math.PI) * 3;
+        if (t < 1) continue;
+        grenade.mesh.dispose();
+        grenades.splice(i, 1);
+        burst(grenade.to);
+      }
+      if (walking && (stepMs -= dtMs) <= 0) {
+        stepMs = 320;
+        playSfx("step");
+      }
       if (blast && (blastMs -= dtMs) <= 0) {
         blast.dispose();
         blast = null;
@@ -899,7 +1156,7 @@ export function createMissionScene(
         player.position.addInPlace(dashDirection.scale(DASH_SPEED * (Math.min(dtMs, dashMs) / 1000)));
         dashMs -= dtMs;
       } else if (walking) {
-        player.position.addInPlace(move.scale(PLAYER_MOVE_SPEED * dt));
+        player.position.addInPlace(move.scale(PLAYER_MOVE_SPEED * bonuses.speedFactor() * dt));
       }
       const free = pushOut(player.position.x, player.position.z, WALKER_RADIUS, props);
       player.position.x = Scalar.Clamp(free.x, -ARENA_HALF_SIZE, ARENA_HALF_SIZE);
@@ -932,41 +1189,71 @@ export function createMissionScene(
       dir.normalize();
       const awake =
         plan.objective === "survive" || enemy.alerted || enemy.kind === "boss" || dist <= (plan.collectCount > 0 ? GUARD_RADIUS : ENEMY_CHASE_RADIUS);
-      const stopAt = enemy.kind === "ranged" ? RANGED_DISTANCE : ENEMY_ATTACK_RADIUS;
+      const stopAt =
+        enemy.kind === "ranged" ? RANGED_DISTANCE : enemy.kind === "sniper" ? SNIPER_DISTANCE : enemy.kind === "bomber" ? BOMBER_TRIGGER * 0.7 : ENEMY_ATTACK_RADIUS;
       const covered = isCovered(enemy.mesh.position, player.position, props);
       // A shooter behind a rock keeps moving until it has a line of fire.
       const swinging = (enemy.body.swingMs ?? -1) >= 0;
-      const walkingEnemy = !swinging && awake && (dist > stopAt || (covered && dist > ENEMY_ATTACK_RADIUS));
+      // A sniper holds still while it aims.
+      const aiming = enemy.kind === "sniper" && enemy.chargeMs >= 0;
+      const walkingEnemy = !swinging && !aiming && awake && (dist > stopAt || (covered && dist > ENEMY_ATTACK_RADIUS));
       if (walkingEnemy) {
-        const speed = enemy.kind === "boss" ? ENEMY_MOVE_SPEED * (plan.boss?.speedFactor ?? 1) : ENEMY_MOVE_SPEED;
+        const speed =
+          enemy.kind === "boss"
+            ? ENEMY_MOVE_SPEED * (plan.boss?.speedFactor ?? 1)
+            : enemy.kind === "bomber"
+              ? BOMBER_SPEED
+              : ENEMY_MOVE_SPEED * (enemy.kind === "shield" ? 0.8 : 1);
         enemy.mesh.position.addInPlace(dir.scale(speed * dt));
         const around = pushOut(enemy.mesh.position.x, enemy.mesh.position.z, WALKER_RADIUS * enemy.size, props, speed * dt * 0.5);
         enemy.mesh.position.x = around.x;
         enemy.mesh.position.z = around.z;
       }
-      if (enemy.kind === "boss") moveBoss(enemy, dir, dist, dtMs);
-      if (awake) enemy.mesh.rotation.y = Math.atan2(dir.x, dir.z);
+      if (enemy.kind === "boss" && !swinging) moveBoss(enemy, dir, dist, dtMs);
+      if (awake) {
+        const facing = Math.atan2(dir.x, dir.z);
+        const gap = facing - enemy.mesh.rotation.y;
+        const turn = Math.atan2(Math.sin(gap), Math.cos(gap));
+        // A shield bearer turns slowly enough to be got round.
+        enemy.mesh.rotation.y = enemy.kind === "shield" ? enemy.mesh.rotation.y + Scalar.Clamp(turn, -1.4 * dt, 1.4 * dt) : facing;
+      }
       enemy.body.animate(dt, walkingEnemy);
 
-      if (enemy.kind === "boss" && dist <= ENEMY_ATTACK_RADIUS && nowMs - enemy.lastAttackTimeMs >= ENEMY_ATTACK_INTERVAL_MS) {
-        enemy.lastAttackTimeMs = nowMs;
-        damagePlayer(BOSS_ATTACK_DAMAGE);
-      }
-      if (enemy.kind === "melee") {
+      const champion = enemy.kind === "boss";
+      if (enemy.kind === "melee" || enemy.kind === "shield" || champion) {
         const before = enemy.body.swingMs ?? -1;
+        const reach = champion ? BOSS_REACH : ENEMY_ATTACK_RADIUS;
         if (before >= 0) {
-          const now = before + dtMs;
+          const now = before + dtMs * (champion ? BOSS_SWING_RATE : 1);
           // Only lands on whoever did not step or dodge away.
-          if (before < IMPACT_MS && now >= IMPACT_MS && dist <= ENEMY_ATTACK_RADIUS + 0.4) damagePlayer(ENEMY_ATTACK_DAMAGE);
+          if (before < IMPACT_MS && now >= IMPACT_MS) {
+            if (champion) effects.hit(enemy.mesh.position.add(dir.scale(2)), 0.9, 7);
+            if (dist <= reach + 0.4) damagePlayer(champion ? BOSS_ATTACK_DAMAGE : ENEMY_ATTACK_DAMAGE);
+          }
           enemy.body.swingMs = now < SWING_MS ? now : -1;
-        } else if (dist <= ENEMY_ATTACK_RADIUS && nowMs - enemy.lastAttackTimeMs >= SWING_INTERVAL_MS) {
+        } else if (dist <= reach && nowMs - enemy.lastAttackTimeMs >= SWING_INTERVAL_MS * (champion ? 1.8 : 1)) {
           enemy.lastAttackTimeMs = nowMs;
           enemy.body.swingMs = 0;
         }
+        if (champion) {
+          // The ground shows how far the blow will reach.
+          const swing = enemy.body.swingMs ?? -1;
+          bossRing.setEnabled(swing >= 0 && swing < IMPACT_MS);
+          bossRing.position.set(enemy.mesh.position.x, 0.08, enemy.mesh.position.z);
+        }
       }
-      if (enemy.kind !== "melee" && awake && (enemy.nextShotMs -= dtMs) <= 0) {
-        enemy.nextShotMs = enemy.kind === "boss" ? (plan.boss?.shotIntervalMs ?? RANGED_SHOT_INTERVAL_MS) : RANGED_SHOT_INTERVAL_MS;
-        if (enemy.kind === "boss") plan.boss?.spread.forEach((offset) => fireProjectile(enemy, offset));
+      if (enemy.kind === "bomber") {
+        if (enemy.chargeMs < 0 && dist <= BOMBER_TRIGGER) enemy.chargeMs = 0;
+        if (enemy.chargeMs >= 0) {
+          enemy.chargeMs += dtMs;
+          enemy.mesh.scaling.setAll(1 + 0.25 * Math.abs(Math.sin(enemy.chargeMs / 60)));
+          if (enemy.chargeMs >= BOMBER_FUSE_MS) explode(enemy);
+        }
+      }
+      if (enemy.kind === "sniper") snipe(enemy, covered, dist, dtMs);
+      if ((enemy.kind === "ranged" || champion) && awake && (enemy.nextShotMs -= dtMs) <= 0) {
+        enemy.nextShotMs = champion ? (plan.boss?.shotIntervalMs ?? RANGED_SHOT_INTERVAL_MS) : RANGED_SHOT_INTERVAL_MS;
+        if (champion) plan.boss?.spread.forEach((offset) => fireProjectile(enemy, offset));
         else fireProjectile(enemy, 0);
       }
     }
@@ -1000,8 +1287,16 @@ export function createMissionScene(
         if (taken[i] >= PICKUP_MS) {
           crate.dispose();
           playSfx("claim");
+          // Without waves, each object taken leaves a repair behind.
+          if (plan.waves === 1) dropBonus("heal", 0);
         }
       });
+      for (const kind of bonuses.update(dtMs, player.position, 1.7)) {
+        if (kind === "heal") playerHealth = Math.min(commander.maxHealth, playerHealth + HEAL_AMOUNT);
+      }
+      bossDeathMs -= dtMs;
+      // Nothing can spoil the champion's end.
+      if (bossDeathMs > 0) dashSafeMs = Math.max(dashSafeMs, 100);
       waveAgeMs += dtMs;
       const standing = enemies.filter((en) => en.health > 0).length;
       const due = standing <= 1 || (plan.objective === "survive" && waveAgeMs >= SURVIVE_WAVE_MS);
@@ -1014,11 +1309,13 @@ export function createMissionScene(
     const dashReady = dashCooldownMs <= 0;
     dashText.text = dashReady ? "Esquive prête (Espace)" : "Esquive en recharge…";
     dashText.color = dashReady ? THEME.gain : THEME.muted;
-    weaponText.text =
-      weapon === "rifle"
-        ? touch ? "Fusil" : "Fusil · E pour le plasma"
-        : plasmaCooldownMs > 0 ? "Canon à plasma : recharge…" : touch ? "Canon à plasma prêt" : "Canon à plasma prêt · E : fusil";
-    weaponText.color = weapon === "plasma" && plasmaCooldownMs > 0 ? THEME.muted : THEME.text;
+    const held = slot === "primary" ? PRIMARIES[loadout.primary] : SECONDARIES[loadout.secondary];
+    const other = slot === "primary" ? SECONDARIES[loadout.secondary] : PRIMARIES[loadout.primary];
+    const loading = cooldowns[slot] > 0 && held.cooldownMs > 1000;
+    weaponText.text = loading ? `${held.name} : recharge…` : touch ? held.name : `${held.name} · E : ${other.name}`;
+    weaponText.color = loading ? THEME.muted : THEME.text;
+    boostText.text = bonuses.status();
+    boostCard.isVisible = boostText.text !== "";
     const aliveCount = enemies.filter((en) => en.health > 0).length;
     const collected = pickups.filter((c) => c.isDisposed()).length;
     const secondsLeft = Math.max(0, Math.ceil(plan.surviveSeconds - survivedMs / 1000));
@@ -1031,6 +1328,7 @@ export function createMissionScene(
           : `Évacuation dans ${secondsLeft} s`;
 
     if (playerHealth <= 0) endMission(false);
+    else if (bossDeathMs > 0) return;
     else if (
       (plan.objective === "eliminate" && aliveCount === 0 && wave === plan.waves - 1) ||
       (plan.objective === "collect" && collected === plan.collectCount) ||
@@ -1045,6 +1343,8 @@ export function createMissionScene(
     showAlert,
     dispose() {
       menu.close();
+      arsenal?.close();
+      wind.stop();
       window.clearTimeout(alertTimeout);
       window.removeEventListener("keydown", onKeyDown);
       window.removeEventListener("keyup", onKeyUp);

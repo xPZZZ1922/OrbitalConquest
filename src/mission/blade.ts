@@ -30,7 +30,7 @@ export function blend(pose: number, raised: Direction, rest: Direction, struck: 
   return [0, 1, 2].map((i) => rest[i] + (to[i] - rest[i]) * amount) as [number, number, number];
 }
 
-export function attachBlade(scene: Scene, character: Character) {
+export function attachBlade(scene: Scene, character: Character, length = 1) {
   const { hitbox } = character;
   const name = `blade-${hitbox.name}`;
   const blade = new TransformNode(name, scene);
@@ -42,7 +42,8 @@ export function attachBlade(scene: Scene, character: Character) {
   const grip = MeshBuilder.CreateCylinder(`${name}-grip`, { height: 0.26, diameter: 0.08 }, scene);
   grip.rotation.x = Math.PI / 2;
   const edge = MeshBuilder.CreateBox(`${name}-edge`, { width: 0.035, height: 0.11, depth: 0.95 }, scene);
-  edge.position.z = 0.6;
+  edge.position.z = 0.12 + 0.48 * length;
+  edge.scaling.set(length, length, length);
   for (const mesh of [grip, edge]) {
     mesh.parent = blade;
     mesh.isPickable = false;

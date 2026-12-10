@@ -232,6 +232,26 @@ export function createSettingsPanel(
   return { panel };
 }
 
+/** The space sorties on offer, each with what it pays. */
+export function showSortieChoice(
+  ui: AdvancedDynamicTexture,
+  sorties: Array<{ id: string; title: string; reward: string }>,
+  onChoose: (id: string) => void
+) {
+  const { backdrop, stack, addText } = createModal(ui, "sortieChoice", 440, 400, THEME.border);
+  addText("Choisissez votre sortie", "white", 20, 1);
+  for (const sortie of sorties) {
+    stack.addControl(
+      createButton(`sortie-${sortie.id}`, sortie.title, { width: 380, height: 34 }, () => {
+        backdrop.dispose();
+        onChoose(sortie.id);
+      })
+    );
+    addText(sortie.reward, THEME.muted, 12, 1);
+  }
+  stack.addControl(createButton("sortieCancel", "Annuler", { width: 160, height: 32 }, () => backdrop.dispose()));
+}
+
 function createModal(ui: AdvancedDynamicTexture, name: string, width: number, height: number, border: string) {
   const backdrop = new Rectangle(`${name}-backdrop`);
   backdrop.thickness = 0;

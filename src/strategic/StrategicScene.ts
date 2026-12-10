@@ -16,7 +16,7 @@ import { TextBlock } from "@babylonjs/gui/2D/controls/textBlock";
 
 import { playSfx } from "../core/AudioManager";
 import type { MissionContext, MissionResult } from "../mission/missions";
-import { SPACE_GOALS } from "../mission/spaceRules";
+import { SPACE_GOALS, SpaceGoal } from "../mission/spaceRules";
 import { createIncursionState, endIncursion, tickIncursion, type IncursionState } from "./incursions";
 import { advanceObjectives, OBJECTIVES } from "./objectives";
 import {
@@ -102,6 +102,7 @@ import {
   createButton,
   createSettingsPanel,
   showEndOfGame,
+  showSortieChoice,
 } from "./ui";
 import { createCard, iconSource, THEME } from "../core/hudTheme";
 import { createTechTreePanel, type TechEra, type TechRequirement } from "./techTreeView";
@@ -122,7 +123,7 @@ import { createRecordsPanel } from "./recordsView";
 import { CHAPTERS, currentChapter } from "./campaign";
 import { createCampaignPanel } from "./campaignView";
 import { createHelpPanel } from "./helpView";
-import { commanderLevel, missionXp, PERKS } from "../mission/missions";
+import { commanderLevel, missionXp, PERKS, planMission } from "../mission/missions";
 import { createBattleFx } from "./battleFx";
 import { createEnemy } from "./enemy";
 import { createFleet } from "./fleet";
@@ -1491,14 +1492,30 @@ export function createStrategicScene(engine: Engine, onLaunchMission: (context: 
     onResearch: () => tryAdvanceEra(),
     // Hands off to the on-foot phase; the reward is applied to the save when the mission ends.
     onSpaceMission: () => {
-      if (!isSpaceProgramUnlocked() || missionCooldownRemaining(missionReadyAt, pause.now()) > 0) return;
-      missionReadyAt = Date.now() + MISSION_COOLDOWN_MS;
-      startMission({
-        planetName: currentDevelopTarget.getName(),
-        specialization: currentDevelopTarget.specialization,
+      const ready = () => isSpaceProgramUnlocked() && missionCooldownRemaining(missionReadyAt, pause.now()) <= 0;
+      if (!ready()) return;
+      const planet = currentDevelopTarget;
+      const context = (goal: SpaceGoal): MissionContext => ({
+        planetName: planet.getName(),
+        specialization: planet.specialization,
         eraIndex: currentEraIndex,
         kind: "space",
-        goal: SPACE_GOALS[Math.floor(Math.random() * SPACE_GOALS.length)],
+        goal,
+      });
+      const titles: Record<SpaceGoal, string> = {
+        fighters: "Chasse aux pirates",
+        escort: "Escorte d'un cargo",
+        mothership: "Assaut du vaisseau-mère",
+        mining: "Extraction sous le feu",
+      };
+      const sorties = SPACE_GOALS.map((goal) => {
+        const { minerals, energy, tools } = planMission(context(goal)).reward;
+        return { id: goal, title: titles[goal], reward: `+${minerals} minerais · +${energy} énergie · +${tools} outils` };
+      });
+      showSortieChoice(ui, sorties, (goal) => {
+        if (!ready()) return;
+        missionReadyAt = Date.now() + MISSION_COOLDOWN_MS;
+        startMission(context(goal as SpaceGoal));
       });
     },
     onMission: () => {

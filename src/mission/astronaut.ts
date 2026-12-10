@@ -16,8 +16,8 @@ import "@babylonjs/core/Animations/animatable";
 import "@babylonjs/core/Engines/Extensions/engine.rawTexture";
 import type { Character } from "./characters";
 
-const FILE = "/assets/realistic/astronaut/astronaut.glb";
-const BLASTER = "/assets/realistic/blaster/blaster.glb";
+const FILE = "assets/realistic/astronaut/astronaut.glb";
+const BLASTER = "assets/realistic/blaster/blaster.glb";
 const BLASTER_LENGTH = 0.8;
 /** The right glove in its bone's own space, as printed by scripts/curl-fingers.mjs: where a handle sits, and its axes. */
 const GRIP = new Vector3(2.6186, 11.5668, -7.4);
@@ -44,6 +44,9 @@ export const SUITS = {
   player: { tint: new Color3(1, 1, 1), ring: new Color3(0.1, 0.85, 1) },
   melee: { tint: new Color3(0.62, 0.05, 0.04), ring: new Color3(1, 0.25, 0.1) },
   ranged: { tint: new Color3(0.26, 0.07, 0.55), ring: new Color3(0.8, 0.3, 1) },
+  shield: { tint: new Color3(0.05, 0.14, 0.5), ring: new Color3(0.2, 0.5, 1) },
+  bomber: { tint: new Color3(0.75, 0.32, 0.02), ring: new Color3(1, 0.6, 0) },
+  sniper: { tint: new Color3(0.03, 0.3, 0.12), ring: new Color3(0.2, 1, 0.45) },
   boss: { tint: new Color3(0.22, 0.15, 0.03), ring: new Color3(1, 0.75, 0.1) },
 } satisfies Record<string, Suit>;
 
@@ -55,7 +58,7 @@ export function createWardrobe(scene: Scene, shadows: ShadowGenerator) {
   /** Without a photographic sky around them, the suits and weapons need something of their own to reflect. */
   function light(material: PBRMaterial) {
     if (scene.environmentTexture) return;
-    reflections ??= new HDRCubeTexture("/assets/realistic/sky_night_2k.hdr", scene, 128, false, true, false, true);
+    reflections ??= new HDRCubeTexture("assets/realistic/sky_night_2k.hdr", scene, 128, false, true, false, true);
     material.reflectionTexture = reflections;
     material.environmentIntensity = 0.6;
   }
@@ -114,7 +117,7 @@ export function createWardrobe(scene: Scene, shadows: ShadowGenerator) {
           }).catch((error: unknown) => console.warn("[astronaut] blaster failed to load", error));
         }
 
-        if (suit === SUITS.melee) wield(scene, character, holder, name);
+        if (suit === SUITS.melee || suit === SUITS.shield || suit === SUITS.boss) wield(scene, character, holder, name);
 
         const clip = (wanted: string) => copy.animationGroups.find((g) => g.name.endsWith(wanted));
         const gait = clip(suit === SUITS.player ? "run" : "walk");

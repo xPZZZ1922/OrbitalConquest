@@ -17,6 +17,9 @@ npm install
 npm run dev        # puis ouvrir http://localhost:5173
 ```
 
+Pour publier une version jouable en ligne (GitHub Pages) : `npm run deploy`. La première fois,
+activer Pages dans les réglages du dépôt : « Deploy from a branch », branche `gh-pages`.
+
 Pour jouer depuis un téléphone sur le même réseau Wi-Fi : `npm run dev -- --host`, puis ouvrir sur
 le téléphone l'adresse « Network » affichée.
 

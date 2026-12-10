@@ -59,7 +59,7 @@ if (trial === "expedition" || trial === "incursion" || trial === "assault" || tr
 
 // Installable and playable offline, only from a published build.
 if (import.meta.env.PROD && "serviceWorker" in navigator) {
-  navigator.serviceWorker.register("/sw.js").catch((err) => console.warn("[Offline] Not available.", err));
+  navigator.serviceWorker.register("sw.js").catch((err) => console.warn("[Offline] Not available.", err));
 }
 
 engine.runRenderLoop(() => {

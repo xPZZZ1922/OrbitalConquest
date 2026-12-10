@@ -269,9 +269,9 @@ export interface Boss {
 const RING = Array.from({ length: 10 }, (_, i) => (i * Math.PI * 2) / 10);
 
 export const BOSSES: Boss[] = [
-  { name: "Champion de Vharok", health: 310, size: 2, speedFactor: 0.7, spread: [0], shotIntervalMs: 2600, move: "charge", reinforcements: 0, hint: "Il charge : esquivez sur le côté." },
-  { name: "Garde d'Ilyra", health: 270, size: 1.6, speedFactor: 0.6, spread: [-0.4, -0.2, 0, 0.2, 0.4], shotIntervalMs: 3000, move: "none", reinforcements: 2, hint: "Elle appellera des renforts." },
-  { name: "Émissaire de l'Oracle", health: 320, size: 1.7, speedFactor: 0.5, spread: RING, shotIntervalMs: 3200, move: "blink", reinforcements: 0, hint: "Il se déplace d'un bond et tire en cercle." },
+  { name: "Champion de Vharok", health: 360, size: 2, speedFactor: 0.7, spread: [0], shotIntervalMs: 2600, move: "charge", reinforcements: 0, hint: "Il charge : esquivez sur le côté." },
+  { name: "Garde d'Ilyra", health: 330, size: 1.6, speedFactor: 0.6, spread: [-0.4, -0.2, 0, 0.2, 0.4], shotIntervalMs: 3000, move: "none", reinforcements: 2, hint: "Elle appellera des renforts." },
+  { name: "Émissaire de l'Oracle", health: 380, size: 1.7, speedFactor: 0.5, spread: RING, shotIntervalMs: 3200, move: "blink", reinforcements: 0, hint: "Il se déplace d'un bond et tire en cercle." },
 ];
 
 /** How many enemies each wave brings, the larger ones first. */
@@ -282,6 +282,69 @@ export function waveSizes(total: number, waves: number): number[] {
 /** Spreads the shooters evenly through the waves instead of sending them all first. */
 export const isRanged = (index: number, ranged: number, total: number) =>
   Math.floor(((index + 1) * ranged) / total) > Math.floor((index * ranged) / total);
+
+export type FoeKind = "melee" | "ranged" | "shield" | "bomber" | "sniper";
+export type BonusKind = "heal" | "power" | "speed";
+
+/** The health back from a repair pickup. */
+export const HEAL_AMOUNT = 25;
+
+/**
+ * Who comes in each wave, in order. The first one is plain; later ones add a shield bearer and a
+ * bomber, and the third a sniper. A mission without waves gets a single shield bearer.
+ */
+export function roster(sizes: number[], ranged: number): FoeKind[] {
+  const total = sizes.reduce((sum, n) => sum + n, 0);
+  const kinds: FoeKind[] = Array.from({ length: total }, (_, i) => (isRanged(i, ranged, total) ? "ranged" : "melee"));
+  let start = 0;
+  sizes.forEach((size, wave) => {
+    const swap = (from: FoeKind, to: FoeKind) => {
+      const at = kinds.indexOf(from, start);
+      if (at >= 0 && at < start + size) kinds[at] = to;
+    };
+    if (sizes.length === 1) swap("melee", "shield");
+    else if (wave > 0) {
+      swap("melee", "shield");
+      swap("melee", "bomber");
+      if (wave === 2) swap("ranged", "sniper");
+    }
+    start += size;
+  });
+  return kinds;
+}
+
+/** What drops when a wave arrives. */
+export const waveBonuses = (wave: number): BonusKind[] => ["heal", wave % 2 ? "power" : "speed"];
+
+/** True when the shooter is in front of a shield bearer, so the shield takes the shot. */
+export function shielded(facing: number, at: { x: number; z: number }, shooter: { x: number; z: number }): boolean {
+  const turn = Math.atan2(shooter.x - at.x, shooter.z - at.z) - facing;
+  return Math.abs(Math.atan2(Math.sin(turn), Math.cos(turn))) < (65 * Math.PI) / 180;
+}
+
+export type SpaceFoe = "fighter" | "bomber" | "interceptor";
+
+/** From the second wave on, one bomber and one interceptor replace two fighters. */
+export function spaceRoster(sizes: number[]): SpaceFoe[] {
+  return sizes.flatMap((size, wave) =>
+    Array.from({ length: size }, (_, i): SpaceFoe => (wave > 0 && i === 0 ? "bomber" : wave > 0 && i === 1 ? "interceptor" : "fighter"))
+  );
+}
+
+/** The time under which a mission earns its third star. */
+export const parSeconds = (plan: Pick<MissionPlan, "enemyCount" | "collectCount" | "boss" | "objective" | "surviveSeconds">) =>
+  plan.objective === "survive" ? plan.surviveSeconds + 15 : 20 + plan.enemyCount * 4 + plan.collectCount * 6 + (plan.boss ? 25 : 0);
+
+/** One star for winning, one for coming back with half the health, one for being quick. */
+export function missionStars(success: boolean, health: number, seconds: number, par: number): number {
+  return success ? 1 + (health >= 0.5 ? 1 : 0) + (seconds <= par ? 1 : 0) : 0;
+}
+
+/** Each star past the first adds a tenth to the loot. */
+export function withStarBonus(reward: MissionReward, stars: number): MissionReward {
+  const factor = 1 + 0.1 * Math.max(0, stars - 1);
+  return { minerals: Math.round(reward.minerals * factor), energy: Math.round(reward.energy * factor), tools: Math.round(reward.tools * factor) };
+}
 
 /** Where a guard stands beside the object it watches. */
 export function guardPost(spot: readonly [number, number], index: number): [number, number] {

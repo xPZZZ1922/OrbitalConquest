@@ -9,7 +9,7 @@ import { TransformNode } from "@babylonjs/core/Meshes/transformNode";
 import type { Scene } from "@babylonjs/core/scene";
 import { loadModel } from "./loading";
 
-const ROOT = "/assets/realistic/ships/";
+const ROOT = "assets/realistic/ships/";
 /** From nose to tail, once in the game. */
 const SHIP_LENGTH = 4.2;
 /** Where the two engines of the model end, from the ship's centre. */
