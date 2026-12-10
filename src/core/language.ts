@@ -9,7 +9,7 @@ export const isEnglish = () => localStorage.getItem(KEY) === "en";
 
 export function toggleLanguage() {
   localStorage.setItem(KEY, isEnglish() ? "fr" : "en");
-  // The reload applies it everywhere; the map is saved on the way out.
+  // The reload applies it everywhere. The caller saves first.
   window.location.reload();
 }
 

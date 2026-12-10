@@ -12,7 +12,15 @@ export type SfxKind =
   | "raidDamage"
   | "victory"
   | "defeat"
-  | "click";
+  | "click"
+  | "shot"
+  | "plasma"
+  | "hit"
+  | "enemyDown"
+  | "hurt"
+  | "bossIntro"
+  | "bossCharge"
+  | "blink";
 
 const VOLUME_STORAGE_KEY = "orbitalConquest.audio.volume";
 const MUTED_STORAGE_KEY = "orbitalConquest.audio.muted";
@@ -72,6 +80,19 @@ const SFX_RECIPES: Record<SfxKind, (ctx: AudioContext) => void> = {
     [392, 330, 261, 196].forEach((freq, i) => tone(ctx, ctx.currentTime + i * 0.18, freq, freq, 260, "sawtooth", 0.25));
   },
   click: (ctx) => tone(ctx, ctx.currentTime, 600, 600, 40, "square", 0.12),
+  shot: (ctx) => tone(ctx, ctx.currentTime, 900, 220, 70, "square", 0.1),
+  plasma: (ctx) => {
+    tone(ctx, ctx.currentTime, 160, 720, 120, "sawtooth", 0.18);
+    tone(ctx, ctx.currentTime + 0.1, 500, 60, 260, "triangle", 0.28);
+  },
+  hit: (ctx) => tone(ctx, ctx.currentTime + 0.04, 260, 200, 50, "triangle", 0.18),
+  enemyDown: (ctx) => tone(ctx, ctx.currentTime + 0.04, 320, 50, 240, "sawtooth", 0.2),
+  hurt: (ctx) => tone(ctx, ctx.currentTime, 130, 70, 140, "square", 0.22),
+  bossIntro: (ctx) => {
+    [98, 92, 73].forEach((freq, i) => tone(ctx, ctx.currentTime + i * 0.3, freq, freq, 420, "sawtooth", 0.3));
+  },
+  bossCharge: (ctx) => tone(ctx, ctx.currentTime, 70, 240, 450, "sawtooth", 0.25),
+  blink: (ctx) => tone(ctx, ctx.currentTime, 1500, 300, 160, "sine", 0.2),
 };
 
 export function playSfx(kind: SfxKind) {

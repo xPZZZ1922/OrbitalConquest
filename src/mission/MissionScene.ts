@@ -318,6 +318,7 @@ export function createMissionScene(
   });
   let bossMoveMs = 0;
   let reinforced = false;
+  let bossAnnounced = false;
 
   // ---- Objective pickups ----
   const pickupMat = new StandardMaterial("pickupMat", scene);
@@ -390,6 +391,9 @@ export function createMissionScene(
   const centerMsg = new TextBlock("centerMsg");
   centerMsg.color = "white";
   centerMsg.fontSize = 22;
+  // Read over enemies and scenery.
+  centerMsg.outlineWidth = 4;
+  centerMsg.outlineColor = "#000000";
   centerMsg.textWrapping = true;
   centerMsg.widthInPixels = 620;
   centerMsg.heightInPixels = 150;
@@ -441,6 +445,7 @@ export function createMissionScene(
   function damagePlayer(amount: number) {
     if (dashSafeMs > 0) return;
     playerHealth -= amount * (context.damageFactor ?? 1);
+    playSfx("hurt");
   }
 
   function pause() {
@@ -542,6 +547,8 @@ export function createMissionScene(
     if (paused) {
       paused = false;
       centerMsg.isVisible = false;
+      if (plan.boss && !bossAnnounced) playSfx("bossIntro");
+      bossAnnounced = true;
       return;
     }
     // On a touch screen a finger on the view aims; the fire button shoots.
@@ -588,16 +595,22 @@ export function createMissionScene(
         enemies.push(spawnEnemy("melee", enemies.length, enemy.mesh.position.x + side, enemy.mesh.position.z));
       }
       showBanner("Des renforts arrivent !");
+      playSfx("raidWarning");
     }
     bossMoveMs += dtMs;
     const at = enemy.mesh.position;
     if (boss.move === "charge") {
-      // The last part of each cycle is the rush.
-      if (bossMoveMs < BOSS_CHARGE_EVERY_MS || distance <= ENEMY_ATTACK_RADIUS) return;
+      // The last part of each cycle is the rush; reaching the player ends it.
+      if (bossMoveMs < BOSS_CHARGE_EVERY_MS) return;
+      if (distance <= ENEMY_ATTACK_RADIUS || bossMoveMs >= BOSS_CHARGE_EVERY_MS + BOSS_CHARGE_MS) {
+        bossMoveMs = 0;
+        return;
+      }
+      if (bossMoveMs - dtMs < BOSS_CHARGE_EVERY_MS) playSfx("bossCharge");
       at.addInPlace(towards.scale((BOSS_CHARGE_SPEED * dtMs) / 1000));
-      if (bossMoveMs >= BOSS_CHARGE_EVERY_MS + BOSS_CHARGE_MS) bossMoveMs = 0;
     } else if (boss.move === "blink" && bossMoveMs >= BOSS_BLINK_EVERY_MS) {
       bossMoveMs = 0;
+      playSfx("blink");
       const angle = Math.random() * Math.PI * 2;
       at.x = Scalar.Clamp(player.position.x + Math.cos(angle) * BOSS_BLINK_DISTANCE, -ARENA_HALF_SIZE, ARENA_HALF_SIZE);
       at.z = Scalar.Clamp(player.position.z + Math.sin(angle) * BOSS_BLINK_DISTANCE, -ARENA_HALF_SIZE, ARENA_HALF_SIZE);
@@ -610,6 +623,7 @@ export function createMissionScene(
   function hurt(enemy: Enemy, amount: number) {
     if (enemy.health <= 0) return;
     enemy.health -= amount * commander.damageFactor;
+    playSfx(enemy.health <= 0 ? "enemyDown" : "hit");
     enemy.healthFill.width = Math.max(0, enemy.health / enemy.maxHealth);
     if (enemy.health <= 0) {
       enemy.healthBar.dispose();
@@ -648,7 +662,7 @@ export function createMissionScene(
     tracer.color = plasma ? new Color3(0.5, 1, 0.5) : new Color3(0.4, 0.95, 1);
     tracer.isPickable = false;
     tracerMs = 90;
-    playSfx(plasma ? "build" : "click");
+    playSfx(plasma ? "plasma" : "shot");
 
     if (!plasma) {
       if (target) hurt(target, SHOT_DAMAGE);

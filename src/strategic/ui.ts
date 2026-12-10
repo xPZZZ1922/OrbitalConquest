@@ -104,7 +104,8 @@ export function createSettingsPanel(
   ui: AdvancedDynamicTexture,
   engine: Engine,
   scene: Scene,
-  colorblind: { get: () => boolean; toggle: () => void }
+  colorblind: { get: () => boolean; toggle: () => void },
+  save: () => void
 ) {
   const { panel, body } = createSidePanel(ui, "settingsPanel", "Réglages", 550);
   body.spacing = 8;
@@ -184,7 +185,11 @@ export function createSettingsPanel(
 
   label("Accessibilité");
   // Each button names the language it switches to.
-  toggle("languageToggle", () => (isEnglish() ? "Langue : français" : "Language: English"), toggleLanguage);
+  toggle("languageToggle", () => (isEnglish() ? "Langue : français" : "Language: English"), () => {
+    // Switching reloads the page, so nothing since the last autosave may be lost.
+    save();
+    toggleLanguage();
+  });
   toggle("colorblindToggle", () => `Palette daltonien : ${colorblind.get() ? "oui" : "non"}`, colorblind.toggle);
 
   label("Raccourcis");

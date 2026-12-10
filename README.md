@@ -4,6 +4,10 @@ Jeu de science-fiction dans le navigateur : une carte galactique vue de dessus (
 colonies, flottes) et des missions à pied à la troisième personne. En solo contre l'ordinateur,
 sans serveur : la sauvegarde reste dans votre navigateur.
 
+| ![La carte](docs/carte.png) | ![La base](docs/base.png) |
+| --- | --- |
+| ![L'arbre des technologies](docs/technologies.png) | ![Un assaut au sol](docs/assaut.png) |
+
 ## Lancer le jeu
 
 Il faut [Node.js](https://nodejs.org) 22.18 ou plus récent.
@@ -23,6 +27,8 @@ le téléphone l'adresse « Network » affichée.
 3. À l'âge spatial, un chef ennemi se manifeste : repoussez ses raids, payez une trêve ou
    déclarez la guerre.
 4. Détruisez ses bases, par la flotte ou par des assauts au sol.
+
+L'interface est en français ; l'anglais se choisit dans les réglages.
 
 ## Commandes
 

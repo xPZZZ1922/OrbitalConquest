@@ -90,7 +90,6 @@ import type {
   JournalEntry,
   PlanetBuilding,
   PlanetStorage,
-  ProductionItem,
   ProductionOrder,
   SavedShip,
   SaveData,
@@ -124,6 +123,8 @@ import { commanderLevel, missionXp, PERKS } from "../mission/missions";
 import { createBattleFx } from "./battleFx";
 import { createEnemy } from "./enemy";
 import { createFleet } from "./fleet";
+import { createMinimap } from "./minimap";
+import { createProductionQueue } from "./productionQueue";
 import { placeMarker } from "./shipMarkers";
 import { createDiplomacy, declareWar, lootFactor, leaderOf, signTruce, type LeaderEvent, tributeCost } from "./diplomacy";
 import { createDiplomacyPanel } from "./diplomacyView";
@@ -755,56 +756,15 @@ export function createStrategicScene(engine: Engine, onLaunchMission: (context: 
   // Dots reuse the same bodyControls/revealBody plumbing as the real icons,
   // so they appear in lockstep with fog-of-war discovery, for free.
   // ---------------------------------------------------------------------
-  const MINIMAP_SIZE = 170;
-  const MINIMAP_MARGIN = 10;
-  const minimapScale = (MINIMAP_SIZE / 2 - MINIMAP_MARGIN) / maxBodyRadius;
-
-  const minimapPanel = new Rectangle("minimapPanel");
-  minimapPanel.widthInPixels = MINIMAP_SIZE;
-  minimapPanel.heightInPixels = MINIMAP_SIZE;
-  minimapPanel.cornerRadius = 10;
-  minimapPanel.thickness = 1;
-  minimapPanel.color = THEME.border;
-  minimapPanel.background = THEME.panel;
-  minimapPanel.horizontalAlignment = Control.HORIZONTAL_ALIGNMENT_LEFT;
-  minimapPanel.verticalAlignment = Control.VERTICAL_ALIGNMENT_BOTTOM;
-  minimapPanel.leftInPixels = 12;
-  minimapPanel.topInPixels = -12;
-  ui.addControl(minimapPanel);
-  // No room for it on a phone.
-  scene.onBeforeRenderObservable.add(() => (minimapPanel.isVisible = ui.getSize().width >= 700));
-
-  solarSystem.forEach((body, i) => {
-    const dot = new Ellipse(`minimapDot-${i}`);
-    dot.widthInPixels = body.mineable ? 5 : 4;
-    dot.heightInPixels = body.mineable ? 5 : 4;
-    dot.thickness = 0;
-    dot.background = body.mineable ? "#ffd98a" : "#6a7a94";
-    dot.isHitTestVisible = false;
-    dot.leftInPixels = body.pos.x * minimapScale;
-    dot.topInPixels = body.pos.z * minimapScale;
-    minimapPanel.addControl(dot);
-    registerBodyControl(i, dot);
-  });
-
-  const minimapHomeDot = new Ellipse("minimapHomeDot");
-  minimapHomeDot.widthInPixels = 7;
-  minimapHomeDot.heightInPixels = 7;
-  minimapHomeDot.thickness = 0;
-  minimapHomeDot.background = "#4ae2d0";
-  minimapHomeDot.isHitTestVisible = false;
-  minimapPanel.addControl(minimapHomeDot);
-
-  // Click anywhere on the minimap to recenter the main view there, at the current zoom level.
-  minimapPanel.isPointerBlocker = true;
-  minimapPanel.onPointerDownObservable.add((evt) => {
-    const centerX = 16 + MINIMAP_SIZE / 2;
-    const centerY = (canvas.clientHeight || 800) - 16 - MINIMAP_SIZE / 2;
-    const mapX = (evt.x - centerX) / minimapScale;
-    const mapZ = (evt.y - centerY) / minimapScale;
-    mapRoot.leftInPixels = -mapX * BASE_SCALE * mapRoot.scaleX;
-    mapRoot.topInPixels = -mapZ * BASE_SCALE * mapRoot.scaleY;
-    revealVisibleBodies();
+  createMinimap(ui, scene, canvas, {
+    bodies: solarSystem,
+    radius: maxBodyRadius,
+    register: registerBodyControl,
+    jumpTo(mapX, mapZ) {
+      mapRoot.leftInPixels = -mapX * BASE_SCALE * mapRoot.scaleX;
+      mapRoot.topInPixels = -mapZ * BASE_SCALE * mapRoot.scaleY;
+      revealVisibleBodies();
+    },
   });
 
   // ---------------------------------------------------------------------
@@ -836,7 +796,7 @@ export function createStrategicScene(engine: Engine, onLaunchMission: (context: 
           Vector3.Distance(selection.colonist!.mapPosition, p.pos) <= COLONIZE_RANGE
       );
 
-    tickProductionQueue(dt * 1000);
+    queue.tick(dt * 1000);
   }
   scene.onBeforeRenderObservable.add(() => updateWorld(engine.getDeltaTime() / 1000));
 
@@ -1089,75 +1049,10 @@ export function createStrategicScene(engine: Engine, onLaunchMission: (context: 
   // Production queue: ships and building upgrades all take
   // real time to complete; only the front item actively counts down.
   // ---------------------------------------------------------------------
-  const productionQueue: ProductionItem[] = [];
-  let nextProductionId = 0;
-
-  const productionPanel = new Rectangle("productionPanel");
-  productionPanel.width = "220px";
-  productionPanel.adaptHeightToChildren = true;
-  productionPanel.cornerRadius = 8;
-  productionPanel.thickness = 1;
-  productionPanel.color = THEME.border;
-  productionPanel.background = THEME.panel;
-  productionPanel.horizontalAlignment = Control.HORIZONTAL_ALIGNMENT_RIGHT;
-  productionPanel.verticalAlignment = Control.VERTICAL_ALIGNMENT_TOP;
-  productionPanel.leftInPixels = -12;
-  productionPanel.topInPixels = 66;
-  productionPanel.isVisible = false;
-  ui.addControl(productionPanel);
-
-  const productionOuterStack = new StackPanel("productionOuterStack");
-  productionOuterStack.isVertical = true;
-  productionOuterStack.spacing = 6;
-  productionOuterStack.paddingTop = "10px";
-  productionPanel.addControl(productionOuterStack);
-
-  const productionTitle = new TextBlock("productionTitle", "File de construction");
-  productionTitle.color = "#9fd0ff";
-  productionTitle.fontSize = 14;
-  productionTitle.height = "20px";
-  productionOuterStack.addControl(productionTitle);
-
-  const queueStack = new StackPanel("queueStack");
-  queueStack.isVertical = true;
-  queueStack.spacing = 4;
-  productionOuterStack.addControl(queueStack);
-
-  const queueRows: TextBlock[] = [];
-
-  function updateProductionQueueTimes() {
-    let cumulative = 0;
-    productionQueue.forEach((item, idx) => {
-      cumulative += idx === 0 ? Math.max(0, item.remainingMs) : item.totalMs;
-      const row = queueRows[idx];
-      if (row) row.text = `${item.label} — ${formatMs(cumulative)}`;
-    });
-  }
-
-  function refreshProductionQueueUI() {
-    queueStack.clearControls();
-    queueRows.length = 0;
-    productionQueue.forEach((item) => {
-      const row = new TextBlock(`queueRow-${item.id}`);
-      row.color = "#e8eef7";
-      row.fontSize = 11;
-      row.height = "20px";
-      row.textHorizontalAlignment = Control.HORIZONTAL_ALIGNMENT_LEFT;
-      queueStack.addControl(row);
-      queueRows.push(row);
-    });
-    productionPanel.isVisible = productionQueue.length > 0;
-    updateProductionQueueTimes();
-  }
-
-  function queueProduction(order: ProductionOrder, label: string, totalMs: number, remainingMs = totalMs) {
-    productionQueue.push({ id: nextProductionId++, order, label, totalMs, remainingMs });
-    refreshProductionQueueUI();
-  }
-
-  const orderKey = (order: ProductionOrder) =>
-    order.type === "era" ? "era-advance" : order.type === "building" ? `${order.targetKey}:${order.buildingId}` : `${order.targetKey}:ship-${order.kind}`;
-  const isQueued = (key: string) => productionQueue.some((item) => orderKey(item.order) === key);
+  const queue = createProductionQueue(ui, (order) => completeOrder(order));
+  const productionQueue = queue.items;
+  const queueProduction = queue.add;
+  const isQueued = queue.isQueued;
 
   function completeOrder(order: ProductionOrder) {
     if (order.type === "era") {
@@ -1197,18 +1092,6 @@ export function createStrategicScene(engine: Engine, onLaunchMission: (context: 
     notify(`${SHIP_DEFS.find((def) => def.kind === order.kind)?.label} construit à ${target.getName()}.`);
     playSfx("build");
     stats.shipsBuilt++;
-  }
-
-  function tickProductionQueue(dtMs: number) {
-    if (productionQueue.length === 0) return;
-    productionQueue[0].remainingMs -= dtMs;
-    if (productionQueue[0].remainingMs <= 0) {
-      const done = productionQueue.shift();
-      if (done) completeOrder(done.order);
-      refreshProductionQueueUI();
-    } else {
-      updateProductionQueueTimes();
-    }
   }
 
   // ---------------------------------------------------------------------
@@ -1873,7 +1756,7 @@ export function createStrategicScene(engine: Engine, onLaunchMission: (context: 
       localStorage.setItem("orbitalConquest.accessibility.colorblind", colorblindMode ? "1" : "0");
       refreshDevelopPanel();
     },
-  });
+  }, () => saveGame());
 
   // The left-docked panels share one spot, so opening one closes the others.
   const recordsView = createRecordsPanel(ui, records);
