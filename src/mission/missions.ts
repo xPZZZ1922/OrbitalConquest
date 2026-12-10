@@ -35,6 +35,8 @@ export interface MissionPlan {
   objective: "eliminate" | "collect" | "survive";
   briefing: string;
   enemyCount: number;
+  /** The enemies arrive in this many groups. */
+  waves: number;
   enemyHealth: number;
   /** How many of the enemies shoot from a distance. */
   rangedCount: number;
@@ -143,19 +145,20 @@ export function isCovered(from: { x: number; z: number }, to: { x: number; z: nu
 type Template = Omit<MissionPlan, "bossHealth" | "boss" | "scenery">;
 
 /** The harder space sorties, and what they pay on top. */
-const GOALS: Partial<Record<SpaceGoal, { briefing: string; enemyCount: number; pay: number }>> = {
-  escort: { briefing: "Escortez le cargo jusqu'au bout du champ d'astéroïdes.", enemyCount: 8, pay: 1.2 },
-  mothership: { briefing: "Détruisez le vaisseau-mère ennemi.", enemyCount: 3, pay: 1.5 },
-  mining: { briefing: "Brisez les 5 gisements pour récolter le minerai, sous le feu ennemi.", enemyCount: 7, pay: 1.3 },
+const GOALS: Partial<Record<SpaceGoal, { briefing: string; enemyCount: number; waves: number; pay: number }>> = {
+  escort: { briefing: "Escortez le cargo jusqu'au bout du champ d'astéroïdes.", enemyCount: 10, waves: 3, pay: 1.2 },
+  mothership: { briefing: "Détruisez le vaisseau-mère ennemi.", enemyCount: 4, waves: 2, pay: 1.5 },
+  mining: { briefing: "Brisez les 5 gisements pour récolter le minerai, sous le feu ennemi.", enemyCount: 8, waves: 2, pay: 1.3 },
 };
 
 const TEMPLATES: Record<Theme, Template> = {
   balanced: {
     objective: "eliminate",
     briefing: "Éliminez tous les intrus.",
-    enemyCount: 8,
+    enemyCount: 12,
+    waves: 3,
     enemyHealth: 50,
-    rangedCount: 2,
+    rangedCount: 3,
     collectCount: 0,
     surviveSeconds: 0,
     ground: "#7a5a3c",
@@ -165,6 +168,7 @@ const TEMPLATES: Record<Theme, Template> = {
     objective: "collect",
     briefing: "Récupérez les 3 caisses de minerai.",
     enemyCount: 8,
+    waves: 1,
     enemyHealth: 50,
     rangedCount: 3,
     collectCount: 3,
@@ -176,6 +180,7 @@ const TEMPLATES: Record<Theme, Template> = {
     objective: "collect",
     briefing: "Réactivez les 4 cellules d'énergie.",
     enemyCount: 8,
+    waves: 1,
     enemyHealth: 50,
     rangedCount: 3,
     collectCount: 4,
@@ -186,9 +191,10 @@ const TEMPLATES: Record<Theme, Template> = {
   industrial: {
     objective: "eliminate",
     briefing: "Purgez l'usine : les intrus sont blindés.",
-    enemyCount: 9,
+    enemyCount: 12,
+    waves: 3,
     enemyHealth: 65,
-    rangedCount: 3,
+    rangedCount: 4,
     collectCount: 0,
     surviveSeconds: 0,
     ground: "#4a4442",
@@ -197,9 +203,10 @@ const TEMPLATES: Record<Theme, Template> = {
   agricultural: {
     objective: "survive",
     briefing: "Tenez 45 secondes le temps de l'évacuation.",
-    enemyCount: 9,
+    enemyCount: 12,
+    waves: 3,
     enemyHealth: 50,
-    rangedCount: 3,
+    rangedCount: 4,
     collectCount: 0,
     surviveSeconds: 45,
     ground: "#46653a",
@@ -208,9 +215,10 @@ const TEMPLATES: Record<Theme, Template> = {
   space: {
     objective: "eliminate",
     briefing: "Détruisez les chasseurs ennemis cachés dans les astéroïdes.",
-    enemyCount: 7,
+    enemyCount: 9,
+    waves: 3,
     enemyHealth: 72,
-    rangedCount: 7,
+    rangedCount: 9,
     collectCount: 0,
     surviveSeconds: 0,
     ground: "#000000",
@@ -219,7 +227,8 @@ const TEMPLATES: Record<Theme, Template> = {
   incursion: {
     objective: "eliminate",
     briefing: "Interceptez les chasseurs de l'incursion dans les astéroïdes, avant le pillage.",
-    enemyCount: 5,
+    enemyCount: 6,
+    waves: 2,
     enemyHealth: 60,
     rangedCount: 1,
     collectCount: 0,
@@ -230,9 +239,10 @@ const TEMPLATES: Record<Theme, Template> = {
   assault: {
     objective: "eliminate",
     briefing: "Abattez le commandant et sa garde.",
-    enemyCount: 5,
+    enemyCount: 7,
+    waves: 2,
     enemyHealth: 50,
-    rangedCount: 2,
+    rangedCount: 3,
     collectCount: 0,
     surviveSeconds: 0,
     ground: "#4a2a30",
@@ -264,12 +274,27 @@ export const BOSSES: Boss[] = [
   { name: "Émissaire de l'Oracle", health: 320, size: 1.7, speedFactor: 0.5, spread: RING, shotIntervalMs: 3200, move: "blink", reinforcements: 0, hint: "Il se déplace d'un bond et tire en cercle." },
 ];
 
+/** How many enemies each wave brings, the larger ones first. */
+export function waveSizes(total: number, waves: number): number[] {
+  return Array.from({ length: waves }, (_, i) => Math.floor(total / waves) + (i < total % waves ? 1 : 0));
+}
+
+/** Spreads the shooters evenly through the waves instead of sending them all first. */
+export const isRanged = (index: number, ranged: number, total: number) =>
+  Math.floor(((index + 1) * ranged) / total) > Math.floor((index * ranged) / total);
+
+/** Where a guard stands beside the object it watches. */
+export function guardPost(spot: readonly [number, number], index: number): [number, number] {
+  const angle = index * 2.4 + 0.8;
+  return [spot[0] + Math.sin(angle) * 3.5, spot[1] + Math.cos(angle) * 3.5];
+}
+
 /** Loot grows by 25 % per completed era. */
 export function planMission(context: MissionContext): MissionPlan {
   const kind = context.kind ?? "expedition";
   const theme = kind === "expedition" ? context.specialization : kind;
   const variant = kind === "space" && context.goal ? GOALS[context.goal] : undefined;
-  const template = variant ? { ...TEMPLATES[theme], briefing: variant.briefing, enemyCount: variant.enemyCount } : TEMPLATES[theme];
+  const template = variant ? { ...TEMPLATES[theme], briefing: variant.briefing, enemyCount: variant.enemyCount, waves: variant.waves } : TEMPLATES[theme];
   const scale = (1 + context.eraIndex * 0.25) * (context.lootFactor ?? 1) * (variant?.pay ?? 1);
   const boss = kind === "assault" ? BOSSES[(context.leader ?? 0) % BOSSES.length] : null;
   return {

@@ -41,7 +41,7 @@ import { createExplosions } from "./effects";
 import { createPauseMenu } from "./pauseMenu";
 import { attachBlade, IMPACT_MS, SWING_MS } from "./blade";
 import { isLowQuality, mouseSensitivity } from "../core/settings";
-import { aimAssist, commanderStats, isCovered, MissionContext, MissionResult, planMission, pushOut } from "./missions";
+import { aimAssist, commanderStats, isCovered, MissionContext, MissionResult, planMission, pushOut, guardPost, isRanged, waveSizes } from "./missions";
 
 interface Enemy {
   mesh: Mesh;
@@ -52,6 +52,8 @@ interface Enemy {
   health: number;
   maxHealth: number;
   lastAttackTimeMs: number;
+  /** Came as a reinforcement, so goes for the player from anywhere. */
+  alerted: boolean;
   healthBar: Rectangle;
   healthFill: Rectangle;
 }
@@ -64,6 +66,12 @@ const ENEMY_ATTACK_DAMAGE = 8;
 const ENEMY_ATTACK_INTERVAL_MS = 1000;
 /** Between two blade swings, leaving time to strike back. */
 const SWING_INTERVAL_MS = 1400;
+/** How long to stand by an object to take it. */
+const PICKUP_MS = 3000;
+/** Guards leave their post only for someone this close. */
+const GUARD_RADIUS = 11;
+/** An evacuation sends its waves on the clock, cleared or not. */
+const SURVIVE_WAVE_MS = 15000;
 const SHOT_DAMAGE = 15;
 const SHOT_RANGE = 100;
 const PLASMA_DAMAGE = 35;
@@ -305,8 +313,11 @@ export function createMissionScene(
   ];
   const ui = AdvancedDynamicTexture.CreateFullscreenUI("MissionHUD", true, scene);
   fitToScreen(ui, scene);
-  const kinds: Enemy["kind"][] = Array.from({ length: plan.enemyCount }, (_, i) => (i < plan.rangedCount ? "ranged" : "melee"));
-  if (plan.boss) kinds.push("boss");
+  const kinds: Enemy["kind"][] = Array.from({ length: plan.enemyCount }, (_, i) => (isRanged(i, plan.rangedCount, plan.enemyCount) ? "ranged" : "melee"));
+  const sizes = waveSizes(plan.enemyCount, plan.waves);
+  const pickupSpots: Array<[number, number]> = [[0, 9], [-11, -3], [11, -9], [-4, 15]];
+  /** Where reinforcements come in from. */
+  const entries: Array<[number, number]> = [[0, 24], [24, 0], [0, -24], [-24, 0], [17, 17], [-17, 17], [17, -17], [-17, -17]];
   function spawnEnemy(kind: Enemy["kind"], i: number, x: number, z: number): Enemy {
     const size = kind === "boss" ? (plan.boss?.size ?? 1) : 1;
     const look = kind === "boss" ? bossLook : kind === "ranged" ? rangedLook : meleeLook;
@@ -338,12 +349,18 @@ export function createMissionScene(
     healthFill.horizontalAlignment = Control.HORIZONTAL_ALIGNMENT_LEFT;
     healthBar.addControl(healthFill);
 
-    return { mesh, body, kind, size, nextShotMs: 1200 + i * 350, health, maxHealth: health, lastAttackTimeMs: 0, healthBar, healthFill };
+    return { mesh, body, kind, size, alerted: false, nextShotMs: 1200 + (i % 6) * 350, health, maxHealth: health, lastAttackTimeMs: 0, healthBar, healthFill };
   }
-  const enemies = kinds.map((kind, i) => {
-    const [x, z] = kind === "boss" ? [0, 18] : enemyStartPositions[i];
+  // The first wave: guards at their posts around the objects, or spread over the field.
+  const enemies = kinds.slice(0, sizes[0]).map((kind, i) => {
+    const [x, z] = plan.collectCount > 0 ? guardPost(pickupSpots[i % plan.collectCount], i) : enemyStartPositions[i];
     return spawnEnemy(kind, i, x, z);
   });
+  let wave = 0;
+  let spawned = sizes[0];
+  let waveAgeMs = 0;
+  // A champion comes with the last wave.
+  if (plan.boss && plan.waves === 1) enemies.push(spawnEnemy("boss", enemies.length, 0, 18));
   let bossMoveMs = 0;
   let reinforced = false;
   let bossAnnounced = false;
@@ -352,7 +369,8 @@ export function createMissionScene(
   const pickupMat = new StandardMaterial("pickupMat", scene);
   pickupMat.emissiveColor = new Color3(1.0, 0.85, 0.2);
   pickupMat.disableLighting = true;
-  const pickupSpots: Array<[number, number]> = [[0, 9], [-11, -3], [11, -9], [-4, 15]];
+  /** Time spent beside each object. */
+  const taken = [0, 0, 0, 0];
   const pickups: Mesh[] = pickupSpots.slice(0, plan.collectCount).map(([x, z], i) => {
     const crate = MeshBuilder.CreateBox(`pickup${i}`, { size: 0.8 }, scene);
     crate.position.set(x, 0.8, z);
@@ -362,14 +380,14 @@ export function createMissionScene(
   });
 
   // ---- HUD ----
-  const statusBar = createCard("statusBar", 520, 48, 24);
+  const statusBar = createCard("statusBar", 640, 48, 24);
   statusBar.verticalAlignment = Control.VERTICAL_ALIGNMENT_TOP;
   statusBar.topInPixels = 10;
   ui.addControl(statusBar);
 
   const statusRow = new StackPanel("statusRow");
   statusRow.isVertical = false;
-  statusRow.width = "484px";
+  statusRow.width = "604px";
   statusRow.heightInPixels = 28;
   statusRow.spacing = 8;
   statusBar.addControl(statusRow);
@@ -395,7 +413,7 @@ export function createMissionScene(
   const objectiveText = new TextBlock("objectiveText");
   objectiveText.color = THEME.warning;
   objectiveText.fontSize = 15;
-  objectiveText.widthInPixels = 244;
+  objectiveText.widthInPixels = 360;
   statusRow.addControl(objectiveText);
 
   const dashCard = createCard("dashCard", 220, 32, 16);
@@ -816,6 +834,28 @@ export function createMissionScene(
     alertTimeout = window.setTimeout(() => (alertCard.isVisible = false), 6000);
   }
 
+  function nextWave() {
+    wave += 1;
+    waveAgeMs = 0;
+    // Farthest from the player first, so nobody appears in their face.
+    const away = ([x, z]: [number, number]) => Math.hypot(x - player.position.x, z - player.position.z);
+    const doors = [...entries].sort((a, b) => away(b) - away(a));
+    for (let n = 0; n < sizes[wave]; n++) {
+      const [x, z] = doors[n % doors.length];
+      const enemy = spawnEnemy(kinds[spawned], spawned + 10 * wave, x, z);
+      enemy.alerted = true;
+      enemies.push(enemy);
+      spawned += 1;
+    }
+    if (plan.boss && wave === plan.waves - 1) {
+      const champion = spawnEnemy("boss", 90, doors[0][0], doors[0][1]);
+      champion.alerted = true;
+      enemies.push(champion);
+      playSfx("bossIntro");
+    } else playSfx("raidWarning");
+    showBanner("Des renforts arrivent !");
+  }
+
   // ---- Main loop ----
   scene.onBeforeRenderObservable.add(() => {
     if (missionEnded) return;
@@ -890,7 +930,8 @@ export function createMissionScene(
       dir.y = 0;
       const dist = dir.length();
       dir.normalize();
-      const awake = plan.objective === "survive" || enemy.kind === "boss" || dist <= ENEMY_CHASE_RADIUS;
+      const awake =
+        plan.objective === "survive" || enemy.alerted || enemy.kind === "boss" || dist <= (plan.collectCount > 0 ? GUARD_RADIUS : ENEMY_CHASE_RADIUS);
       const stopAt = enemy.kind === "ranged" ? RANGED_DISTANCE : ENEMY_ATTACK_RADIUS;
       const covered = isCovered(enemy.mesh.position, player.position, props);
       // A shooter behind a rock keeps moving until it has a line of fire.
@@ -949,15 +990,22 @@ export function createMissionScene(
 
     if (!paused) {
       survivedMs += dtMs;
-      for (const crate of pickups) {
-        if (crate.isDisposed()) continue;
-        crate.rotation.y += dt;
+      pickups.forEach((crate, i) => {
+        if (crate.isDisposed()) return;
         const flat = Math.hypot(crate.position.x - player.position.x, crate.position.z - player.position.z);
-        if (flat <= PICKUP_RADIUS) {
+        const near = flat <= PICKUP_RADIUS;
+        // Stepping away loses the progress, faster than it was gained.
+        taken[i] = near ? taken[i] + dtMs : Math.max(0, taken[i] - 2 * dtMs);
+        crate.rotation.y += near ? dt * 6 : dt;
+        if (taken[i] >= PICKUP_MS) {
           crate.dispose();
           playSfx("claim");
         }
-      }
+      });
+      waveAgeMs += dtMs;
+      const standing = enemies.filter((en) => en.health > 0).length;
+      const due = standing <= 1 || (plan.objective === "survive" && waveAgeMs >= SURVIVE_WAVE_MS);
+      if (graceMs <= 0 && wave < plan.waves - 1 && due) nextWave();
     }
 
     const health = Math.max(0, Math.ceil(playerHealth));
@@ -974,16 +1022,17 @@ export function createMissionScene(
     const aliveCount = enemies.filter((en) => en.health > 0).length;
     const collected = pickups.filter((c) => c.isDisposed()).length;
     const secondsLeft = Math.max(0, Math.ceil(plan.surviveSeconds - survivedMs / 1000));
+    const taking = Math.max(0, ...pickups.map((c, i) => (c.isDisposed() ? 0 : Math.floor((taken[i] / PICKUP_MS) * 100))));
     objectiveText.text =
       plan.objective === "eliminate"
-        ? `Ennemis restants : ${aliveCount}`
+        ? `Ennemis restants : ${aliveCount}${plan.waves > 1 ? ` · Vague ${wave + 1}/${plan.waves}` : ""}`
         : plan.objective === "collect"
-          ? `Objectifs récupérés : ${collected}/${plan.collectCount}`
+          ? `Objectifs récupérés : ${collected}/${plan.collectCount}${taking > 0 ? ` · Ramassage : ${taking} %` : ""}`
           : `Évacuation dans ${secondsLeft} s`;
 
     if (playerHealth <= 0) endMission(false);
     else if (
-      (plan.objective === "eliminate" && aliveCount === 0) ||
+      (plan.objective === "eliminate" && aliveCount === 0 && wave === plan.waves - 1) ||
       (plan.objective === "collect" && collected === plan.collectCount) ||
       (plan.objective === "survive" && secondsLeft === 0)
     ) {

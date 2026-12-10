@@ -36,3 +36,14 @@ test("each goal keeps its own ground clear of rocks", async () => {
   assert.ok(!clearFor("mothership", blocking).includes(blocking[1]));
   assert.deepEqual(clearFor("mining", blocking.slice(2)), []);
 });
+
+test("waves share out every enemy and every shooter", async () => {
+  const { waveSizes, isRanged, guardPost } = await import("../src/mission/missions.ts");
+  assert.deepEqual(waveSizes(10, 3), [4, 3, 3]);
+  assert.deepEqual(waveSizes(8, 1), [8]);
+  const shooters = Array.from({ length: 12 }, (_, i) => isRanged(i, 3, 12));
+  assert.equal(shooters.filter(Boolean).length, 3);
+  assert.ok(shooters.slice(0, 4).includes(true) && shooters.slice(8).includes(true));
+  const [x, z] = guardPost([0, 9], 0);
+  assert.ok(Math.abs(Math.hypot(x, z - 9) - 3.5) < 1e-9);
+});

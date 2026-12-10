@@ -34,7 +34,7 @@ import { createPauseMenu } from "./pauseMenu";
 import { isLowQuality, mouseSensitivity } from "../core/settings";
 import { createExplosions } from "./effects";
 import { createShipyard } from "./spaceEffects";
-import { commanderStats, MissionContext, MissionResult, planMission } from "./missions";
+import { commanderStats, MissionContext, MissionResult, planMission, waveSizes } from "./missions";
 import { bounceOff, clearFor, createField, FIELD_RADIUS, heading, segmentHits, turnTowards } from "./spaceRules";
 import { createGoal, Target } from "./spaceGoals";
 import { loadModel } from "./loading";
@@ -236,7 +236,7 @@ export function createSpaceMissionScene(
     ui.addControl(rect);
     return { rect, text };
   };
-  const status = card("spaceStatus", goalKind === "fighters" ? 520 : 700, 12, Control.VERTICAL_ALIGNMENT_TOP);
+  const status = card("spaceStatus", goalKind === "fighters" ? 600 : 760, 12, Control.VERTICAL_ALIGNMENT_TOP);
   const dodgeCard = card("spaceDodge", 280, -14, Control.VERTICAL_ALIGNMENT_BOTTOM);
   const alertCard = card("spaceAlert", 560, 56, Control.VERTICAL_ALIGNMENT_TOP);
   alertCard.rect.color = THEME.danger;
@@ -282,10 +282,9 @@ export function createSpaceMissionScene(
   ui.addControl(centerMsg);
 
   // ---- Enemies ----
-  const enemies: Enemy[] = Array.from({ length: plan.enemyCount }, (_, i) => {
-    const angle = -0.9 + (i / Math.max(1, plan.enemyCount - 1)) * 1.8;
+  function spawnRaider(i: number, x: number, y: number, z: number, yaw: number): Enemy {
     const node = createShip(`raider${i}`, enemyHull, redFlame);
-    node.position.set(Math.sin(angle) * 75, ((i % 3) - 1) * 8, Math.cos(angle) * 75);
+    node.position.set(x, y, z);
     // Placed first, so the engine trails don't start from the middle of the field.
     dress(node, redFlame, new Color3(0.6, 0.08, 0.06));
     const marker = new Rectangle(`raiderMarker${i}`);
@@ -296,8 +295,14 @@ export function createSpaceMissionScene(
     marker.rotation = Math.PI / 4;
     ui.addControl(marker);
     marker.linkWithMesh(node);
-    return { node, yaw: angle + Math.PI, pitch: 0, health: plan.enemyHealth, nextShotMs: 1500 + i * 300, marker };
+    return { node, yaw, pitch: 0, health: plan.enemyHealth, nextShotMs: 1500 + (i % 5) * 300, marker };
+  }
+  const sizes = waveSizes(plan.enemyCount, plan.waves);
+  const enemies: Enemy[] = Array.from({ length: sizes[0] }, (_, i) => {
+    const angle = -0.9 + (i / Math.max(1, sizes[0] - 1)) * 1.8;
+    return spawnRaider(i, Math.sin(angle) * 75, ((i % 3) - 1) * 8, Math.cos(angle) * 75, angle + Math.PI);
   });
+  let wave = 0;
 
   // ---- State and input ----
   const shots: Shot[] = [];
@@ -523,6 +528,19 @@ export function createSpaceMissionScene(
     return next.hit;
   }
 
+  /** More raiders, closing in from all round. */
+  function nextWave() {
+    wave += 1;
+    const count = sizes[wave];
+    for (let n = 0; n < count; n++) {
+      const angle = player.yaw + (n - (count - 1) / 2) * 1.1 + wave * 2;
+      const at = player.node.position.add(new Vector3(Math.sin(angle) * 70, ((n % 3) - 1) * 10, Math.cos(angle) * 70));
+      if (at.length() > FIELD_RADIUS) at.scaleInPlace(FIELD_RADIUS / at.length());
+      enemies.push(spawnRaider(enemies.length, at.x, at.y, at.z, angle + Math.PI));
+    }
+    playSfx("raidWarning");
+  }
+
   // ---- Main loop ----
   scene.onBeforeRenderObservable.add(() => {
     const dtMs = Math.min(50, engine.getDeltaTime());
@@ -554,6 +572,7 @@ export function createSpaceMissionScene(
       }
       if (firing) shoot();
 
+      if (graceMs <= 0 && wave < plan.waves - 1 && enemies.filter((e) => e.health > 0).length <= 1) nextWave();
       goal.update(dtMs, player.node.position);
       for (const [index, enemy] of enemies.entries()) {
         if (enemy.health <= 0) continue;
@@ -651,12 +670,13 @@ export function createSpaceMissionScene(
     }
 
     const extra = goal.status();
-    status.text.text = `Coque : ${Math.max(0, Math.ceil(health))}/${commander.maxHealth} · Chasseurs ennemis : ${alive.length}${extra ? ` · ${extra}` : ""}`;
+    const waves = plan.waves > 1 ? ` · Vague ${wave + 1}/${plan.waves}` : "";
+    status.text.text = `Coque : ${Math.max(0, Math.ceil(health))}/${commander.maxHealth} · Chasseurs ennemis : ${alive.length}${waves}${extra ? ` · ${extra}` : ""}`;
     status.text.color = health < commander.maxHealth * 0.3 ? THEME.danger : THEME.text;
     dodgeCard.text.text = dodgeCooldownMs > 0 ? "Tonneau en recharge…" : touch ? "Tonneau prêt" : "Tonneau prêt (Espace)";
     dodgeCard.text.color = dodgeCooldownMs <= 0 ? THEME.gain : THEME.muted;
 
-    const outcome = health <= 0 ? false : goal.outcome(alive.length);
+    const outcome = health <= 0 ? false : goal.outcome(alive.length + plan.enemyCount - sizes.slice(0, wave + 1).reduce((sum, n) => sum + n, 0));
     if (outcome !== null) finish(outcome);
   });
 
