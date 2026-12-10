@@ -145,6 +145,18 @@ export const ENGLISH: Table = {
   "cadre gris": "grey frame", "cadre vert": "green frame", "cadre bleu": "blue frame",
   "cadre violet": "purple frame", "cadre or": "gold frame",
 
+  // Space sortie
+  "Mission spatiale": "Space sortie",
+  "Détruisez les chasseurs ennemis cachés dans les astéroïdes.": "Destroy the enemy fighters hiding among the asteroids.",
+  "Souris : piloter · clic : tirer · Z/S : accélérer, freiner · Espace : tonneau · Échap : pause":
+    "Mouse: fly · click: fire · W/S: boost, brake · Space: barrel roll · Esc: pause",
+  "Manche : virer et accélérer · glisser : viser": "Stick: turn and throttle · drag: aim",
+  "Souris : piloter": "Mouse: fly", "Z/S : accélérer, freiner": "W/S: boost, brake",
+  "Espace : tonneau": "Space: barrel roll", "Manche : virer et accélérer": "Stick: turn and throttle",
+  "glisser : viser": "drag: aim",
+  "Coque : {}/{}": "Hull: {}/{}", "Chasseurs ennemis : {}": "Enemy fighters: {}",
+  "Tonneau prêt (Espace)": "Barrel roll ready (Space)", "Tonneau en recharge…": "Barrel roll recharging…",
+
   // Repairs
   "Endommagé : hors service": "Damaged: out of order", Réparer: "Repair", "Aucun dégât.": "No damage.",
   "Réparer l'intégrité : {} minerais": "Repair integrity: {} minerals", "Intégrité complète": "Integrity full",

@@ -36,6 +36,8 @@ import { createCard, createIcon, THEME } from "../core/hudTheme";
 import { createCharacter, createLook, type Character } from "./characters";
 import { fitToScreen } from "../core/fitToScreen";
 import { createTouchControls } from "./touchControls";
+import { applyRealism } from "./realistic";
+import { createWardrobe, SUITS } from "./astronaut";
 import { aimAssist, commanderStats, isCovered, MissionContext, MissionResult, planMission, pushOut } from "./missions";
 
 interface Enemy {
@@ -214,7 +216,10 @@ export function createMissionScene(
   }
 
   const props = plan.scenery.props;
-  props.forEach((config, i) => {
+  // The photographic look is on trial for the ground assault; phones keep the light one.
+  const realistic = context.kind === "assault" && !touch;
+  if (realistic) applyRealism(scene, { ground, skyBox, ambient: ambientLight, sun: sunLight, shadows: shadowGenerator, props });
+  else props.forEach((config, i) => {
     SceneLoader.ImportMeshAsync("", SPACE_KIT_ROOT, config.file, scene)
       .then((result) => {
         const root = result.meshes[0];
@@ -236,6 +241,8 @@ export function createMissionScene(
   const player = playerBody.hitbox;
   player.position.set(0, 1, 0);
   shadowGenerator.addShadowCaster(player, true);
+  const dress = realistic ? createWardrobe(scene, shadowGenerator) : null;
+  dress?.(playerBody, SUITS.player, true);
 
   let playerHealth = commander.maxHealth;
   let yaw = 0;
@@ -288,6 +295,7 @@ export function createMissionScene(
     const size = kind === "boss" ? (plan.boss?.size ?? 1) : 1;
     const look = kind === "boss" ? bossLook : kind === "ranged" ? rangedLook : meleeLook;
     const body = createCharacter(scene, `enemy${i}`, look, kind !== "melee");
+    dress?.(body, SUITS[kind], kind !== "melee");
     const mesh = body.hitbox;
     mesh.scaling.setAll(size);
     mesh.position.set(x, size, z);

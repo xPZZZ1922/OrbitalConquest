@@ -1,0 +1,140 @@
+// Photographic rendering, on trial for the ground assault: HDR sky, scanned ground, rocks and props
+// (Poly Haven, CC0 — see public/assets/realistic/CREDITS.md). Obstacles keep the positions and
+// collision radii of the plan, so only the look changes.
+import { LoadAssetContainerAsync } from "@babylonjs/core/Loading/sceneLoader";
+import type { AssetContainer } from "@babylonjs/core/assetContainer";
+import type { HemisphericLight } from "@babylonjs/core/Lights/hemisphericLight";
+import type { DirectionalLight } from "@babylonjs/core/Lights/directionalLight";
+import { ShadowGenerator } from "@babylonjs/core/Lights/Shadows/shadowGenerator";
+import { PBRMaterial } from "@babylonjs/core/Materials/PBR/pbrMaterial";
+import { StandardMaterial } from "@babylonjs/core/Materials/standardMaterial";
+import { HDRCubeTexture } from "@babylonjs/core/Materials/Textures/hdrCubeTexture";
+import { Texture } from "@babylonjs/core/Materials/Textures/texture";
+import { Color3 } from "@babylonjs/core/Maths/math.color";
+import { TransformNode } from "@babylonjs/core/Meshes/transformNode";
+import type { Mesh } from "@babylonjs/core/Meshes/mesh";
+import type { AbstractMesh } from "@babylonjs/core/Meshes/abstractMesh";
+import type { Scene } from "@babylonjs/core/scene";
+import "@babylonjs/core/Engines/Extensions/engine.rawTexture";
+import type { Prop } from "./missions";
+
+const ROOT = "/assets/realistic/";
+
+interface Stage {
+  ground: Mesh;
+  skyBox: Mesh;
+  ambient: HemisphericLight;
+  sun: DirectionalLight;
+  shadows: ShadowGenerator;
+  props: Prop[];
+}
+
+export function applyRealism(scene: Scene, { ground, skyBox, ambient, sun, shadows, props }: Stage) {
+  // ---- Sky: it also lights and reflects on everything ----
+  const environment = new HDRCubeTexture(`${ROOT}sky_night_2k.hdr`, scene, 512, false, true, false, true);
+  scene.environmentTexture = environment;
+  scene.environmentIntensity = 0.45;
+  const sky = new StandardMaterial("realSky", scene);
+  sky.backFaceCulling = false;
+  sky.disableLighting = true;
+  sky.diffuseColor = Color3.Black();
+  sky.specularColor = Color3.Black();
+  sky.reflectionTexture = environment.clone();
+  sky.reflectionTexture!.coordinatesMode = Texture.SKYBOX_MODE;
+  sky.reflectionTexture!.level = 0.12;
+  skyBox.material = sky;
+
+  scene.fogDensity = 0.016;
+  scene.fogColor = new Color3(0.07, 0.085, 0.12);
+  ambient.intensity = 0.25;
+  sun.diffuse = new Color3(0.75, 0.83, 1);
+  sun.intensity = 2.2;
+  shadows.useBlurExponentialShadowMap = false;
+  shadows.usePercentageCloserFiltering = true;
+  shadows.darkness = 0.2;
+
+  // ---- Ground: scanned rock, wide enough to fade into the haze ----
+  const tiled = (file: string) => {
+    const texture = new Texture(`${ROOT}ground/${file}.jpg`, scene);
+    texture.uScale = texture.vScale = 44;
+    return texture;
+  };
+  const rock = new PBRMaterial("realGround", scene);
+  rock.albedoTexture = tiled("diffuse");
+  rock.bumpTexture = tiled("normal");
+  // One image holds occlusion, roughness and metalness in its three channels.
+  rock.metallicTexture = tiled("arm");
+  rock.useAmbientOcclusionFromMetallicTextureRed = true;
+  rock.useRoughnessFromMetallicTextureGreen = true;
+  rock.useRoughnessFromMetallicTextureAlpha = false;
+  rock.useMetallnessFromMetallicTextureBlue = true;
+  rock.metallic = 1;
+  rock.roughness = 1;
+  rock.specularIntensity = 0.35;
+  rock.albedoColor = new Color3(0.75, 0.68, 0.62);
+  ground.material = rock;
+  ground.scaling.set(4, 1, 4);
+
+  // ---- Props ----
+  const containers = new Map<string, Promise<AssetContainer>>();
+  const load = (id: string) => {
+    let container = containers.get(id);
+    if (!container) {
+      container = LoadAssetContainerAsync(`${ROOT}${id}/${id}.gltf`, scene);
+      containers.set(id, container);
+    }
+    return container;
+  };
+
+  /** A copy of a model, `size` wide at most, resting on the ground. */
+  async function put(id: string, x: number, z: number, size: number, turn: number, sink = 0.08) {
+    const container = await load(id);
+    if (scene.isDisposed) return;
+    const holder = new TransformNode(`real-${id}`, scene);
+    const copy = container.instantiateModelsToScene(undefined, false);
+    for (const node of copy.rootNodes) node.parent = holder;
+    const meshes = holder.getChildMeshes() as AbstractMesh[];
+    const bounds = () => {
+      holder.computeWorldMatrix(true);
+      for (const mesh of meshes) mesh.computeWorldMatrix(true);
+      return holder.getHierarchyBoundingVectors(true);
+    };
+    const first = bounds();
+    const extent = first.max.subtract(first.min);
+    holder.scaling.setAll(size / Math.max(extent.x, extent.z, extent.y, 0.001));
+    holder.rotation.y = turn;
+    const placed = bounds();
+    holder.position.set(
+      x - (placed.min.x + placed.max.x) / 2,
+      -placed.min.y - (placed.max.y - placed.min.y) * sink,
+      z - (placed.min.z + placed.max.z) / 2
+    );
+    for (const mesh of meshes) {
+      mesh.isPickable = false;
+      mesh.receiveShadows = true;
+      shadows.addShadowCaster(mesh);
+    }
+  }
+
+  const report = (error: unknown) => console.warn("[realistic] model failed to load", error);
+  props.forEach((prop, i) => {
+    const turn = i * 2.4;
+    const reach = Math.max(prop.solid, 0.8);
+    if (prop.file.includes("barrel")) {
+      for (const [dx, dz] of [[-0.45, 0], [0.45, 0.1], [0, 0.6]]) put("Barrel_01", prop.x + dx, prop.z + dz, 1.1, turn + dx, 0).catch(report);
+    } else if (prop.file.includes("turret") || prop.file.includes("pipe") || prop.file.includes("platform")) {
+      put("concrete_road_barrier", prop.x, prop.z, reach * 2.6, turn, 0).catch(report);
+    } else {
+      put(i % 2 ? "boulder_01" : "namaqualand_boulder_02", prop.x, prop.z, reach * 2.6, turn, 0.15).catch(report);
+    }
+  });
+
+  // A ring of large rocks closes the horizon, beyond the reach of the player.
+  for (let i = 0; i < 26; i++) {
+    const angle = (i / 26) * Math.PI * 2;
+    const distance = 45 + ((i * 7) % 11);
+    put(i % 2 ? "boulder_01" : "namaqualand_boulder_02", Math.cos(angle) * distance, Math.sin(angle) * distance, 9 + ((i * 5) % 9), i * 1.7, 0.25).catch(
+      report
+    );
+  }
+}

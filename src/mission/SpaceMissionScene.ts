@@ -1,0 +1,611 @@
+// The space sortie: a third-person dogfight in an asteroid field. Same contract as MissionScene.
+import { Engine } from "@babylonjs/core/Engines/engine";
+import { Scene } from "@babylonjs/core/scene";
+import { UniversalCamera } from "@babylonjs/core/Cameras/universalCamera";
+import { HemisphericLight } from "@babylonjs/core/Lights/hemisphericLight";
+import { DirectionalLight } from "@babylonjs/core/Lights/directionalLight";
+import { GlowLayer } from "@babylonjs/core/Layers/glowLayer";
+import { DefaultRenderingPipeline } from "@babylonjs/core/PostProcesses/RenderPipeline/Pipelines/defaultRenderingPipeline";
+import { LoadAssetContainerAsync } from "@babylonjs/core/Loading/sceneLoader";
+import { PBRMaterial } from "@babylonjs/core/Materials/PBR/pbrMaterial";
+import { StandardMaterial } from "@babylonjs/core/Materials/standardMaterial";
+import { HDRCubeTexture } from "@babylonjs/core/Materials/Textures/hdrCubeTexture";
+import { DynamicTexture } from "@babylonjs/core/Materials/Textures/dynamicTexture";
+import { Color3, Color4 } from "@babylonjs/core/Maths/math.color";
+import { Matrix, Vector3 } from "@babylonjs/core/Maths/math.vector";
+import { MeshBuilder } from "@babylonjs/core/Meshes/meshBuilder";
+import type { Mesh } from "@babylonjs/core/Meshes/mesh";
+import { TransformNode } from "@babylonjs/core/Meshes/transformNode";
+import { AdvancedDynamicTexture } from "@babylonjs/gui/2D/advancedDynamicTexture";
+import { Button } from "@babylonjs/gui/2D/controls/button";
+import { Control } from "@babylonjs/gui/2D/controls/control";
+import { Rectangle } from "@babylonjs/gui/2D/controls/rectangle";
+import { StackPanel } from "@babylonjs/gui/2D/controls/stackPanel";
+import { TextBlock } from "@babylonjs/gui/2D/controls/textBlock";
+import "@babylonjs/core/Layers/effectLayerSceneComponent";
+import "@babylonjs/core/PostProcesses/RenderPipeline/postProcessRenderPipelineManagerSceneComponent";
+import "@babylonjs/core/Engines/Extensions/engine.rawTexture";
+import "@babylonjs/loaders/glTF/2.0";
+import type { IGameScene } from "../core/SceneManager";
+import { playSfx } from "../core/AudioManager";
+import { fitToScreen } from "../core/fitToScreen";
+import { createCard, THEME } from "../core/hudTheme";
+import { createTouchControls } from "./touchControls";
+import { commanderStats, MissionContext, MissionResult, planMission } from "./missions";
+import { bounceOff, createField, FIELD_RADIUS, heading, segmentHits, turnTowards } from "./spaceRules";
+
+const ROOT = "/assets/realistic/";
+const ROCKS = ["boulder_01", "namaqualand_boulder_02"];
+const ASTEROID_COUNT = 90;
+const SHIP_RADIUS = 1.2;
+const CRUISE_SPEED = 16;
+const BOOST_SPEED = 30;
+const BRAKE_SPEED = 6;
+const TURN_RATE = 1.7;
+const MOUSE_SENSITIVITY = 0.0022;
+const MAX_PITCH = 1.2;
+const FIRE_INTERVAL_MS = 160;
+const LASER_SPEED = 120;
+const LASER_DAMAGE = 12;
+const ENEMY_SPEED = 12;
+const ENEMY_TURN_RATE = 1.1;
+const ENEMY_FIRE_RANGE = 55;
+const ENEMY_FIRE_INTERVAL_MS = 1500;
+const ENEMY_SHOT_SPEED = 38;
+const ENEMY_SHOT_DAMAGE = 6;
+const ROCK_DAMAGE = 12;
+const DODGE_MS = 450;
+const DODGE_COOLDOWN_MS = 1800;
+const GRACE_MS = 3000;
+const AIM_ASSIST = Math.cos((6 * Math.PI) / 180);
+
+interface Ship {
+  node: TransformNode;
+  yaw: number;
+  pitch: number;
+}
+
+interface Enemy extends Ship {
+  health: number;
+  nextShotMs: number;
+  marker: Rectangle;
+}
+
+interface Shot {
+  mesh: Mesh;
+  velocity: Vector3;
+  ttlMs: number;
+  friendly: boolean;
+}
+
+export function createSpaceMissionScene(
+  engine: Engine,
+  context: MissionContext,
+  onMissionEnd: (result: MissionResult) => void
+): IGameScene & { showAlert(message: string): void } {
+  const plan = planMission(context);
+  const commander = commanderStats(context.commanderLevel ?? 1);
+  const touch = window.matchMedia("(pointer: coarse)").matches;
+  const canvas = engine.getRenderingCanvas() as HTMLCanvasElement;
+
+  const scene = new Scene(engine);
+  scene.clearColor = new Color4(0.008, 0.01, 0.022, 1);
+  scene.environmentTexture = new HDRCubeTexture(`${ROOT}sky_night_2k.hdr`, scene, 256, false, true, false, true);
+  scene.environmentIntensity = 0.5;
+
+  const fill = new HemisphericLight("spaceFill", new Vector3(0, 1, 0), scene);
+  fill.intensity = 0.25;
+  fill.diffuse = new Color3(0.5, 0.6, 0.9);
+  const sun = new DirectionalLight("spaceSun", new Vector3(-0.6, -0.4, 0.7).normalize(), scene);
+  sun.intensity = 3;
+  sun.diffuse = new Color3(1, 0.92, 0.82);
+
+  const glowing = (name: string, color: Color3) => {
+    const material = new StandardMaterial(name, scene);
+    material.emissiveColor = color;
+    material.disableLighting = true;
+    return material;
+  };
+
+  // ---- Stars, which stay put however far the ship flies ----
+  const starTexture = new DynamicTexture("stars", { width: 2048, height: 1024 }, scene, true);
+  {
+    const ctx = starTexture.getContext();
+    ctx.fillStyle = "#02030a";
+    ctx.fillRect(0, 0, 2048, 1024);
+    for (let i = 0; i < 3200; i++) {
+      const bright = Math.random();
+      ctx.fillStyle = `rgba(${200 + Math.random() * 55},${210 + Math.random() * 45},255,${0.25 + bright * 0.75})`;
+      const size = bright > 0.97 ? 2.6 : bright > 0.8 ? 1.5 : 0.9;
+      ctx.fillRect(Math.random() * 2048, Math.random() * 1024, size, size);
+    }
+    starTexture.update();
+  }
+  const stars = MeshBuilder.CreateSphere("starDome", { diameter: 900, segments: 16, sideOrientation: 1 }, scene);
+  const starMaterial = glowing("starDome", Color3.Black());
+  starMaterial.emissiveTexture = starTexture;
+  starMaterial.diffuseColor = starMaterial.specularColor = Color3.Black();
+  stars.material = starMaterial;
+  stars.infiniteDistance = true;
+
+
+  // ---- Asteroids ----
+  const field = createField(ASTEROID_COUNT);
+  ROCKS.forEach((id, kind) => {
+    LoadAssetContainerAsync(`${ROOT}${id}/${id}.gltf`, scene)
+      .then((container) => {
+        if (scene.isDisposed) return;
+        field.forEach((rock, i) => {
+          if (i % ROCKS.length !== kind) return;
+          const holder = new TransformNode(`asteroid-${i}`, scene);
+          const copy = container.instantiateModelsToScene(undefined, false);
+          for (const node of copy.rootNodes) node.parent = holder;
+          holder.computeWorldMatrix(true);
+          const bounds = holder.getHierarchyBoundingVectors(true);
+          const size = bounds.max.subtract(bounds.min);
+          const centre = bounds.max.add(bounds.min).scale(0.5);
+          // Slightly larger than the collision sphere, as a rock is never round.
+          const scale = (rock.radius * 2.3) / Math.max(size.x, size.y, size.z, 0.001);
+          const pivot = new TransformNode(`asteroidPivot-${i}`, scene);
+          holder.parent = pivot;
+          holder.scaling.setAll(scale);
+          holder.position = centre.scale(-scale);
+          pivot.position.set(rock.x, rock.y, rock.z);
+          pivot.rotation.set(i * 1.3, i * 2.1, i * 0.7);
+        });
+      })
+      .catch((error: unknown) => console.warn("[space] asteroid failed to load", error));
+  });
+
+  // ---- Ships, built from shapes ----
+  const metal = (name: string, color: Color3) => {
+    const material = new PBRMaterial(name, scene);
+    material.albedoColor = color;
+    material.metallic = 0.85;
+    material.roughness = 0.38;
+    return material;
+  };
+  function createShip(name: string, hull: PBRMaterial, flame: StandardMaterial): TransformNode {
+    const node = new TransformNode(name, scene);
+    const add = (mesh: Mesh, material: PBRMaterial | StandardMaterial, x: number, y: number, z: number) => {
+      mesh.material = material;
+      mesh.parent = node;
+      mesh.position.set(x, y, z);
+      return mesh;
+    };
+    const body = add(MeshBuilder.CreateCylinder(`${name}-body`, { height: 2.4, diameterTop: 0.15, diameterBottom: 0.8, tessellation: 10 }, scene), hull, 0, 0, 0.2);
+    body.rotation.x = Math.PI / 2;
+    add(MeshBuilder.CreateSphere(`${name}-canopy`, { diameterX: 0.38, diameterY: 0.3, diameterZ: 0.8 }, scene), glass, 0, 0.27, 0.15);
+    for (const side of [-1, 1]) {
+      const wing = add(MeshBuilder.CreateBox(`${name}-wing`, { width: 1.4, height: 0.07, depth: 0.7 }, scene), hull, side * 0.85, -0.05, -0.45);
+      wing.rotation.y = side * 0.42;
+      add(MeshBuilder.CreateBox(`${name}-fin`, { width: 0.06, height: 0.5, depth: 0.45 }, scene), hull, side * 1.45, 0.14, -0.8);
+      add(MeshBuilder.CreateCylinder(`${name}-gun`, { height: 1, diameter: 0.11 }, scene), hull, side * 1.45, -0.1, -0.35).rotation.x = Math.PI / 2;
+      add(MeshBuilder.CreateCylinder(`${name}-engine`, { height: 0.8, diameter: 0.34 }, scene), hull, side * 0.34, -0.03, -0.95).rotation.x = Math.PI / 2;
+      add(MeshBuilder.CreateSphere(`${name}-flame`, { diameter: 0.28, segments: 8 }, scene), flame, side * 0.34, -0.03, -1.4);
+    }
+    return node;
+  }
+  const glass = metal("canopy", new Color3(0.9, 0.7, 0.25));
+  glass.roughness = 0.08;
+  const playerHull = metal("playerHull", new Color3(0.82, 0.85, 0.9));
+  const enemyHull = metal("enemyHull", new Color3(0.4, 0.1, 0.09));
+  const blueFlame = glowing("blueFlame", new Color3(0.25, 0.75, 1));
+  const redFlame = glowing("redFlame", new Color3(1, 0.35, 0.1));
+  const friendlyLaser = glowing("friendlyLaser", new Color3(0.3, 1, 0.9));
+  const enemyLaser = glowing("enemyLaser", new Color3(1, 0.25, 0.2));
+
+  const player: Ship = { node: createShip("playerShip", playerHull, blueFlame), yaw: 0, pitch: 0 };
+
+  const camera = new UniversalCamera("spaceCamera", new Vector3(0, 2.4, -9), scene);
+  camera.minZ = 0.2;
+  camera.maxZ = 2000;
+  camera.fov = 1;
+  scene.activeCamera = camera;
+  const pipeline = new DefaultRenderingPipeline("spacePipeline", true, scene, [camera]);
+  pipeline.bloomEnabled = true;
+  pipeline.bloomThreshold = 0.7;
+  pipeline.bloomWeight = 0.4;
+  pipeline.fxaaEnabled = true;
+  const glow = new GlowLayer("spaceGlow", scene);
+  glow.intensity = 0.8;
+  glow.addExcludedMesh(stars);
+
+  // ---- HUD ----
+  const ui = AdvancedDynamicTexture.CreateFullscreenUI("SpaceHUD", true, scene);
+  fitToScreen(ui, scene);
+  const card = (name: string, width: number, top: number, alignment: number) => {
+    const rect = createCard(name, width, 36, 18);
+    rect.verticalAlignment = alignment;
+    rect.topInPixels = top;
+    const text = new TextBlock(`${name}-text`, "");
+    text.fontSize = 14;
+    text.color = THEME.text;
+    rect.addControl(text);
+    ui.addControl(rect);
+    return { rect, text };
+  };
+  const status = card("spaceStatus", 520, 12, Control.VERTICAL_ALIGNMENT_TOP);
+  const dodgeCard = card("spaceDodge", 280, -14, Control.VERTICAL_ALIGNMENT_BOTTOM);
+  const alertCard = card("spaceAlert", 560, 56, Control.VERTICAL_ALIGNMENT_TOP);
+  alertCard.rect.color = THEME.danger;
+  alertCard.rect.isVisible = false;
+  let alertTimeout: number | undefined;
+  function showAlert(message: string) {
+    alertCard.text.text = `Sur la carte : ${message}`;
+    alertCard.rect.isVisible = true;
+    window.clearTimeout(alertTimeout);
+    alertTimeout = window.setTimeout(() => (alertCard.rect.isVisible = false), 6000);
+  }
+
+  const crosshair = new TextBlock("spaceCrosshair", "+");
+  crosshair.color = "#ffffff";
+  crosshair.fontSize = 30;
+  ui.addControl(crosshair);
+  /** Points at the nearest enemy while none is on screen. */
+  const compass = new TextBlock("spaceCompass", "▲");
+  compass.color = "#ff6a5a";
+  compass.fontSize = 24;
+  compass.width = "40px";
+  compass.height = "40px";
+  ui.addControl(compass);
+
+  const controlsHelp = touch
+    ? "Manche : virer et accélérer · glisser : viser"
+    : "Souris : piloter · clic : tirer · Z/S : accélérer, freiner · Espace : tonneau · Échap : pause";
+  const centerMsg = new TextBlock("spaceCenter", "");
+  centerMsg.color = THEME.text;
+  centerMsg.fontSize = 18;
+  centerMsg.textWrapping = true;
+  centerMsg.width = "720px";
+  centerMsg.height = "120px";
+  centerMsg.top = "-170px";
+  centerMsg.outlineWidth = 4;
+  centerMsg.outlineColor = "#000000";
+  centerMsg.text = `${plan.briefing}\n${controlsHelp}`;
+  ui.addControl(centerMsg);
+
+  // ---- Enemies ----
+  const enemies: Enemy[] = Array.from({ length: plan.enemyCount }, (_, i) => {
+    const angle = -0.9 + (i / Math.max(1, plan.enemyCount - 1)) * 1.8;
+    const node = createShip(`raider${i}`, enemyHull, redFlame);
+    node.position.set(Math.sin(angle) * 75, ((i % 3) - 1) * 8, Math.cos(angle) * 75);
+    const marker = new Rectangle(`raiderMarker${i}`);
+    marker.widthInPixels = 34;
+    marker.heightInPixels = 34;
+    marker.thickness = 2;
+    marker.color = "#ff6a5a";
+    marker.rotation = Math.PI / 4;
+    ui.addControl(marker);
+    marker.linkWithMesh(node);
+    return { node, yaw: angle + Math.PI, pitch: 0, health: plan.enemyHealth, nextShotMs: 1500 + i * 300, marker };
+  });
+
+  // ---- State and input ----
+  const shots: Shot[] = [];
+  let health = commander.maxHealth;
+  let paused = false;
+  let ended = false;
+  let firing = false;
+  let fireCooldownMs = 0;
+  let dodgeMs = 0;
+  let dodgeCooldownMs = 0;
+  let graceMs = GRACE_MS;
+  let rockCooldownMs = 0;
+  let roll = 0;
+  const keys: Record<string, boolean> = {};
+
+  const steer = (dx: number, dy: number, sensitivity: number) => {
+    if (paused || ended) return;
+    player.yaw += dx * sensitivity;
+    player.pitch = Math.max(-MAX_PITCH, Math.min(MAX_PITCH, player.pitch + dy * sensitivity));
+    roll = Math.max(-0.8, Math.min(0.8, roll - dx * sensitivity * 2.5));
+  };
+  const dodge = () => {
+    if (paused || ended || dodgeCooldownMs > 0) return;
+    dodgeMs = DODGE_MS;
+    dodgeCooldownMs = DODGE_COOLDOWN_MS * commander.dashCooldownFactor;
+  };
+  const resume = () => {
+    if (ended) return;
+    paused = false;
+    centerMsg.isVisible = false;
+  };
+  const pause = () => {
+    if (paused || ended) return;
+    paused = true;
+    firing = false;
+    centerMsg.text = `PAUSE\nCliquez pour reprendre.\n${controlsHelp}`;
+    centerMsg.isVisible = true;
+  };
+  const onKeyDown = (e: KeyboardEvent) => {
+    keys[e.code] = true;
+    if (e.code === "Space") {
+      e.preventDefault();
+      dodge();
+    }
+    if (e.code === "Escape") pause();
+  };
+  const onKeyUp = (e: KeyboardEvent) => (keys[e.code] = false);
+  const onMouseMove = (e: MouseEvent) => {
+    if (document.pointerLockElement === canvas) steer(e.movementX, e.movementY, MOUSE_SENSITIVITY);
+  };
+  const onPointerDown = (e: PointerEvent) => {
+    resume();
+    if (e.pointerType === "touch") return;
+    if (document.pointerLockElement !== canvas) canvas.requestPointerLock();
+    if (e.button === 0) firing = true;
+  };
+  const onPointerUp = () => (firing = false);
+  const onLockChange = () => {
+    if (document.pointerLockElement !== canvas) pause();
+  };
+  window.addEventListener("keydown", onKeyDown);
+  window.addEventListener("keyup", onKeyUp);
+  window.addEventListener("mousemove", onMouseMove);
+  window.addEventListener("pointerup", onPointerUp);
+  window.addEventListener("blur", pause);
+  canvas.addEventListener("pointerdown", onPointerDown);
+  document.addEventListener("pointerlockchange", onLockChange);
+  const pad = touch
+    ? createTouchControls(canvas, {
+        look: (dx, dy) => {
+          resume();
+          steer(dx, dy, MOUSE_SENSITIVITY * 2.5);
+        },
+        fire: () => {
+          resume();
+          shoot();
+        },
+        dash: dodge,
+      })
+    : null;
+
+  // ---- Combat ----
+  function addShot(from: Vector3, direction: Vector3, friendly: boolean) {
+    const mesh = MeshBuilder.CreateBox("laser", { width: 0.14, height: 0.14, depth: friendly ? 2.4 : 1.4 }, scene);
+    mesh.position.copyFrom(from);
+    mesh.lookAt(from.add(direction));
+    mesh.material = friendly ? friendlyLaser : enemyLaser;
+    shots.push({ mesh, velocity: direction.scale(friendly ? LASER_SPEED : ENEMY_SHOT_SPEED), ttlMs: friendly ? 1100 : 2200, friendly });
+  }
+
+  function shoot() {
+    if (paused || ended || fireCooldownMs > 0) return;
+    fireCooldownMs = FIRE_INTERVAL_MS;
+    const nose = heading(player.yaw, player.pitch);
+    const forward = new Vector3(nose.x, nose.y, nose.z);
+    const right = new Vector3(Math.cos(player.yaw), 0, -Math.sin(player.yaw));
+    // The guns lean towards an enemy that is nearly in the sights.
+    let aim = forward;
+    let best = AIM_ASSIST;
+    for (const enemy of enemies) {
+      if (enemy.health <= 0) continue;
+      const towards = enemy.node.position.subtract(player.node.position).normalize();
+      const alignment = Vector3.Dot(towards, forward);
+      if (alignment > best) {
+        best = alignment;
+        aim = towards;
+      }
+    }
+    for (const side of [-1.45, 1.45]) addShot(player.node.position.add(right.scale(side)).add(aim.scale(1.2)), aim, true);
+    playSfx("shot");
+  }
+
+  function damage(amount: number) {
+    if (dodgeMs > 0) return;
+    health -= amount * (context.damageFactor ?? 1);
+    playSfx("hurt");
+  }
+
+  function destroy(enemy: Enemy) {
+    const blast = MeshBuilder.CreateSphere("blast", { diameter: 2, segments: 12 }, scene);
+    blast.position.copyFrom(enemy.node.position);
+    blast.material = glowing("blast", new Color3(1, 0.55, 0.15));
+    let age = 0;
+    const observer = scene.onBeforeRenderObservable.add(() => {
+      age += engine.getDeltaTime();
+      blast.scaling.setAll(1 + age / 90);
+      blast.visibility = Math.max(0, 1 - age / 450);
+      if (age < 450) return;
+      scene.onBeforeRenderObservable.remove(observer);
+      blast.material?.dispose();
+      blast.dispose();
+    });
+    enemy.marker.dispose();
+    enemy.node.dispose();
+    playSfx("raidDamage");
+  }
+
+  function finish(success: boolean) {
+    if (ended) return;
+    ended = true;
+    firing = false;
+    pad?.dispose();
+    centerMsg.isVisible = false;
+    crosshair.isVisible = compass.isVisible = false;
+    if (document.pointerLockElement === canvas) document.exitPointerLock();
+    playSfx(success ? "victory" : "defeat");
+    const result: MissionResult = { success, reward: success ? plan.reward : { minerals: 0, energy: 0, tools: 0 } };
+
+    const backdrop = new Rectangle("spaceEnd");
+    backdrop.thickness = 0;
+    backdrop.background = "rgba(0,0,0,0.72)";
+    backdrop.isPointerBlocker = true;
+    ui.addControl(backdrop);
+    const stack = new StackPanel("spaceEndStack");
+    stack.spacing = 14;
+    backdrop.addControl(stack);
+    const line = (text: string, color: string, size: number) => {
+      const block = new TextBlock(`spaceEnd-${size}`, text);
+      block.color = color;
+      block.fontSize = size;
+      block.height = `${size + 14}px`;
+      stack.addControl(block);
+    };
+    line(success ? "MISSION RÉUSSIE" : "MISSION ÉCHOUÉE", success ? "#4ae2a0" : "#e24a4a", 34);
+    const { minerals, energy, tools } = result.reward;
+    line(success ? `Butin : +${minerals} minerais · +${energy} énergie · +${tools} outils` : "Aucun butin cette fois.", "#c9d6e8", 18);
+    const back = Button.CreateSimpleButton("spaceBack", "Retour à la carte");
+    back.width = "220px";
+    back.height = "46px";
+    back.color = "white";
+    back.background = "#2a4a6f";
+    back.cornerRadius = 6;
+    // Deferred: the caller disposes this scene, which must not happen while it is still in use.
+    back.onPointerUpObservable.addOnce(() => setTimeout(() => onMissionEnd(result), 0));
+    stack.addControl(back);
+  }
+
+  /** Keeps a ship inside the field by turning it back to the centre. */
+  function keepInside(ship: Ship, dt: number) {
+    const p = ship.node.position;
+    if (p.length() < FIELD_RADIUS) return;
+    ship.yaw = turnTowards(ship.yaw, Math.atan2(-p.x, -p.z), 2.5 * dt);
+    ship.pitch = turnTowards(ship.pitch, Math.atan2(p.y, Math.hypot(p.x, p.z)), 2.5 * dt);
+  }
+
+  function advance(ship: Ship, speed: number, dt: number): boolean {
+    const nose = heading(ship.yaw, ship.pitch);
+    const p = ship.node.position;
+    const next = bounceOff({ x: p.x + nose.x * speed * dt, y: p.y + nose.y * speed * dt, z: p.z + nose.z * speed * dt }, SHIP_RADIUS, field);
+    p.set(next.x, next.y, next.z);
+    return next.hit;
+  }
+
+  // ---- Main loop ----
+  scene.onBeforeRenderObservable.add(() => {
+    const dtMs = Math.min(50, engine.getDeltaTime());
+    const dt = dtMs / 1000;
+    const running = !paused && !ended;
+    if (running) {
+      fireCooldownMs -= dtMs;
+      dodgeMs -= dtMs;
+      dodgeCooldownMs -= dtMs;
+      rockCooldownMs -= dtMs;
+      graceMs -= dtMs;
+      if (graceMs <= 0) centerMsg.isVisible = false;
+      health = Math.min(commander.maxHealth, health + commander.regenPerSecond * dt);
+
+      const turn = (keys["KeyD"] || keys["ArrowRight"] ? 1 : 0) - (keys["KeyA"] || keys["ArrowLeft"] ? 1 : 0) + (pad?.stick.x ?? 0);
+      const climb = (keys["ArrowDown"] ? 1 : 0) - (keys["ArrowUp"] ? 1 : 0);
+      if (turn || climb) steer(turn, climb, TURN_RATE * dt);
+      const throttle = pad?.stick.y ?? 0;
+      const speed = keys["KeyW"] || throttle > 0.4 ? BOOST_SPEED : keys["KeyS"] || throttle < -0.4 ? BRAKE_SPEED : CRUISE_SPEED;
+      keepInside(player, dt);
+      if (advance(player, speed, dt) && rockCooldownMs <= 0) {
+        rockCooldownMs = 700;
+        damage(ROCK_DAMAGE);
+      }
+      if (firing) shoot();
+
+      for (const enemy of enemies) {
+        if (enemy.health <= 0) continue;
+        const towards = player.node.position.subtract(enemy.node.position);
+        const distance = towards.length();
+        // Closes in, then peels off instead of ramming.
+        const away = distance < 16 ? Math.PI : 0;
+        enemy.yaw = turnTowards(enemy.yaw, Math.atan2(towards.x, towards.z) + away, ENEMY_TURN_RATE * dt);
+        enemy.pitch = turnTowards(enemy.pitch, -Math.atan2(towards.y, Math.hypot(towards.x, towards.z)), ENEMY_TURN_RATE * dt);
+        keepInside(enemy, dt);
+        if (advance(enemy, graceMs > 0 ? ENEMY_SPEED / 3 : ENEMY_SPEED, dt)) enemy.yaw += 2 * dt;
+        enemy.node.rotation.set(enemy.pitch, enemy.yaw, 0);
+
+        enemy.nextShotMs -= dtMs;
+        const nose = heading(enemy.yaw, enemy.pitch);
+        const aim = towards.scale(1 / (distance || 1));
+        const facing = aim.x * nose.x + aim.y * nose.y + aim.z * nose.z;
+        const hidden = field.some((rock) => segmentHits(enemy.node.position, player.node.position, rock, rock.radius));
+        if (graceMs <= 0 && enemy.nextShotMs <= 0 && distance < ENEMY_FIRE_RANGE && facing > 0.8 && !hidden) {
+          enemy.nextShotMs = ENEMY_FIRE_INTERVAL_MS;
+          addShot(enemy.node.position.add(aim.scale(1.8)), aim, false);
+        }
+      }
+
+      for (let i = shots.length - 1; i >= 0; i--) {
+        const shot = shots[i];
+        const from = shot.mesh.position.clone();
+        shot.mesh.position.addInPlace(shot.velocity.scale(dt));
+        shot.ttlMs -= dtMs;
+        let spent = shot.ttlMs <= 0 || field.some((rock) => segmentHits(from, shot.mesh.position, rock, rock.radius));
+        if (!spent && shot.friendly) {
+          const target = enemies.find((e) => e.health > 0 && segmentHits(from, shot.mesh.position, e.node.position, 1.8));
+          if (target) {
+            spent = true;
+            target.health -= LASER_DAMAGE * commander.damageFactor;
+            if (target.health <= 0) destroy(target);
+          }
+        } else if (!spent && segmentHits(from, shot.mesh.position, player.node.position, SHIP_RADIUS)) {
+          spent = true;
+          damage(ENEMY_SHOT_DAMAGE);
+        }
+        if (spent) {
+          shot.mesh.dispose();
+          shots.splice(i, 1);
+        }
+      }
+    }
+
+    // Banks into turns and spins during a dodge.
+    roll *= Math.max(0, 1 - dt * 3);
+    const spin = dodgeMs > 0 ? (1 - dodgeMs / DODGE_MS) * Math.PI * 2 : 0;
+    player.node.rotation.set(player.pitch, player.yaw, roll + spin);
+
+    const nose = heading(player.yaw, player.pitch);
+    const forward = new Vector3(nose.x, nose.y, nose.z);
+    const up = new Vector3(Math.sin(player.pitch) * Math.sin(player.yaw), Math.cos(player.pitch), Math.sin(player.pitch) * Math.cos(player.yaw));
+    camera.position.copyFrom(player.node.position.add(forward.scale(-9)).add(up.scale(2.4)));
+    camera.rotation.set(player.pitch, player.yaw, 0);
+
+    // Sights and the pointer to whoever is out of view.
+    const viewport = camera.viewport.toGlobal(engine.getRenderWidth(), engine.getRenderHeight());
+    const onScreen = (point: Vector3) => {
+      const projected = Vector3.Project(point, Matrix.Identity(), scene.getTransformMatrix(), viewport);
+      return projected.z > 0 && projected.z < 1 && projected.x > 0 && projected.x < viewport.width && projected.y > 0 && projected.y < viewport.height;
+    };
+    crosshair.moveToVector3(player.node.position.add(forward.scale(60)), scene);
+    const alive = enemies.filter((e) => e.health > 0);
+    for (const enemy of alive) enemy.marker.isVisible = onScreen(enemy.node.position);
+    const lost = !ended && alive.length > 0 && !alive.some((e) => onScreen(e.node.position));
+    compass.isVisible = lost;
+    if (lost) {
+      const nearest = alive.reduce((a, b) =>
+        Vector3.DistanceSquared(a.node.position, player.node.position) < Vector3.DistanceSquared(b.node.position, player.node.position) ? a : b
+      );
+      const local = Vector3.TransformCoordinates(nearest.node.position, camera.getViewMatrix());
+      const angle = Math.atan2(local.x, local.y);
+      compass.leftInPixels = Math.sin(angle) * 220;
+      compass.topInPixels = -Math.cos(angle) * 220;
+      compass.rotation = angle;
+    }
+
+    status.text.text = `Coque : ${Math.max(0, Math.ceil(health))}/${commander.maxHealth} · Chasseurs ennemis : ${alive.length}`;
+    status.text.color = health < commander.maxHealth * 0.3 ? THEME.danger : THEME.text;
+    dodgeCard.text.text = dodgeCooldownMs <= 0 ? "Tonneau prêt (Espace)" : "Tonneau en recharge…";
+    dodgeCard.text.color = dodgeCooldownMs <= 0 ? THEME.gain : THEME.muted;
+
+    if (health <= 0) finish(false);
+    else if (alive.length === 0) finish(true);
+  });
+
+  return {
+    scene,
+    showAlert,
+    dispose() {
+      window.clearTimeout(alertTimeout);
+      window.removeEventListener("keydown", onKeyDown);
+      window.removeEventListener("keyup", onKeyUp);
+      window.removeEventListener("mousemove", onMouseMove);
+      window.removeEventListener("pointerup", onPointerUp);
+      window.removeEventListener("blur", pause);
+      canvas.removeEventListener("pointerdown", onPointerDown);
+      document.removeEventListener("pointerlockchange", onLockChange);
+      pad?.dispose();
+      if (document.pointerLockElement === canvas) document.exitPointerLock();
+      ui.dispose();
+      pipeline.dispose();
+      glow.dispose();
+      scene.dispose();
+    },
+  };
+}

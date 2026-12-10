@@ -37,6 +37,8 @@ export interface BaseState {
   queue: { label: string; ratio: number } | null;
   mission: string;
   missionReady: boolean;
+  /** The space sortie, from the space age on. */
+  space: string | null;
   /** Null when there is nothing to mend. */
   repair: { hull: string; hullReady: boolean; all: string; allReady: boolean } | null;
 }
@@ -45,6 +47,7 @@ export interface BaseActions {
   onCard: (tab: BaseTab, id: string) => void;
   onResearch: () => void;
   onMission: () => void;
+  onSpaceMission: () => void;
   onRename: (name: string) => void;
   onCycleResource: () => void;
   onRepairIntegrity: () => void;
@@ -208,6 +211,7 @@ export function createBasePanel(ui: AdvancedDynamicTexture, actions: BaseActions
   const queueFill = place(content, block("baseQueueFill", THEME.warning, 3), 18, 660, 0, 6);
 
   const mission = button(content, "launchMissionButton", 18, 676, INNER, 40, actions.onMission);
+  const space = button(content, "spaceMissionButton", 18 + (INNER + GAP) / 2, 676, (INNER - GAP) / 2, 40, actions.onSpaceMission);
 
   /** Safe to call every frame: Babylon only redraws the properties that actually change. */
   function update(state: BaseState) {
@@ -239,6 +243,9 @@ export function createBasePanel(ui: AdvancedDynamicTexture, actions: BaseActions
     queueTrack.isVisible = queueFill.isVisible = Boolean(state.queue);
     queueFill.widthInPixels = Math.round(INNER * Math.min(1, Math.max(0, state.queue?.ratio ?? 0)));
     paint(mission, state.mission, state.missionReady);
+    mission.widthInPixels = state.space ? (INNER - GAP) / 2 : INNER;
+    space.isVisible = Boolean(state.space);
+    if (state.space) paint(space, state.space, state.missionReady);
     repairHull.isVisible = repairAll.isVisible = Boolean(state.repair);
     intact.isVisible = !state.repair;
     if (state.repair) {

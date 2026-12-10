@@ -6,7 +6,8 @@ export interface MissionContext {
   specialization: PlanetSpecialization;
   eraIndex: number;
   /** Defaults to a normal expedition. */
-  kind?: "expedition" | "incursion" | "assault";
+  /** "space" is the dogfight among asteroids. */
+  kind?: "expedition" | "incursion" | "assault" | "space";
   /** From the difficulty. */
   damageFactor?: number;
   /** Above 1 while at war. */
@@ -95,9 +96,11 @@ function scenery(haze: Scenery["haze"], turbidity: number, rayleigh: number, fil
   return { haze, turbidity, rayleigh, props };
 }
 
-type Theme = PlanetSpecialization | "incursion" | "assault";
+type Theme = PlanetSpecialization | "incursion" | "assault" | "space";
 
 const SCENERY: Record<Theme, Scenery> = {
+  // The asteroid field lays out its own decor.
+  space: scenery([0, 0, 0], 0, 0, []),
   balanced: scenery([0.55, 0.45, 0.38], 10, 2, ["platform_small.glb", "hangar_smallA.glb", "rock_largeA.glb", "barrels.glb", "rock_largeB.glb", "rover.glb", "rocks_smallA.glb", "rock.glb"]),
   mining: scenery([0.35, 0.37, 0.45], 4, 0.6, ["rock_largeA.glb", "rock_largeB.glb", "craterLarge.glb", "rock.glb", "rover.glb", "rock_largeA.glb", "rock_largeB.glb", "rocks_smallA.glb"]),
   energy: scenery([0.65, 0.55, 0.25], 18, 3, ["pipe_cross.glb", "platform_large.glb", "pipe_straight.glb", "barrels.glb", "pipe_cross.glb", "turret_single.glb", "platform_small.glb", "pipe_straight.glb"]),
@@ -136,7 +139,7 @@ export function isCovered(from: { x: number; z: number }, to: { x: number; z: nu
 
 type Template = Omit<MissionPlan, "bossHealth" | "boss" | "scenery">;
 
-const TEMPLATES: Record<PlanetSpecialization | "incursion" | "assault", Template> = {
+const TEMPLATES: Record<Theme, Template> = {
   balanced: {
     objective: "eliminate",
     briefing: "Éliminez tous les intrus.",
@@ -191,6 +194,17 @@ const TEMPLATES: Record<PlanetSpecialization | "incursion" | "assault", Template
     surviveSeconds: 30,
     ground: "#46653a",
     reward: { minerals: 90, energy: 60, tools: 15 },
+  },
+  space: {
+    objective: "eliminate",
+    briefing: "Détruisez les chasseurs ennemis cachés dans les astéroïdes.",
+    enemyCount: 5,
+    enemyHealth: 36,
+    rangedCount: 5,
+    collectCount: 0,
+    surviveSeconds: 0,
+    ground: "#000000",
+    reward: { minerals: 180, energy: 90, tools: 20 },
   },
   incursion: {
     objective: "eliminate",

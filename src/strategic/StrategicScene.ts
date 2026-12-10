@@ -1489,6 +1489,16 @@ export function createStrategicScene(engine: Engine, onLaunchMission: (context: 
     },
     onResearch: () => tryAdvanceEra(),
     // Hands off to the on-foot phase; the reward is applied to the save when the mission ends.
+    onSpaceMission: () => {
+      if (!isSpaceProgramUnlocked() || missionCooldownRemaining(missionReadyAt, pause.now()) > 0) return;
+      missionReadyAt = Date.now() + MISSION_COOLDOWN_MS;
+      startMission({
+        planetName: currentDevelopTarget.getName(),
+        specialization: currentDevelopTarget.specialization,
+        eraIndex: currentEraIndex,
+        kind: "space",
+      });
+    },
     onMission: () => {
       if (missionCooldownRemaining(missionReadyAt, pause.now()) > 0) return;
       // Set before saving, so reloading mid-mission doesn't skip the cooldown.
@@ -1612,6 +1622,7 @@ export function createStrategicScene(engine: Engine, onLaunchMission: (context: 
         : null,
       mission: cooldown > 0 ? `Prochaine mission dans ${formatMs(cooldown)}` : "Lancer une mission",
       missionReady: cooldown <= 0,
+      space: isSpaceProgramUnlocked() ? "Mission spatiale" : null,
       repair: repairState(target),
     });
   }

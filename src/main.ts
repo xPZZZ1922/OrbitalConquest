@@ -24,8 +24,11 @@ async function launchMission(context: MissionContext) {
   strategic.setSuspended(true);
   try {
     // The on-foot phase is only downloaded the first time it is played.
-    const { createMissionScene } = await import("./mission/MissionScene");
-    mission = createMissionScene(engine, context, endMission);
+    const create =
+      context.kind === "space"
+        ? (await import("./mission/SpaceMissionScene")).createSpaceMissionScene
+        : (await import("./mission/MissionScene")).createMissionScene;
+    mission = create(engine, context, endMission);
   } catch (err) {
     console.error("[Mission] Failed to start.", err);
     strategic.setSuspended(false);

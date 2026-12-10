@@ -1,0 +1,29 @@
+import { test } from "node:test";
+import assert from "node:assert/strict";
+import { bounceOff, CLEAR_RADIUS, createField, heading, segmentHits, turnTowards } from "../src/mission/spaceRules.ts";
+import { planMission } from "../src/mission/missions.ts";
+
+test("no asteroid crowds the starting point", () => {
+  for (const rock of createField(200)) assert.ok(Math.hypot(rock.x, rock.y, rock.z) >= CLEAR_RADIUS + rock.radius);
+});
+
+test("a rock stops shots and pushes ships out", () => {
+  const rock = { x: 0, y: 0, z: 10, radius: 3 };
+  assert.ok(segmentHits({ x: 0, y: 0, z: 0 }, { x: 0, y: 0, z: 20 }, rock, rock.radius));
+  assert.ok(!segmentHits({ x: 0, y: 0, z: 0 }, { x: 20, y: 0, z: 0 }, rock, rock.radius));
+  const out = bounceOff({ x: 0, y: 0, z: 8 }, 1, [rock]);
+  assert.ok(out.hit);
+  assert.equal(Math.round(out.z), 6);
+});
+
+test("steering follows the nose and takes the short way round", () => {
+  assert.ok(heading(0, 0).z === 1 && heading(0, 0.5).y < 0);
+  assert.ok(turnTowards(3, -3, 0.1) > 3);
+});
+
+test("the space sortie has a reward that grows with the era", () => {
+  const context = { planetName: "Base", specialization: "balanced" as const, eraIndex: 4, kind: "space" as const };
+  const plan = planMission(context);
+  assert.ok(plan.reward.minerals > planMission({ ...context, eraIndex: 0 }).reward.minerals);
+  assert.equal(plan.boss, null);
+});
