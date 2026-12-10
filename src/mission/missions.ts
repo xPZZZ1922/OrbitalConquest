@@ -6,7 +6,7 @@ export interface MissionContext {
   specialization: PlanetSpecialization;
   eraIndex: number;
   /** Defaults to a normal expedition. */
-  /** "space" is the dogfight among asteroids. */
+  /** "space" and "incursion" are fought in ships, among asteroids. */
   kind?: "expedition" | "incursion" | "assault" | "space";
   /** From the difficulty. */
   damageFactor?: number;
@@ -106,7 +106,7 @@ const SCENERY: Record<Theme, Scenery> = {
   energy: scenery([0.65, 0.55, 0.25], 18, 3, ["pipe_cross.glb", "platform_large.glb", "pipe_straight.glb", "barrels.glb", "pipe_cross.glb", "turret_single.glb", "platform_small.glb", "pipe_straight.glb"]),
   industrial: scenery([0.3, 0.26, 0.25], 30, 1, ["barrels.glb", "hangar_smallA.glb", "pipe_cross.glb", "barrels.glb", "hangar_smallA.glb", "platform_small.glb", "pipe_straight.glb", "rover.glb"]),
   agricultural: scenery([0.45, 0.62, 0.55], 6, 2.5, ["rock.glb", "hangar_smallA.glb", "rover.glb", "rocks_smallA.glb", "rock.glb", "platform_small.glb", "rock_largeB.glb", "barrels.glb"]),
-  incursion: scenery([0.55, 0.3, 0.25], 14, 4, ["barrels.glb", "rover.glb", "rock.glb", "hangar_smallA.glb", "rock_largeA.glb", "craterLarge.glb", "turret_single.glb", "rock.glb"]),
+  incursion: scenery([0, 0, 0], 0, 0, []),
   assault: scenery([0.4, 0.14, 0.2], 20, 5, ["turret_single.glb", "hangar_smallA.glb", "turret_single.glb", "rock_largeB.glb", "pipe_cross.glb", "barrels.glb", "platform_large.glb", "turret_single.glb"]),
 };
 
@@ -208,13 +208,13 @@ const TEMPLATES: Record<Theme, Template> = {
   },
   incursion: {
     objective: "eliminate",
-    briefing: "Repoussez l'incursion avant le pillage.",
+    briefing: "Interceptez les chasseurs de l'incursion dans les astéroïdes, avant le pillage.",
     enemyCount: 3,
     enemyHealth: 30,
     rangedCount: 1,
     collectCount: 0,
     surviveSeconds: 0,
-    ground: "#6a4a42",
+    ground: "#000000",
     reward: { minerals: 50, energy: 25, tools: 5 },
   },
   assault: {

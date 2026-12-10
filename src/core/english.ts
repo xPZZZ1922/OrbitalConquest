@@ -16,7 +16,7 @@ export const ENGLISH: Table = {
   "Réactivez les 4 cellules d'énergie.": "Restart the 4 power cells.",
   "Purgez l'usine : les intrus sont blindés.": "Clear the factory: the intruders are armoured.",
   "Tenez 30 secondes le temps de l'évacuation.": "Hold out 30 seconds for the evacuation.",
-  "Repoussez l'incursion avant le pillage.": "Repel the incursion before the looting.",
+  "Interceptez les chasseurs de l'incursion dans les astéroïdes, avant le pillage.": "Intercept the incursion's fighters among the asteroids, before the looting.",
   "Abattez le commandant et sa garde.": "Take down the commander and their guard.",
   "{} : {}": "{}: {}",
   "+15 points de vie": "+15 health",

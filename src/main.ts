@@ -25,7 +25,7 @@ async function launchMission(context: MissionContext) {
   try {
     // The on-foot phase is only downloaded the first time it is played.
     const create =
-      context.kind === "space"
+      context.kind === "space" || context.kind === "incursion"
         ? (await import("./mission/SpaceMissionScene")).createSpaceMissionScene
         : (await import("./mission/MissionScene")).createMissionScene;
     mission = create(engine, context, endMission);

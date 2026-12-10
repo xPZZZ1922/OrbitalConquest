@@ -240,7 +240,8 @@ export function createMissionScene(
   const player = playerBody.hitbox;
   player.position.set(0, 1, 0);
   shadowGenerator.addShadowCaster(player, true);
-  const dress = realistic ? createWardrobe(scene, shadowGenerator) : null;
+  // Astronauts in every ground mission; phones keep the light figures.
+  const dress = touch ? null : createWardrobe(scene, shadowGenerator);
   dress?.(playerBody, SUITS.player, true);
 
   let playerHealth = commander.maxHealth;

@@ -5,12 +5,14 @@ import type { AssetContainer } from "@babylonjs/core/assetContainer";
 import type { ShadowGenerator } from "@babylonjs/core/Lights/Shadows/shadowGenerator";
 import { PBRMaterial } from "@babylonjs/core/Materials/PBR/pbrMaterial";
 import { StandardMaterial } from "@babylonjs/core/Materials/standardMaterial";
+import { HDRCubeTexture } from "@babylonjs/core/Materials/Textures/hdrCubeTexture";
 import { Color3 } from "@babylonjs/core/Maths/math.color";
 import { Matrix, Quaternion, Vector3 } from "@babylonjs/core/Maths/math.vector";
 import { MeshBuilder } from "@babylonjs/core/Meshes/meshBuilder";
 import { TransformNode } from "@babylonjs/core/Meshes/transformNode";
 import type { Scene } from "@babylonjs/core/scene";
 import "@babylonjs/core/Animations/animatable";
+import "@babylonjs/core/Engines/Extensions/engine.rawTexture";
 import type { Character } from "./characters";
 
 const FILE = "/assets/realistic/astronaut/astronaut.glb";
@@ -47,6 +49,15 @@ export const SUITS = {
 export function createWardrobe(scene: Scene, shadows: ShadowGenerator) {
   let model: Promise<AssetContainer> | null = null;
   let weapons: Promise<AssetContainer> | null = null;
+  let reflections: HDRCubeTexture | null = null;
+
+  /** Without a photographic sky around them, the suits and weapons need something of their own to reflect. */
+  function light(material: PBRMaterial) {
+    if (scene.environmentTexture) return;
+    reflections ??= new HDRCubeTexture("/assets/realistic/sky_night_2k.hdr", scene, 128, false, true, false, true);
+    material.reflectionTexture = reflections;
+    material.environmentIntensity = 0.6;
+  }
 
   return function dress(character: Character, suit: Suit, armed: boolean) {
     const { hitbox } = character;
@@ -70,6 +81,7 @@ export function createWardrobe(scene: Scene, shadows: ShadowGenerator) {
 
         const material = (meshes.find((m) => m.material)?.material as PBRMaterial | undefined)?.clone(`${name}-suit`);
         if (material) {
+          light(material);
           material.albedoColor = suit.tint;
           // A faint glow of the uniform colour, so that dark suits stay visible at night.
           if (suit !== SUITS.player) material.emissiveColor = suit.tint.scale(0.12);
@@ -96,6 +108,7 @@ export function createWardrobe(scene: Scene, shadows: ShadowGenerator) {
         if (armed) {
           weapons ??= LoadAssetContainerAsync(BLASTER, scene);
           weapons.then((blaster) => {
+            for (const surface of blaster.materials) if (surface instanceof PBRMaterial) light(surface);
             if (!scene.isDisposed && !hitbox.isDisposed()) equip(scene, character, holder, name, blaster, shadows);
           }).catch((error: unknown) => console.warn("[astronaut] blaster failed to load", error));
         }
