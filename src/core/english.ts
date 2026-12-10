@@ -142,6 +142,9 @@ export const ENGLISH: Table = {
   "Commandes de la carte": "Map controls", "Glisser : déplacer": "Drag: move", "molette : zoomer": "wheel: zoom", "P : pause": "P: pause", "Échap : fermer.": "Esc: close.",
   "Commandes en mission": "Mission controls", "clic : tirer": "click: fire", "Espace : esquiver.": "Space: dodge.",
 
+  "cadre gris": "grey frame", "cadre vert": "green frame", "cadre bleu": "blue frame",
+  "cadre violet": "purple frame", "cadre or": "gold frame",
+
   // Repairs
   "Endommagé : hors service": "Damaged: out of order", Réparer: "Repair", "Aucun dégât.": "No damage.",
   "Réparer l'intégrité : {} minerais": "Repair integrity: {} minerals", "Intégrité complète": "Integrity full",

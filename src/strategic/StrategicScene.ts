@@ -126,6 +126,7 @@ import { createBattleFx } from "./battleFx";
 import { createEnemy } from "./enemy";
 import { createFleet } from "./fleet";
 import { createMinimap } from "./minimap";
+import { capitalSurfaceSvg, DEFENCE_RANKS, FRAME_SIZE, frameLook, frameSvg } from "./planetFrame";
 import { damageBuildings, integrityRepairCost, repairCost, totalRepairCost } from "./repairs";
 import { createProductionQueue } from "./productionQueue";
 import { placeMarker } from "./shipMarkers";
@@ -355,13 +356,37 @@ export function createStrategicScene(engine: Engine, onLaunchMission: (context: 
     }
   }
 
+  const frames: Array<{ image: Image; draw: () => string; drawn: string }> = [];
+  function createPlanetFrame(name: string, p: { left: number; top: number }, scale = 1) {
+    const image = new Image(name);
+    image.widthInPixels = FRAME_SIZE * scale;
+    image.heightInPixels = FRAME_SIZE * scale;
+    image.leftInPixels = p.left;
+    image.topInPixels = p.top;
+    image.isHitTestVisible = false;
+    mapRoot.addControl(image);
+    zoomIndependentControls.push(image);
+    return image;
+  }
+  function refreshPlanetFrames() {
+    for (const frame of frames) {
+      if (!frame.image.isVisible) continue;
+      const svg = frame.draw();
+      if (svg === frame.drawn) continue;
+      frame.drawn = svg;
+      frame.image.source = `data:image/svg+xml;charset=utf-8,${encodeURIComponent(svg)}`;
+    }
+  }
+
   // ---------------------------------------------------------------------
   // Town Center (home planet icon)
   // ---------------------------------------------------------------------
   const townCenterPos = new Vector3(0, 0, 0);
   const townCenterIcon = new Image("townCenter", PLANET_ICON);
-  townCenterIcon.widthInPixels = 44;
-  townCenterIcon.heightInPixels = 44;
+  // The capital is drawn larger than any colony, so that its infrastructures can be made out.
+  const CAPITAL_SCALE = 1.4;
+  townCenterIcon.widthInPixels = 44 * CAPITAL_SCALE;
+  townCenterIcon.heightInPixels = 44 * CAPITAL_SCALE;
   townCenterIcon.horizontalAlignment = Control.HORIZONTAL_ALIGNMENT_CENTER;
   townCenterIcon.verticalAlignment = Control.VERTICAL_ALIGNMENT_CENTER;
   {
@@ -371,13 +396,16 @@ export function createStrategicScene(engine: Engine, onLaunchMission: (context: 
   }
   townCenterIcon.onPointerClickObservable.add(() => {
     if (isShiftDown && (selectedCombats.size > 0 || selectedRadars.size > 0)) {
-      if (selectedCombats.size > 0) fleet.orderCombatTo(townCenterPos, true);
-      if (selectedRadars.size > 0) fleet.orderRadarTo(townCenterPos, true);
+      if (selectedCombats.size > 0) fleet.orderCombatTo(townCenterPos);
+      if (selectedRadars.size > 0) fleet.orderRadarTo(townCenterPos);
       return;
     }
     toggleDevelopmentPanel(homeTarget);
   });
+  const homeFrame = createPlanetFrame("homeFrame", mapToPixels(townCenterPos.x, townCenterPos.z), CAPITAL_SCALE);
   mapRoot.addControl(townCenterIcon);
+  // Added after the planet, so its infrastructures are drawn over it.
+  const homeSurface = createPlanetFrame("homeSurface", mapToPixels(townCenterPos.x, townCenterPos.z), CAPITAL_SCALE);
   zoomIndependentControls.push(townCenterIcon);
 
   const townCenterLabel = new TextBlock("townCenterLabel", "Base");
@@ -387,7 +415,7 @@ export function createStrategicScene(engine: Engine, onLaunchMission: (context: 
   townCenterLabel.verticalAlignment = Control.VERTICAL_ALIGNMENT_CENTER;
   townCenterLabel.isHitTestVisible = false;
   townCenterLabel.leftInPixels = townCenterIcon.leftInPixels;
-  townCenterLabel.topInPixels = townCenterIcon.topInPixels + 36;
+  townCenterLabel.topInPixels = townCenterIcon.topInPixels + 70;
   mapRoot.addControl(townCenterLabel);
   zoomIndependentControls.push(townCenterLabel);
 
@@ -418,6 +446,8 @@ export function createStrategicScene(engine: Engine, onLaunchMission: (context: 
     integrity: HOME_INTEGRITY_MAX,
     graceMs: 0,
   };
+  frames.push({ image: homeFrame, draw: () => frameSvg(frameLook(homeTarget.buildings), true), drawn: "" });
+  frames.push({ image: homeSurface, draw: () => capitalSurfaceSvg(homeTarget.buildings), drawn: "" });
   const journal: JournalEntry[] = savedData?.journal ?? [];
   let missionReadyAt = savedData?.missionReadyAt ?? 0;
   const allDevelopTargets: DevelopTarget[] = [homeTarget];
@@ -478,7 +508,7 @@ export function createStrategicScene(engine: Engine, onLaunchMission: (context: 
     index: number;
     pos: Vector3;
     sizePx: number;
-    colonizedRing: Ellipse;
+    colonizedRing: Image;
     colonized: boolean;
     name: string;
     nameLabel: TextBlock;
@@ -536,20 +566,8 @@ export function createStrategicScene(engine: Engine, onLaunchMission: (context: 
       // once a colonist ship is occupying it (see isColonistShipAt below).
       const p = mapToPixels(body.pos.x, body.pos.z);
 
-      const colonizedRing = new Ellipse(`colonizedRing-${i}`);
-      colonizedRing.widthInPixels = 56;
-      colonizedRing.heightInPixels = 56;
-      colonizedRing.thickness = 3;
-      colonizedRing.color = "#4a90e2";
-      colonizedRing.background = "transparent";
+      const colonizedRing = createPlanetFrame(`colonizedRing-${i}`, p);
       colonizedRing.isVisible = false;
-      colonizedRing.isHitTestVisible = false;
-      colonizedRing.horizontalAlignment = Control.HORIZONTAL_ALIGNMENT_CENTER;
-      colonizedRing.verticalAlignment = Control.VERTICAL_ALIGNMENT_CENTER;
-      colonizedRing.leftInPixels = p.left;
-      colonizedRing.topInPixels = p.top;
-      mapRoot.addControl(colonizedRing);
-      zoomIndependentControls.push(colonizedRing);
 
       const icon = new Image(`planet-${i}`, PLANET_VARIANT_ICONS[Math.floor(Math.random() * PLANET_VARIANT_ICONS.length)]);
       const size = body.kind === "planet" ? 26 + Math.random() * 16 : 10 + Math.random() * 8;
@@ -822,6 +840,9 @@ export function createStrategicScene(engine: Engine, onLaunchMission: (context: 
     if (planet.colonized) return;
     planet.colonized = true;
     planet.colonizedRing.isVisible = true;
+    frames.push({ image: planet.colonizedRing, draw: () => frameSvg(frameLook(planet.developTarget.buildings), false), drawn: "" });
+    // The badge reaches below the planet: move the name out of its way.
+    planet.nameLabel.topInPixels = planet.colonizedRing.topInPixels + 50;
     // The colonists aboard the transport ship become this planet's first citizens.
     planet.developTarget.population = COLONY_BASE_POPULATION;
     planet.developTarget.populationCap = COLONY_BASE_POPULATION_CAP;
@@ -1571,7 +1592,8 @@ export function createStrategicScene(engine: Engine, onLaunchMission: (context: 
         `Tir ${buildingLevel(target.buildings, "flak") * FLAK_POWER_PER_LEVEL}` +
         ` · bouclier ${buildingLevel(target.buildings, "shield") * SHIELD_ABSORB_PER_LEVEL}` +
         ` · mines -${buildingLevel(target.buildings, "minefield") * MINEFIELD_REDUCTION_PER_LEVEL}` +
-        ` · missiles ${buildingLevel(target.buildings, "missileBattery") * MISSILE_DAMAGE_PER_LEVEL}`,
+        ` · missiles ${buildingLevel(target.buildings, "missileBattery") * MISSILE_DAMAGE_PER_LEVEL}` +
+        ` · cadre ${DEFENCE_RANKS[frameLook(target.buildings).rank].name}`,
       era: isHome ? era : null,
       transferResource: resource.charAt(0).toUpperCase() + resource.slice(1),
       canRename: Boolean(target.rename),
@@ -1893,6 +1915,7 @@ export function createStrategicScene(engine: Engine, onLaunchMission: (context: 
     diplomacyView.refresh();
     recordsView.refresh();
   });
+  scene.onBeforeRenderObservable.add(refreshPlanetFrames);
   fitToScreen(ui, scene);
 
   function showVictoryOverlay() {
