@@ -125,11 +125,13 @@ export function buildingDisplayName(b: PlanetBuilding): string {
 export function reconcileBuildings(saved: PlanetBuilding[]): PlanetBuilding[] {
   return createDefaultBuildings().map((def) => {
     const s = saved.find((x) => x.id === def.id);
-    return s ? { ...def, level: s.level ?? def.level } : def;
+    return s ? { ...def, level: s.level ?? def.level, damaged: s.damaged } : def;
   });
 }
 
 /** Index into ERA_NAMES at which the space program (and the AI) wakes up. */
+/** Below this map zoom, planet names are too small to read and are hidden. */
+export const NAME_LABEL_MIN_ZOOM = 0.4;
 export const SPACE_AGE_ERA_INDEX = 4;
 
 export const ERAS: Era[] = [

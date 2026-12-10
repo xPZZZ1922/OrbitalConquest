@@ -1,3 +1,4 @@
+/// <reference types="vite/client" />
 import { startMusic } from "./core/music";
 import { installLanguage } from "./core/language";
 import { Engine } from "@babylonjs/core/Engines/engine";
@@ -36,6 +37,11 @@ function endMission(result: MissionResult) {
   mission = null;
   strategic.setSuspended(false);
   strategic.finishMission(result);
+}
+
+// Installable and playable offline, only from a published build.
+if (import.meta.env.PROD && "serviceWorker" in navigator) {
+  navigator.serviceWorker.register("/sw.js").catch((err) => console.warn("[Offline] Not available.", err));
 }
 
 engine.runRenderLoop(() => {

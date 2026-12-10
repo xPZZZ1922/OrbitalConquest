@@ -129,6 +129,24 @@ export const ENGLISH: Table = {
   "{} niv. {}": "{} lvl {}", "Tir {}": "Fire {}", "bouclier {}": "shield {}", "mines -{}": "mines -{}", "missiles {}": "missiles {}",
   "{} {}/{}": "{} {}/{}", "Rechercher ({} s)": "Research ({} s)", "En cours : {} s": "Under way: {} s", "En file d'attente": "Queued",
 
+  // Help, files and warnings
+  Aide: "Help", Exporter: "Export", Importer: "Import", "Ce fichier n'est pas une sauvegarde lisible.": "This file is not a readable save.",
+  "Aucune défense : premier raid ennemi lancé dans {}. Construisez une batterie anti-aérienne ou un chasseur.":
+    "No defences: the first raid leaves in {}. Build an anti-air battery or a fighter.",
+  Grandir: "Growing", "Construisez un extracteur, revendiquez des gisements, puis recherchez les ères dans « Tech ».":
+    "Build an extractor, claim deposits, then research the eras in “Tech”.",
+  "À l'âge spatial, envoyez un transporteur près d'une planète et colonisez-la.": "In the Space Age, send a colony ship near a planet and colonise it.",
+  "Se défendre": "Defending", "Batteries, boucliers et chasseurs arrêtent les raids. Après une attaque, réparez depuis la base. La partie est perdue si l'intégrité tombe à zéro.":
+    "Batteries, shields and fighters stop raids. After an attack, repair from the base. The game is lost if integrity falls to zero.",
+  Gagner: "Winning", "Détruisez les bases ennemies, avec des chasseurs ou par deux assauts au sol.": "Destroy the enemy bases, with fighters or two ground assaults.",
+  "Commandes de la carte": "Map controls", "Glisser : déplacer": "Drag: move", "molette : zoomer": "wheel: zoom", "P : pause": "P: pause", "Échap : fermer.": "Esc: close.",
+  "Commandes en mission": "Mission controls", "clic : tirer": "click: fire", "Espace : esquiver.": "Space: dodge.",
+
+  // Repairs
+  "Endommagé : hors service": "Damaged: out of order", Réparer: "Repair", "Aucun dégât.": "No damage.",
+  "Réparer l'intégrité : {} minerais": "Repair integrity: {} minerals", "Intégrité complète": "Integrity full",
+  "Tout réparer : {} minerais": "Repair all: {} minerals", "Endommagé à {} : {}.": "Damaged at {}: {}.",
+
   // Diplomacy and enemy
   "Seigneur de guerre": "Warlord", "Matriarche marchande": "Merchant matriarch", "Intelligence sans visage": "Faceless intelligence",
   "seigneur de guerre": "warlord", "matriarche marchande": "merchant matriarch", "intelligence sans visage": "faceless intelligence",

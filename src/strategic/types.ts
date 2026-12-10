@@ -23,6 +23,8 @@ export interface PlanetBuilding {
   level: number;
   baseCost: number;
   costGrowth: number;
+  /** Knocked out by an invasion: no effect until repaired. */
+  damaged?: boolean;
 }
 
 export interface DevelopTarget {

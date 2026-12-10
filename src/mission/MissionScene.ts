@@ -88,6 +88,8 @@ const DASH_SPEED = 22;
 const DASH_MS = 180;
 const DASH_SAFE_MS = 350; // no damage during this window after a dodge
 const DASH_COOLDOWN_MS = 1200;
+/** Enemies hold still at first, long enough to look around and find cover. */
+const GRACE_MS = 3000;
 
 const SPACE_KIT_ROOT = "/assets/space-kit/";
 
@@ -419,6 +421,7 @@ export function createMissionScene(
   let paused = true; // also true before the first click, so nothing attacks during the briefing
   let wasLocked = false;
   let survivedMs = 0;
+  let graceMs = GRACE_MS;
   let tracer: LinesMesh | null = null;
   let tracerMs = 0;
   let dashMs = 0;
@@ -778,8 +781,9 @@ export function createMissionScene(
     camera.rotation.set(pitch, yaw, 0);
 
     // Enemy AI
+    if (!paused && graceMs > 0) graceMs -= dtMs;
     for (const enemy of enemies) {
-      if (paused || enemy.mesh.isDisposed() || enemy.health <= 0) continue;
+      if (paused || graceMs > 0 || enemy.mesh.isDisposed() || enemy.health <= 0) continue;
       enemy.mesh.scaling.setAll(Scalar.Lerp(enemy.mesh.scaling.x, enemy.size, Math.min(1, dt * 12)));
       const dir = player.position.subtract(enemy.mesh.position);
       dir.y = 0;

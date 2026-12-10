@@ -37,6 +37,8 @@ export interface BaseState {
   queue: { label: string; ratio: number } | null;
   mission: string;
   missionReady: boolean;
+  /** Null when there is nothing to mend. */
+  repair: { hull: string; hullReady: boolean; all: string; allReady: boolean } | null;
 }
 
 export interface BaseActions {
@@ -45,11 +47,13 @@ export interface BaseActions {
   onMission: () => void;
   onRename: (name: string) => void;
   onCycleResource: () => void;
+  onRepairIntegrity: () => void;
+  onRepairAll: () => void;
   onTransfer: (direction: "in" | "out") => void;
 }
 
 const WIDTH = 660;
-const HEIGHT = 700;
+const HEIGHT = 736;
 const INNER = WIDTH - 36;
 const CARD_HEIGHT = 178;
 const GAP = 8;
@@ -144,7 +148,13 @@ export function createBasePanel(ui: AdvancedDynamicTexture, actions: BaseActions
     })
   );
 
-  const defenceSummary = text(content, "baseDefences", 18, 580, INNER, 18, 12, THEME.muted, CENTER);
+  const defenceSummary = text(content, "baseDefences", 18, 616, INNER, 18, 12, THEME.muted, CENTER);
+
+  const half = (INNER - GAP) / 2;
+  const repairHull = button(content, "baseRepairHull", 18, 582, half, 30, actions.onRepairIntegrity);
+  const repairAll = button(content, "baseRepairAll", 18 + half + GAP, 582, half, 30, actions.onRepairAll);
+  const intact = text(content, "baseIntact", 18, 588, INNER, 18, 12, THEME.muted, CENTER);
+  intact.text = "Aucun dégât.";
 
   const grids = TABS.map((tab) => {
     const width = (INNER - (tab.columns - 1) * GAP) / tab.columns;
@@ -193,11 +203,11 @@ export function createBasePanel(ui: AdvancedDynamicTexture, actions: BaseActions
     return { tab, cards };
   });
 
-  const queueText = text(content, "baseQueue", 18, 601, INNER, 18, 12, THEME.warning);
-  const queueTrack = place(content, block("baseQueueTrack", THEME.border, 3), 18, 624, INNER, 6);
-  const queueFill = place(content, block("baseQueueFill", THEME.warning, 3), 18, 624, 0, 6);
+  const queueText = text(content, "baseQueue", 18, 637, INNER, 18, 12, THEME.warning);
+  const queueTrack = place(content, block("baseQueueTrack", THEME.border, 3), 18, 660, INNER, 6);
+  const queueFill = place(content, block("baseQueueFill", THEME.warning, 3), 18, 660, 0, 6);
 
-  const mission = button(content, "launchMissionButton", 18, 640, INNER, 40, actions.onMission);
+  const mission = button(content, "launchMissionButton", 18, 676, INNER, 40, actions.onMission);
 
   /** Safe to call every frame: Babylon only redraws the properties that actually change. */
   function update(state: BaseState) {
@@ -229,6 +239,12 @@ export function createBasePanel(ui: AdvancedDynamicTexture, actions: BaseActions
     queueTrack.isVisible = queueFill.isVisible = Boolean(state.queue);
     queueFill.widthInPixels = Math.round(INNER * Math.min(1, Math.max(0, state.queue?.ratio ?? 0)));
     paint(mission, state.mission, state.missionReady);
+    repairHull.isVisible = repairAll.isVisible = Boolean(state.repair);
+    intact.isVisible = !state.repair;
+    if (state.repair) {
+      paint(repairHull, state.repair.hull, state.repair.hullReady);
+      paint(repairAll, state.repair.all, state.repair.allReady);
+    }
   }
 
   return {

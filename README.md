@@ -40,6 +40,12 @@ L'interface est en français ; l'anglais se choisit dans les réglages.
 | T technologies, J journal, G réglages | Sur écran tactile : manette et boutons |
 | C chasseurs, R radars | |
 
+## Sauvegarde et installation
+
+La partie est enregistrée dans le navigateur. **Partie → Exporter** en garde une copie dans un fichier,
+à relire avec **Importer**. Une version publiée en HTTPS peut être installée sur l'écran d'accueil du
+téléphone et rouvre sans réseau ce qui a déjà été chargé.
+
 ## Développement
 
 ```bash

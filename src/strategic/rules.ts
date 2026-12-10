@@ -57,7 +57,9 @@ export function buildingToolsCost(b: PlanetBuilding): number {
 }
 
 export function buildingLevel(buildings: PlanetBuilding[], id: string): number {
-  return buildings.find((b) => b.id === id)?.level ?? 0;
+  const building = buildings.find((b) => b.id === id);
+  // A damaged building keeps its level but does nothing.
+  return !building || building.damaged ? 0 : building.level;
 }
 
 /** Passive output per tick, shared by the economy tick and the displayed rates. */

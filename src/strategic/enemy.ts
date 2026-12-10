@@ -26,7 +26,7 @@ import {
 import { raidIntervalFactor, tickDiplomacy, type Diplomacy, type LeaderEvent } from "./diplomacy";
 import type { Fleet } from "./fleet";
 import type { Difficulty, Ruler } from "./profile";
-import { buildingLevel, COMBAT_SHIP_POWER, MISSILE_DAMAGE_PER_LEVEL, raidOutcome, sackStorage } from "./rules";
+import { buildingLevel, COMBAT_SHIP_POWER, MISSILE_DAMAGE_PER_LEVEL, formatMs, raidOutcome, sackStorage } from "./rules";
 import type { createBattleFx } from "./battleFx";
 import { createShipMarker } from "./shipMarkers";
 import type { AiBase, AiRaider, DevelopTarget, GameStats } from "./types";
@@ -65,6 +65,8 @@ interface EnemyContext {
   breakTruce: () => void;
   leaderSays: (event: LeaderEvent) => void;
   damageHome: (damage: number, losses: string) => void;
+  /** A raid got through at a colony. */
+  onColonyAttacked: (target: DevelopTarget, sacked: boolean) => void;
   /** A colony's stock, citizens or integrity changed. */
   onColonyChanged: (target: DevelopTarget) => void;
   onAllBasesDestroyed: () => void;
@@ -242,8 +244,10 @@ export function createEnemy(context: EnemyContext) {
       return;
     }
     target.integrity = Math.max(0, target.integrity - damage);
-    if (target.integrity <= 0) sackColony(target);
+    const sacked = target.integrity <= 0;
+    if (sacked) sackColony(target);
     else notify(`${label} attaquée : intégrité -${damage}.${losses}`);
+    context.onColonyAttacked(target, sacked);
     context.onColonyChanged(target);
   }
 
@@ -280,12 +284,22 @@ export function createEnemy(context: EnemyContext) {
     return bases.filter((b) => b.alive).sort((a, b) => Vector3.Distance(a.pos, home) - Vector3.Distance(b.pos, home))[0];
   }
 
+  /** A first raid on a bare base can end a new player's game: say so while there is time. */
+  function warnIfUndefended() {
+    if (fleet.combatShips.length > 0 || buildingLevel(context.home().buildings, "flak") > 0) return;
+    const delay = Math.min(...bases.filter((b) => b.alive).map((b) => b.raidCooldownMs));
+    if (!isFinite(delay)) return;
+    notify(`Aucune défense : premier raid ennemi lancé dans ${formatMs(delay)}. Construisez une batterie anti-aérienne ou un chasseur.`);
+    playSfx("raidWarning");
+  }
+
   function tick() {
     // Dormant until the player can fight back, so no raid lands before any defence exists.
     if (!context.awake()) return;
     maybeReinforce();
     if (!diplomacy.met) {
       diplomacy.met = true;
+      warnIfUndefended();
       context.leaderSays("greeting");
     }
     if (tickDiplomacy(diplomacy, AI_TICK_MS)) {

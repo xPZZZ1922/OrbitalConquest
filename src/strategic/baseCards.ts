@@ -1,6 +1,7 @@
 // What each card of the base panel says. Type imports and pure rules only.
 import type { BaseCard } from "./baseView";
 import { buildingDisplayName, CREW_PER_SHIP, formatCost, PASSIVE_TICK_MS } from "./config.ts";
+import { repairCost } from "./repairs.ts";
 import { buildingCost, buildingEffect, buildingToolsCost, canAffordFrom } from "./rules.ts";
 import type { DevelopTarget, PlanetBuilding, ShipDef, ShipKind } from "./types";
 
@@ -14,6 +15,19 @@ const SHIP_LOOKS: Record<ShipKind, { icon: BaseCard["icon"]; role: string }> = {
 export const DEFENCE_IDS = ["shield", "flak", "minefield", "missileBattery"];
 
 export function buildingCard(target: DevelopTarget, b: PlanetBuilding, busy: boolean, alloysDiscovered: boolean): BaseCard {
+  if (b.damaged) {
+    const price = repairCost(b);
+    return {
+      id: b.id,
+      image: b.icon,
+      name: buildingDisplayName(b),
+      detail: `Niveau ${b.level}`,
+      effect: "Endommagé : hors service",
+      cost: formatCost({ minerals: price }).join(" · "),
+      action: "Réparer",
+      state: target.storage.minerals >= price ? "ok" : "no",
+    };
+  }
   const cost = buildingCost(b);
   const tools = buildingToolsCost(b);
   let action = b.level === 0 ? "Construire" : "Améliorer";

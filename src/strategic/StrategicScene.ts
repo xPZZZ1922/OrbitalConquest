@@ -45,6 +45,7 @@ import {
   BASE_SCALE,
   MAX_ZOOM,
   DRAG_THRESHOLD_PX,
+  NAME_LABEL_MIN_ZOOM,
   JOURNAL_MAX_ENTRIES,
   PLANET_ICON,
   STAR_ICONS,
@@ -119,11 +120,13 @@ import type { Progress } from "./achievements";
 import { createRecordsPanel } from "./recordsView";
 import { CHAPTERS, currentChapter } from "./campaign";
 import { createCampaignPanel } from "./campaignView";
+import { createHelpPanel } from "./helpView";
 import { commanderLevel, missionXp, PERKS } from "../mission/missions";
 import { createBattleFx } from "./battleFx";
 import { createEnemy } from "./enemy";
 import { createFleet } from "./fleet";
 import { createMinimap } from "./minimap";
+import { damageBuildings, integrityRepairCost, repairCost, totalRepairCost } from "./repairs";
 import { createProductionQueue } from "./productionQueue";
 import { placeMarker } from "./shipMarkers";
 import { createDiplomacy, declareWar, lootFactor, leaderOf, signTruce, type LeaderEvent, tributeCost } from "./diplomacy";
@@ -174,6 +177,11 @@ export function createStrategicScene(engine: Engine, onLaunchMission: (context: 
   // touchpads (common on laptops), a right-click gesture often only ever fires contextmenu,
   // with no corresponding pointerdown/button=2 event at all.
   let suspended = false;
+  /** 1 or 2; the map only, never the missions. */
+  let speed = 1;
+  const repeatForSpeed = (tick: () => void) => {
+    for (let i = 0; i < speed; i++) tick();
+  };
   let onMissionAlert: (message: string) => void = () => {};
   const onContextMenu = (e: MouseEvent) => {
     e.preventDefault();
@@ -334,7 +342,9 @@ export function createStrategicScene(engine: Engine, onLaunchMission: (context: 
   // otherwise bodies far from the star would shrink to sub-pixel and vanish long before the system
   // actually finishes fitting on screen.
   const zoomIndependentControls: Control[] = [];
+  const nameLabels: TextBlock[] = [];
   function applyZoomCounterScale(mapScale: number) {
+    for (const name of nameLabels) name.alpha = mapScale < NAME_LABEL_MIN_ZOOM ? 0 : 1;
     // Partial (not full) compensation: icons stay much more visible when zoomed way out than
     // raw linear shrinking would allow, but still shrink somewhat at extreme zoom-out so nearby
     // bodies don't fully overlap once positions compress enough to fit the whole system on screen.
@@ -499,6 +509,7 @@ export function createStrategicScene(engine: Engine, onLaunchMission: (context: 
     label.topInPixels = p.top + offsetY;
     mapRoot.addControl(label);
     zoomIndependentControls.push(label);
+    nameLabels.push(label);
     registerBodyControl(index, label);
     return label;
   }
@@ -725,16 +736,18 @@ export function createStrategicScene(engine: Engine, onLaunchMission: (context: 
     damageHome: (damage, losses) => {
       homeIntegrity = Math.max(0, homeIntegrity - damage);
       notify(`La base est attaquée : intégrité -${damage}.${losses}`);
+      breakBuildings(homeTarget, 1);
       refreshHomeIntegrityStat();
       if (homeIntegrity <= 0) triggerDefeat();
     },
+    onColonyAttacked: (target, sacked) => breakBuildings(target, sacked ? 2 : 1),
     onColonyChanged: (target) => {
       refreshHud();
       if (currentDevelopTarget === target) refreshDevelopPanel();
     },
     onAllBasesDestroyed: () => triggerVictory(),
   });
-  window.setInterval(enemy.tick, AI_TICK_MS);
+  window.setInterval(() => repeatForSpeed(enemy.tick), AI_TICK_MS);
 
   // ---------------------------------------------------------------------
   // Random events — small, mostly-positive swings that land at Home on an
@@ -798,7 +811,7 @@ export function createStrategicScene(engine: Engine, onLaunchMission: (context: 
 
     queue.tick(dt * 1000);
   }
-  scene.onBeforeRenderObservable.add(() => updateWorld(engine.getDeltaTime() / 1000));
+  scene.onBeforeRenderObservable.add(() => updateWorld((engine.getDeltaTime() / 1000) * speed));
 
   // ---------------------------------------------------------------------
   // Right-click colonize: hit-tested manually against raw pointer coordinates
@@ -1207,6 +1220,7 @@ export function createStrategicScene(engine: Engine, onLaunchMission: (context: 
   }
 
   function startMission(request: MissionContext, baseIndex?: number) {
+    setSpeed(1);
     if (request.kind === "assault") breakTruce();
     const context: MissionContext = {
       ...request,
@@ -1276,6 +1290,7 @@ export function createStrategicScene(engine: Engine, onLaunchMission: (context: 
   function loseIncursion() {
     sackStorage(homeTarget.storage);
     notify("L'incursion a pillé la base : 30 % du stock perdu.");
+    breakBuildings(homeTarget, 2);
     playSfx("raidDamage");
     refreshHud();
   }
@@ -1395,8 +1410,7 @@ export function createStrategicScene(engine: Engine, onLaunchMission: (context: 
     if (currentDevelopTarget === target) refreshDevelopPanel();
   }
 
-  window.setInterval(() => {
-    if (pause.isPaused()) return;
+  function passiveTick() {
     for (const target of allDevelopTargets) {
       if (target.population < target.populationCap) {
         const growthMult = target.specialization === "agricultural" ? 1.5 : 1;
@@ -1425,18 +1439,30 @@ export function createStrategicScene(engine: Engine, onLaunchMission: (context: 
     }
     refreshHud();
     if (developPanel.isVisible) refreshDevelopPanel();
+  }
+  window.setInterval(() => {
+    if (!pause.isPaused()) repeatForSpeed(passiveTick);
   }, PASSIVE_TICK_MS);
 
   const TRANSFER_RESOURCES: Array<keyof PlanetStorage> = ["minerals", "energy", "tools", "alloys"];
   let transferResourceIndex = 0;
   const baseView = createBasePanel(ui, {
+    onRepairIntegrity: () => {
+      repairIntegrity(currentDevelopTarget);
+      afterRepair();
+    },
+    onRepairAll: () => {
+      repairEverything(currentDevelopTarget);
+      afterRepair();
+    },
     onCard: (tab: BaseTab, id: string) => {
       if (tab === "ships") {
         const def = SHIP_DEFS.find((d) => d.kind === id);
         if (def) buildShip(currentDevelopTarget, def);
       } else {
         const b = currentDevelopTarget.buildings.find((candidate) => candidate.id === id);
-        if (b) upgradeBuilding(currentDevelopTarget, b);
+        if (b?.damaged) repairBuilding(currentDevelopTarget, b);
+        else if (b) upgradeBuilding(currentDevelopTarget, b);
       }
       refreshDevelopPanel();
     },
@@ -1473,7 +1499,12 @@ export function createStrategicScene(engine: Engine, onLaunchMission: (context: 
   let lastEventTick = Date.now();
   window.setInterval(() => {
     const now = Date.now();
-    if (!pause.isPaused()) tickWorldEvents(now - lastEventTick);
+    if (!pause.isPaused()) {
+      const elapsed = now - lastEventTick;
+      // The mission cooldown is a date: bring it closer by the time gained.
+      if (missionReadyAt > now) missionReadyAt -= elapsed * (speed - 1);
+      tickWorldEvents(elapsed * speed);
+    }
     lastEventTick = now;
   }, 1000);
 
@@ -1559,7 +1590,56 @@ export function createStrategicScene(engine: Engine, onLaunchMission: (context: 
         : null,
       mission: cooldown > 0 ? `Prochaine mission dans ${formatMs(cooldown)}` : "Lancer une mission",
       missionReady: cooldown <= 0,
+      repair: repairState(target),
     });
+  }
+
+  const missingIntegrity = (target: DevelopTarget) =>
+    target === homeTarget ? HOME_INTEGRITY_MAX - homeIntegrity : COLONY_INTEGRITY_MAX - target.integrity;
+
+  function repairState(target: DevelopTarget) {
+    const missing = missingIntegrity(target);
+    const total = totalRepairCost(target.buildings, missing);
+    if (total === 0) return null;
+    const hull = integrityRepairCost(missing);
+    const minerals = target.storage.minerals;
+    return {
+      hull: hull > 0 ? `Réparer l'intégrité : ${hull} minerais` : "Intégrité complète",
+      hullReady: hull > 0 && minerals >= hull,
+      all: `Tout réparer : ${total} minerais`,
+      allReady: minerals >= total,
+    };
+  }
+
+  function breakBuildings(target: DevelopTarget, count: number) {
+    const hit = damageBuildings(target.buildings, count);
+    if (hit.length === 0) return;
+    notify(`Endommagé à ${target.getName()} : ${hit.map(buildingDisplayName).join(", ")}.`);
+  }
+
+  function repairBuilding(target: DevelopTarget, b: PlanetBuilding) {
+    if (b.damaged && spendFrom(target.storage, { minerals: repairCost(b) })) b.damaged = false;
+  }
+
+  function repairIntegrity(target: DevelopTarget) {
+    const missing = missingIntegrity(target);
+    if (gameOver || missing <= 0 || !spendFrom(target.storage, { minerals: integrityRepairCost(missing) })) return;
+    if (target === homeTarget) homeIntegrity = HOME_INTEGRITY_MAX;
+    else target.integrity = COLONY_INTEGRITY_MAX;
+  }
+
+  function repairEverything(target: DevelopTarget) {
+    // All or nothing: the single repairs are there for a short stock.
+    if (target.storage.minerals < totalRepairCost(target.buildings, missingIntegrity(target))) return;
+    repairIntegrity(target);
+    for (const b of target.buildings) repairBuilding(target, b);
+  }
+
+  function afterRepair() {
+    playSfx("build");
+    refreshHud();
+    refreshHomeIntegrityStat();
+    saveGame();
   }
 
   /** Called when the panel changes planet; the per-frame refresh handles everything else. */
@@ -1628,8 +1708,15 @@ export function createStrategicScene(engine: Engine, onLaunchMission: (context: 
     pauseControl.icon.source = iconSource(pause.toggle() ? "play" : "pause", "#cfe0ff");
   }
 
-  const [pauseControl] = createZoomColumn(ui, [
+  function setSpeed(value: number) {
+    speed = value;
+    speedControl.icon.source = iconSource("forward", value > 1 ? THEME.warning : "#cfe0ff");
+  }
+
+  const [pauseControl, speedControl] = createZoomColumn(ui, [
+
     { icon: "pause", onClick: togglePause },
+    { icon: "forward", onClick: () => setSpeed(speed === 1 ? 2 : 1) },
     { icon: "plus", onClick: () => changeZoom(Math.min(MAX_ZOOM, mapRoot.scaleX * 1.2)) },
     { icon: "minus", onClick: () => changeZoom(Math.max(dynamicMinZoom, mapRoot.scaleX / 1.2)) },
     {
@@ -1760,10 +1847,12 @@ export function createStrategicScene(engine: Engine, onLaunchMission: (context: 
 
   // The left-docked panels share one spot, so opening one closes the others.
   const recordsView = createRecordsPanel(ui, records);
+  const helpView = createHelpPanel(ui);
   const campaignView = createCampaignPanel(ui, () => ({ chapter, ruler: profile.name }));
   const gameMenu = createGameMenu(ui, {
     showRecords: () => toggleSidePanel(recordsView.panel, recordsView.refresh),
     showStory: () => toggleSidePanel(campaignView.panel, campaignView.refresh),
+    showHelp: () => toggleSidePanel(helpView.panel),
     save: () => saveGame(),
     snapshot: () => collectSaveData(),
     notify,
