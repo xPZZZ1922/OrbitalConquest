@@ -6,3 +6,6 @@ Astronaut: "Astronaut in Spacesuit" from Grab3D (https://grab3d.com/models/chara
 Blaster: "Laser Blaster" from Grab3D (https://grab3d.com/models/weapons/laser-blaster/), licence CC0.
 
 The astronaut glove fingers are bent into a grip by `scripts/curl-fingers.mjs` (modified from the original).
+
+Ships: "Spaceship" and "Low Poly Spaceship" (touch screens) from Grab3D, CC0:
+https://grab3d.com/models/sci-fi/spaceship/ and https://grab3d.com/models/sci-fi/low-poly-spaceship/

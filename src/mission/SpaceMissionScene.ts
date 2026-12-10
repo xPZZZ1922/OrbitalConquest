@@ -31,6 +31,7 @@ import { playSfx } from "../core/AudioManager";
 import { fitToScreen } from "../core/fitToScreen";
 import { createCard, THEME } from "../core/hudTheme";
 import { createTouchControls } from "./touchControls";
+import { createExplosions, createShipyard } from "./spaceEffects";
 import { commanderStats, MissionContext, MissionResult, planMission } from "./missions";
 import { bounceOff, createField, FIELD_RADIUS, heading, segmentHits, turnTowards } from "./spaceRules";
 
@@ -157,7 +158,7 @@ export function createSpaceMissionScene(
       .catch((error: unknown) => console.warn("[space] asteroid failed to load", error));
   });
 
-  // ---- Ships, built from shapes ----
+  // ---- Ships: simple shapes until their models arrive ----
   const metal = (name: string, color: Color3) => {
     const material = new PBRMaterial(name, scene);
     material.albedoColor = color;
@@ -195,7 +196,10 @@ export function createSpaceMissionScene(
   const friendlyLaser = glowing("friendlyLaser", new Color3(0.3, 1, 0.9));
   const enemyLaser = glowing("enemyLaser", new Color3(1, 0.25, 0.2));
 
+  const dress = createShipyard(scene, touch);
+  const explosions = createExplosions(scene);
   const player: Ship = { node: createShip("playerShip", playerHull, blueFlame), yaw: 0, pitch: 0 };
+  dress(player.node, blueFlame, null);
 
   const camera = new UniversalCamera("spaceCamera", new Vector3(0, 2.4, -9), scene);
   camera.minZ = 0.2;
@@ -270,6 +274,8 @@ export function createSpaceMissionScene(
     const angle = -0.9 + (i / Math.max(1, plan.enemyCount - 1)) * 1.8;
     const node = createShip(`raider${i}`, enemyHull, redFlame);
     node.position.set(Math.sin(angle) * 75, ((i % 3) - 1) * 8, Math.cos(angle) * 75);
+    // Placed first, so the engine trails don't start from the middle of the field.
+    dress(node, redFlame, new Color3(0.6, 0.08, 0.06));
     const marker = new Rectangle(`raiderMarker${i}`);
     marker.widthInPixels = 34;
     marker.heightInPixels = 34;
@@ -399,19 +405,7 @@ export function createSpaceMissionScene(
   }
 
   function destroy(enemy: Enemy) {
-    const blast = MeshBuilder.CreateSphere("blast", { diameter: 2, segments: 12 }, scene);
-    blast.position.copyFrom(enemy.node.position);
-    blast.material = glowing("blast", new Color3(1, 0.55, 0.15));
-    let age = 0;
-    const observer = scene.onBeforeRenderObservable.add(() => {
-      age += engine.getDeltaTime();
-      blast.scaling.setAll(1 + age / 90);
-      blast.visibility = Math.max(0, 1 - age / 450);
-      if (age < 450) return;
-      scene.onBeforeRenderObservable.remove(observer);
-      blast.material?.dispose();
-      blast.dispose();
-    });
+    explosions.destroy(enemy.node.position, enemyHull);
     enemy.marker.dispose();
     enemy.node.dispose();
     playSfx("raidDamage");
@@ -533,6 +527,7 @@ export function createSpaceMissionScene(
           if (target) {
             spent = true;
             target.health -= LASER_DAMAGE * commander.damageFactor;
+            explosions.hit(shot.mesh.position);
             if (target.health <= 0) destroy(target);
           }
         } else if (!spent && segmentHits(from, shot.mesh.position, player.node.position, SHIP_RADIUS)) {
