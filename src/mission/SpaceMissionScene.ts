@@ -6,7 +6,6 @@ import { HemisphericLight } from "@babylonjs/core/Lights/hemisphericLight";
 import { DirectionalLight } from "@babylonjs/core/Lights/directionalLight";
 import { GlowLayer } from "@babylonjs/core/Layers/glowLayer";
 import { DefaultRenderingPipeline } from "@babylonjs/core/PostProcesses/RenderPipeline/Pipelines/defaultRenderingPipeline";
-import { LoadAssetContainerAsync } from "@babylonjs/core/Loading/sceneLoader";
 import { PBRMaterial } from "@babylonjs/core/Materials/PBR/pbrMaterial";
 import { StandardMaterial } from "@babylonjs/core/Materials/standardMaterial";
 import { HDRCubeTexture } from "@babylonjs/core/Materials/Textures/hdrCubeTexture";
@@ -27,13 +26,15 @@ import "@babylonjs/core/PostProcesses/RenderPipeline/postProcessRenderPipelineMa
 import "@babylonjs/core/Engines/Extensions/engine.rawTexture";
 import "@babylonjs/loaders/glTF/2.0";
 import type { IGameScene } from "../core/SceneManager";
-import { playSfx } from "../core/AudioManager";
+import { createEngineHum, playSfx } from "../core/AudioManager";
 import { fitToScreen } from "../core/fitToScreen";
 import { createCard, THEME } from "../core/hudTheme";
 import { createTouchControls } from "./touchControls";
-import { createExplosions, createShipyard } from "./spaceEffects";
+import { createExplosions } from "./effects";
+import { createShipyard } from "./spaceEffects";
 import { commanderStats, MissionContext, MissionResult, planMission } from "./missions";
 import { bounceOff, createField, FIELD_RADIUS, heading, segmentHits, turnTowards } from "./spaceRules";
+import { loadModel } from "./loading";
 
 const ROOT = "/assets/realistic/";
 const ROCKS = ["boulder_01", "namaqualand_boulder_02"];
@@ -58,6 +59,7 @@ const ROCK_DAMAGE = 12;
 const DODGE_MS = 450;
 const DODGE_COOLDOWN_MS = 1800;
 const GRACE_MS = 3000;
+const SHIELD_MS = 450;
 const AIM_ASSIST = Math.cos((6 * Math.PI) / 180);
 
 interface Ship {
@@ -70,6 +72,7 @@ interface Enemy extends Ship {
   health: number;
   nextShotMs: number;
   marker: Rectangle;
+  smoke?: { stop(): void };
 }
 
 interface Shot {
@@ -133,7 +136,7 @@ export function createSpaceMissionScene(
   // ---- Asteroids ----
   const field = createField(ASTEROID_COUNT);
   ROCKS.forEach((id, kind) => {
-    LoadAssetContainerAsync(`${ROOT}${id}/${id}.gltf`, scene)
+    loadModel(`${ROOT}${id}/${id}.gltf`, scene)
       .then((container) => {
         if (scene.isDisposed) return;
         field.forEach((rock, i) => {
@@ -234,6 +237,11 @@ export function createSpaceMissionScene(
   const alertCard = card("spaceAlert", 560, 56, Control.VERTICAL_ALIGNMENT_TOP);
   alertCard.rect.color = THEME.danger;
   alertCard.rect.isVisible = false;
+  if (touch) {
+    dodgeCard.rect.verticalAlignment = Control.VERTICAL_ALIGNMENT_TOP;
+    dodgeCard.rect.topInPixels = 56;
+    alertCard.rect.topInPixels = 100;
+  }
   let alertTimeout: number | undefined;
   function showAlert(message: string) {
     alertCard.text.text = `Sur la carte : ${message}`;
@@ -261,7 +269,7 @@ export function createSpaceMissionScene(
   centerMsg.color = THEME.text;
   centerMsg.fontSize = 18;
   centerMsg.textWrapping = true;
-  centerMsg.width = "720px";
+  centerMsg.widthInPixels = Math.min(720, ui.getSize().width - 24);
   centerMsg.height = "120px";
   centerMsg.top = "-170px";
   centerMsg.outlineWidth = 4;
@@ -367,6 +375,19 @@ export function createSpaceMissionScene(
       })
     : null;
 
+  // ---- Engine drone, shield and battle damage ----
+  const hum = createEngineHum();
+  const shield = MeshBuilder.CreateSphere("shield", { diameterX: 4.6, diameterY: 2.6, diameterZ: 5, segments: 20 }, scene);
+  const shieldGlow = glowing("shieldGlow", new Color3(0.2, 0.65, 1));
+  shieldGlow.alpha = 0.16;
+  shield.material = shieldGlow;
+  shield.parent = player.node;
+  shield.isPickable = false;
+  shield.isVisible = false;
+  glow.addExcludedMesh(shield);
+  let shieldMs = 0;
+  let playerSmoke: { stop(): void } | null = null;
+
   // ---- Combat ----
   function addShot(from: Vector3, direction: Vector3, friendly: boolean) {
     const mesh = MeshBuilder.CreateBox("laser", { width: 0.14, height: 0.14, depth: friendly ? 2.4 : 1.4 }, scene);
@@ -401,11 +422,14 @@ export function createSpaceMissionScene(
   function damage(amount: number) {
     if (dodgeMs > 0) return;
     health -= amount * (context.damageFactor ?? 1);
+    shieldMs = SHIELD_MS;
     playSfx("hurt");
+    if (health < commander.maxHealth / 2) playerSmoke ??= explosions.smoke(player.node.position);
   }
 
   function destroy(enemy: Enemy) {
     explosions.destroy(enemy.node.position, enemyHull);
+    enemy.smoke?.stop();
     enemy.marker.dispose();
     enemy.node.dispose();
     playSfx("raidDamage");
@@ -472,6 +496,10 @@ export function createSpaceMissionScene(
     const dtMs = Math.min(50, engine.getDeltaTime());
     const dt = dtMs / 1000;
     const running = !paused && !ended;
+    let thrust = 0;
+    shieldMs = Math.max(0, shieldMs - dtMs);
+    shield.isVisible = shieldMs > 0;
+    shield.visibility = shieldMs / SHIELD_MS;
     if (running) {
       fireCooldownMs -= dtMs;
       dodgeMs -= dtMs;
@@ -486,6 +514,7 @@ export function createSpaceMissionScene(
       if (turn || climb) steer(turn, climb, TURN_RATE * dt);
       const throttle = pad?.stick.y ?? 0;
       const speed = keys["KeyW"] || throttle > 0.4 ? BOOST_SPEED : keys["KeyS"] || throttle < -0.4 ? BRAKE_SPEED : CRUISE_SPEED;
+      thrust = speed === BOOST_SPEED ? 1 : speed === BRAKE_SPEED ? 0.3 : 0.55;
       keepInside(player, dt);
       if (advance(player, speed, dt) && rockCooldownMs <= 0) {
         rockCooldownMs = 700;
@@ -529,6 +558,7 @@ export function createSpaceMissionScene(
             target.health -= LASER_DAMAGE * commander.damageFactor;
             explosions.hit(shot.mesh.position);
             if (target.health <= 0) destroy(target);
+            else if (target.health < plan.enemyHealth * 0.6) target.smoke ??= explosions.smoke(target.node.position);
           }
         } else if (!spent && segmentHits(from, shot.mesh.position, player.node.position, SHIP_RADIUS)) {
           spent = true;
@@ -540,6 +570,8 @@ export function createSpaceMissionScene(
         }
       }
     }
+
+    hum.set(thrust);
 
     // Banks into turns and spins during a dodge.
     roll *= Math.max(0, 1 - dt * 3);
@@ -576,7 +608,7 @@ export function createSpaceMissionScene(
 
     status.text.text = `Coque : ${Math.max(0, Math.ceil(health))}/${commander.maxHealth} · Chasseurs ennemis : ${alive.length}`;
     status.text.color = health < commander.maxHealth * 0.3 ? THEME.danger : THEME.text;
-    dodgeCard.text.text = dodgeCooldownMs <= 0 ? "Tonneau prêt (Espace)" : "Tonneau en recharge…";
+    dodgeCard.text.text = dodgeCooldownMs > 0 ? "Tonneau en recharge…" : touch ? "Tonneau prêt" : "Tonneau prêt (Espace)";
     dodgeCard.text.color = dodgeCooldownMs <= 0 ? THEME.gain : THEME.muted;
 
     if (health <= 0) finish(false);
@@ -588,6 +620,7 @@ export function createSpaceMissionScene(
     showAlert,
     dispose() {
       window.clearTimeout(alertTimeout);
+      hum.stop();
       window.removeEventListener("keydown", onKeyDown);
       window.removeEventListener("keyup", onKeyUp);
       window.removeEventListener("mousemove", onMouseMove);

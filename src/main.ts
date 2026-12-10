@@ -9,6 +9,7 @@ import "@babylonjs/core/Engines/Extensions/engine.dynamicTexture";
 import type { IGameScene } from "./core/SceneManager";
 import { createStrategicScene } from "./strategic/StrategicScene";
 import type { MissionContext, MissionResult } from "./mission/missions";
+import type { showLoadingScreen } from "./mission/loading";
 
 const canvas = document.getElementById("renderCanvas") as HTMLCanvasElement;
 const engine = new Engine(canvas, true);
@@ -16,6 +17,8 @@ installLanguage();
 
 const strategic = createStrategicScene(engine, launchMission);
 let mission: (IGameScene & { showAlert(message: string): void }) | null = null;
+/** Set while the mission's models arrive: it is not played until they are in. */
+let loading: ReturnType<typeof showLoadingScreen> | null = null;
 strategic.setMissionAlertListener((message) => mission?.showAlert(message));
 startMusic(() => ({ era: strategic.eraIndex(), mission: mission !== null }));
 
@@ -28,7 +31,9 @@ async function launchMission(context: MissionContext) {
       context.kind === "space" || context.kind === "incursion"
         ? (await import("./mission/SpaceMissionScene")).createSpaceMissionScene
         : (await import("./mission/MissionScene")).createMissionScene;
+    const { showLoadingScreen } = await import("./mission/loading");
     mission = create(engine, context, endMission);
+    loading = showLoadingScreen(mission.scene, () => (loading = null));
   } catch (err) {
     console.error("[Mission] Failed to start.", err);
     strategic.setSuspended(false);
@@ -36,6 +41,8 @@ async function launchMission(context: MissionContext) {
 }
 
 function endMission(result: MissionResult) {
+  loading?.dispose();
+  loading = null;
   mission?.dispose();
   mission = null;
   strategic.setSuspended(false);
@@ -61,7 +68,7 @@ engine.runRenderLoop(() => {
   }
   // The map keeps living while the player is on foot.
   strategic.update(engine.getDeltaTime() / 1000);
-  mission.scene.render();
+  if (!loading) mission.scene.render();
 });
 
 window.addEventListener("resize", () => {

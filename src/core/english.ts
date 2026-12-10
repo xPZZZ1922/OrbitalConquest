@@ -155,7 +155,7 @@ export const ENGLISH: Table = {
   "Espace : tonneau": "Space: barrel roll", "Manche : virer et accélérer": "Stick: turn and throttle",
   "glisser : viser": "drag: aim",
   "Coque : {}/{}": "Hull: {}/{}", "Chasseurs ennemis : {}": "Enemy fighters: {}",
-  "Tonneau prêt (Espace)": "Barrel roll ready (Space)", "Tonneau en recharge…": "Barrel roll recharging…",
+  "Tonneau prêt (Espace)": "Barrel roll ready (Space)", "Tonneau prêt": "Barrel roll ready", "Chargement de la mission…": "Loading the mission…", "Tonneau en recharge…": "Barrel roll recharging…",
 
   // Repairs
   "Endommagé : hors service": "Damaged: out of order", Réparer: "Repair", "Aucun dégât.": "No damage.",

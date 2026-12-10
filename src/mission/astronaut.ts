@@ -1,6 +1,5 @@
 // Dresses a character as a scanned-looking astronaut (Grab3D, CC0 — see public/assets/realistic/CREDITS.md).
 // The primitive figure stays underneath until the model has arrived, and if it never does.
-import { LoadAssetContainerAsync } from "@babylonjs/core/Loading/sceneLoader";
 import type { AssetContainer } from "@babylonjs/core/assetContainer";
 import type { ShadowGenerator } from "@babylonjs/core/Lights/Shadows/shadowGenerator";
 import { PBRMaterial } from "@babylonjs/core/Materials/PBR/pbrMaterial";
@@ -11,6 +10,7 @@ import { Matrix, Quaternion, Vector3 } from "@babylonjs/core/Maths/math.vector";
 import { MeshBuilder } from "@babylonjs/core/Meshes/meshBuilder";
 import { TransformNode } from "@babylonjs/core/Meshes/transformNode";
 import type { Scene } from "@babylonjs/core/scene";
+import { loadModel } from "./loading";
 import "@babylonjs/core/Animations/animatable";
 import "@babylonjs/core/Engines/Extensions/engine.rawTexture";
 import type { Character } from "./characters";
@@ -63,7 +63,7 @@ export function createWardrobe(scene: Scene, shadows: ShadowGenerator) {
     const { hitbox } = character;
     const primitives = hitbox.getChildMeshes();
     const name = `astronaut-${hitbox.name}`;
-    model ??= LoadAssetContainerAsync(FILE, scene);
+    model ??= loadModel(FILE, scene);
     model
       .then((container) => {
         if (scene.isDisposed || hitbox.isDisposed()) return;
@@ -106,7 +106,7 @@ export function createWardrobe(scene: Scene, shadows: ShadowGenerator) {
         ring.position.y = -HEIGHT / 2 + 0.04;
 
         if (armed) {
-          weapons ??= LoadAssetContainerAsync(BLASTER, scene);
+          weapons ??= loadModel(BLASTER, scene);
           weapons.then((blaster) => {
             for (const surface of blaster.materials) if (surface instanceof PBRMaterial) light(surface);
             if (!scene.isDisposed && !hitbox.isDisposed()) equip(scene, character, holder, name, blaster, shadows);

@@ -37,6 +37,7 @@ import { fitToScreen } from "../core/fitToScreen";
 import { createTouchControls } from "./touchControls";
 import { applyRealism } from "./realistic";
 import { createWardrobe, SUITS } from "./astronaut";
+import { createExplosions } from "./effects";
 import { aimAssist, commanderStats, isCovered, MissionContext, MissionResult, planMission, pushOut } from "./missions";
 
 interface Enemy {
@@ -91,6 +92,10 @@ const DASH_SAFE_MS = 350; // no damage during this window after a dodge
 const DASH_COOLDOWN_MS = 1200;
 /** Enemies hold still at first, long enough to look around and find cover. */
 const GRACE_MS = 3000;
+/** How long the view jolts and reddens after a hit. */
+const SHAKE_MS = 280;
+const FALL_SECONDS = 0.45;
+const CORPSE_SECONDS = 1.8;
 
 const SPACE_KIT_ROOT = "/assets/space-kit/";
 
@@ -215,9 +220,10 @@ export function createMissionScene(
   }
 
   const props = plan.scenery.props;
-  // The photographic look is on trial for the ground assault; phones keep the light one.
-  const realistic = context.kind === "assault" && !touch;
-  if (realistic) applyRealism(scene, { ground, skyBox, ambient: ambientLight, sun: sunLight, shadows: shadowGenerator, props });
+  // The photographic look, except on phones, which keep the light one.
+  // Expeditions colour the rock after their planet.
+  const tint = context.kind === "assault" ? undefined : plan.ground;
+  if (!touch) applyRealism(scene, { ground, skyBox, ambient: ambientLight, sun: sunLight, shadows: shadowGenerator, props, tint });
   else props.forEach((config, i) => {
     SceneLoader.ImportMeshAsync("", SPACE_KIT_ROOT, config.file, scene)
       .then((result) => {
@@ -435,6 +441,8 @@ export function createMissionScene(
   let dashMs = 0;
   let dashSafeMs = 0;
   let dashCooldownMs = 0;
+  let shakeMs = 0;
+  const effects = createExplosions(scene);
   let weapon: "rifle" | "plasma" = "rifle";
   let plasmaCooldownMs = 0;
   const dashDirection = Vector3.Zero();
@@ -458,6 +466,7 @@ export function createMissionScene(
     if (dashSafeMs > 0) return;
     playerHealth -= amount * (context.damageFactor ?? 1);
     playSfx("hurt");
+    shakeMs = SHAKE_MS;
   }
 
   function pause() {
@@ -637,12 +646,42 @@ export function createMissionScene(
     enemy.health -= amount * commander.damageFactor;
     playSfx(enemy.health <= 0 ? "enemyDown" : "hit");
     enemy.healthFill.width = Math.max(0, enemy.health / enemy.maxHealth);
+    // Where the shot lands, and the jolt it gives.
+    const away = enemy.mesh.position.subtract(player.position);
+    away.y = 0;
+    away.normalize();
+    effects.hit(enemy.mesh.position.add(new Vector3(0, 0.35 * enemy.size, 0)).subtract(away.scale(0.35)), 0.17, 4);
+    const knock = enemy.kind === "boss" ? 0.08 : 0.28;
+    const pushed = pushOut(enemy.mesh.position.x + away.x * knock, enemy.mesh.position.z + away.z * knock, WALKER_RADIUS * enemy.size, props);
+    enemy.mesh.position.x = pushed.x;
+    enemy.mesh.position.z = pushed.z;
     if (enemy.health <= 0) {
       enemy.healthBar.dispose();
-      enemy.mesh.dispose();
+      fall(enemy, away);
     } else {
       enemy.mesh.scaling.setAll(enemy.size * 1.15); // eased back in the main loop as a hit flinch
     }
+  }
+
+  /** The dead topple over backwards, lie a moment, then sink into the ground. */
+  function fall(enemy: Enemy, away: Vector3) {
+    const { mesh, body, size } = enemy;
+    body.animate(0, false);
+    mesh.isPickable = false;
+    mesh.scaling.setAll(size);
+    for (const child of mesh.getChildMeshes()) if (child.name.endsWith("-ring")) child.setEnabled(false);
+    // Facing the shooter, so that backwards is away from them.
+    mesh.rotation.y = Math.atan2(-away.x, -away.z);
+    let age = 0;
+    const observer = scene.onBeforeRenderObservable.add(() => {
+      age += scene.getEngine().getDeltaTime() / 1000;
+      const tipped = Math.min(1, age / FALL_SECONDS) ** 2;
+      mesh.rotation.x = (-Math.PI / 2) * tipped;
+      mesh.position.y = size * (1 - 0.75 * tipped) - Math.max(0, age - CORPSE_SECONDS + 0.5) * 1.2 * size;
+      if (age < CORPSE_SECONDS) return;
+      scene.onBeforeRenderObservable.remove(observer);
+      mesh.dispose();
+    });
   }
 
   const bolt = (name: string, color: Color3) => {
@@ -805,6 +844,12 @@ export function createMissionScene(
       player.position.z + behindOffset.z
     );
     camera.rotation.set(pitch, yaw, 0);
+    shakeMs = Math.max(0, shakeMs - dtMs);
+    const jolt = shakeMs / SHAKE_MS;
+    camera.position.x += (Math.random() - 0.5) * 0.28 * jolt;
+    camera.position.y += (Math.random() - 0.5) * 0.28 * jolt;
+    pipeline.imageProcessing.vignetteColor.set(0.55 * jolt, 0, 0, 1);
+    pipeline.imageProcessing.vignetteWeight = 1 + 4 * jolt;
 
     // Enemy AI
     if (!paused && graceMs > 0) graceMs -= dtMs;

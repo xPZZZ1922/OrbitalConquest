@@ -124,3 +124,35 @@ export function setMuted(value: boolean) {
   muted = value;
   localStorage.setItem(MUTED_STORAGE_KEY, muted ? "1" : "0");
 }
+
+/** A continuous engine drone; `set` takes 0 (silent) to 1 (full boost). */
+export function createEngineHum() {
+  const ctx = getContext();
+  if (!ctx) return { set: (_level: number) => {}, stop: () => {} };
+  const gain = ctx.createGain();
+  gain.gain.value = 0;
+  const filter = ctx.createBiquadFilter();
+  filter.type = "lowpass";
+  const voices = [55, 55.7].map((frequency) => {
+    const voice = ctx.createOscillator();
+    voice.type = "sawtooth";
+    voice.frequency.value = frequency;
+    voice.connect(filter);
+    voice.start();
+    return voice;
+  });
+  filter.connect(gain);
+  gain.connect(ctx.destination);
+  return {
+    set(level: number) {
+      const now = ctx.currentTime;
+      gain.gain.setTargetAtTime(muted ? 0 : 0.09 * level * masterVolume, now, 0.15);
+      filter.frequency.setTargetAtTime(160 + 340 * level, now, 0.2);
+      voices.forEach((voice, i) => voice.frequency.setTargetAtTime((45 + 30 * level) * (1 + i * 0.012), now, 0.2));
+    },
+    stop() {
+      for (const voice of voices) voice.stop();
+      gain.disconnect();
+    },
+  };
+}

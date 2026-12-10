@@ -1,7 +1,6 @@
-// Photographic rendering, on trial for the ground assault: HDR sky, scanned ground, rocks and props
+// Photographic rendering of the ground missions: HDR sky, scanned ground, rocks and props
 // (Poly Haven, CC0 — see public/assets/realistic/CREDITS.md). Obstacles keep the positions and
 // collision radii of the plan, so only the look changes.
-import { LoadAssetContainerAsync } from "@babylonjs/core/Loading/sceneLoader";
 import type { AssetContainer } from "@babylonjs/core/assetContainer";
 import type { HemisphericLight } from "@babylonjs/core/Lights/hemisphericLight";
 import type { DirectionalLight } from "@babylonjs/core/Lights/directionalLight";
@@ -15,6 +14,7 @@ import { TransformNode } from "@babylonjs/core/Meshes/transformNode";
 import type { Mesh } from "@babylonjs/core/Meshes/mesh";
 import type { AbstractMesh } from "@babylonjs/core/Meshes/abstractMesh";
 import type { Scene } from "@babylonjs/core/scene";
+import { loadModel } from "./loading";
 import "@babylonjs/core/Engines/Extensions/engine.rawTexture";
 import type { Prop } from "./missions";
 
@@ -27,9 +27,11 @@ interface Stage {
   sun: DirectionalLight;
   shadows: ShadowGenerator;
   props: Prop[];
+  /** Colour of the planet's soil, mixed into the rock. */
+  tint?: string;
 }
 
-export function applyRealism(scene: Scene, { ground, skyBox, ambient, sun, shadows, props }: Stage) {
+export function applyRealism(scene: Scene, { ground, skyBox, ambient, sun, shadows, props, tint }: Stage) {
   // ---- Sky: it also lights and reflects on everything ----
   const environment = new HDRCubeTexture(`${ROOT}sky_night_2k.hdr`, scene, 512, false, true, false, true);
   scene.environmentTexture = environment;
@@ -72,6 +74,12 @@ export function applyRealism(scene: Scene, { ground, skyBox, ambient, sun, shado
   rock.roughness = 1;
   rock.specularIntensity = 0.35;
   rock.albedoColor = new Color3(0.75, 0.68, 0.62);
+  if (tint) {
+    // The planet's hue at the rock's brightness, so that dark soils don't turn black.
+    const soil = Color3.FromHexString(tint);
+    const lift = 0.75 / Math.max(soil.r, soil.g, soil.b, 0.001);
+    rock.albedoColor = Color3.Lerp(rock.albedoColor, soil.scale(lift), 0.6);
+  }
   ground.material = rock;
   ground.scaling.set(4, 1, 4);
 
@@ -80,7 +88,7 @@ export function applyRealism(scene: Scene, { ground, skyBox, ambient, sun, shado
   const load = (id: string) => {
     let container = containers.get(id);
     if (!container) {
-      container = LoadAssetContainerAsync(`${ROOT}${id}/${id}.gltf`, scene);
+      container = loadModel(`${ROOT}${id}/${id}.gltf`, scene);
       containers.set(id, container);
     }
     return container;
@@ -120,7 +128,10 @@ export function applyRealism(scene: Scene, { ground, skyBox, ambient, sun, shado
   props.forEach((prop, i) => {
     const turn = i * 2.4;
     const reach = Math.max(prop.solid, 0.8);
-    if (prop.file.includes("barrel")) {
+    if (prop.solid <= 0) {
+      // Walked through, so only low rubble: nothing that looks like cover.
+      put(i % 2 ? "boulder_01" : "namaqualand_boulder_02", prop.x, prop.z, 1.8, turn, 0.65).catch(report);
+    } else if (prop.file.includes("barrel")) {
       for (const [dx, dz] of [[-0.45, 0], [0.45, 0.1], [0, 0.6]]) put("Barrel_01", prop.x + dx, prop.z + dz, 1.1, turn + dx, 0).catch(report);
     } else if (prop.file.includes("turret") || prop.file.includes("pipe") || prop.file.includes("platform")) {
       put("concrete_road_barrier", prop.x, prop.z, reach * 2.6, turn, 0).catch(report);
