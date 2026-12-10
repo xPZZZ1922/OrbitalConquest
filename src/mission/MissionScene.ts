@@ -38,6 +38,8 @@ import { createTouchControls } from "./touchControls";
 import { applyRealism } from "./realistic";
 import { createWardrobe, SUITS } from "./astronaut";
 import { createExplosions } from "./effects";
+import { attachBlade, IMPACT_MS, SWING_MS } from "./blade";
+import { isLowQuality, mouseSensitivity } from "../core/settings";
 import { aimAssist, commanderStats, isCovered, MissionContext, MissionResult, planMission, pushOut } from "./missions";
 
 interface Enemy {
@@ -59,6 +61,8 @@ const ENEMY_CHASE_RADIUS = 15;
 const ENEMY_ATTACK_RADIUS = 2.5;
 const ENEMY_ATTACK_DAMAGE = 8;
 const ENEMY_ATTACK_INTERVAL_MS = 1000;
+/** Between two blade swings, leaving time to strike back. */
+const SWING_INTERVAL_MS = 1400;
 const SHOT_DAMAGE = 15;
 const SHOT_RANGE = 100;
 const PLASMA_DAMAGE = 35;
@@ -108,6 +112,9 @@ export function createMissionScene(
   const level = context.commanderLevel ?? 1;
   const commander = commanderStats(level);
   const touch = window.matchMedia("(pointer: coarse)").matches;
+  /** The light models and scenery: phones, and whoever asks for them. */
+  const light = touch || isLowQuality();
+  const sensitivity = MOUSE_SENSITIVITY * mouseSensitivity();
   const scene = new Scene(engine);
   scene.clearColor = new Color4(0.03, 0.03, 0.07, 1);
 
@@ -220,10 +227,10 @@ export function createMissionScene(
   }
 
   const props = plan.scenery.props;
-  // The photographic look, except on phones, which keep the light one.
+  // The photographic look, except in low quality.
   // Expeditions colour the rock after their planet.
   const tint = context.kind === "assault" ? undefined : plan.ground;
-  if (!touch) applyRealism(scene, { ground, skyBox, ambient: ambientLight, sun: sunLight, shadows: shadowGenerator, props, tint });
+  if (!light) applyRealism(scene, { ground, skyBox, ambient: ambientLight, sun: sunLight, shadows: shadowGenerator, props, tint });
   else props.forEach((config, i) => {
     SceneLoader.ImportMeshAsync("", SPACE_KIT_ROOT, config.file, scene)
       .then((result) => {
@@ -246,8 +253,8 @@ export function createMissionScene(
   const player = playerBody.hitbox;
   player.position.set(0, 1, 0);
   shadowGenerator.addShadowCaster(player, true);
-  // Astronauts in every ground mission; phones keep the light figures.
-  const dress = touch ? null : createWardrobe(scene, shadowGenerator);
+  // Astronauts in every ground mission, except in low quality.
+  const dress = light ? null : createWardrobe(scene, shadowGenerator);
   dress?.(playerBody, SUITS.player, true);
 
   let playerHealth = commander.maxHealth;
@@ -302,6 +309,8 @@ export function createMissionScene(
     const look = kind === "boss" ? bossLook : kind === "ranged" ? rangedLook : meleeLook;
     const body = createCharacter(scene, `enemy${i}`, look, kind !== "melee");
     dress?.(body, SUITS[kind], kind !== "melee");
+    // After dressing, which hides the simple figure it finds.
+    if (kind === "melee") attachBlade(scene, body);
     const mesh = body.hitbox;
     mesh.scaling.setAll(size);
     mesh.position.set(x, size, z);
@@ -550,8 +559,8 @@ export function createMissionScene(
 
   const onMouseMove = (e: MouseEvent) => {
     if (paused || document.pointerLockElement !== canvas) return;
-    yaw += e.movementX * MOUSE_SENSITIVITY;
-    pitch = Scalar.Clamp(pitch + e.movementY * MOUSE_SENSITIVITY, MIN_PITCH, MAX_PITCH);
+    yaw += e.movementX * sensitivity;
+    pitch = Scalar.Clamp(pitch + e.movementY * sensitivity, MIN_PITCH, MAX_PITCH);
   };
 
   function lockPointer() {
@@ -864,7 +873,8 @@ export function createMissionScene(
       const stopAt = enemy.kind === "ranged" ? RANGED_DISTANCE : ENEMY_ATTACK_RADIUS;
       const covered = isCovered(enemy.mesh.position, player.position, props);
       // A shooter behind a rock keeps moving until it has a line of fire.
-      const walkingEnemy = awake && (dist > stopAt || (covered && dist > ENEMY_ATTACK_RADIUS));
+      const swinging = (enemy.body.swingMs ?? -1) >= 0;
+      const walkingEnemy = !swinging && awake && (dist > stopAt || (covered && dist > ENEMY_ATTACK_RADIUS));
       if (walkingEnemy) {
         const speed = enemy.kind === "boss" ? ENEMY_MOVE_SPEED * (plan.boss?.speedFactor ?? 1) : ENEMY_MOVE_SPEED;
         enemy.mesh.position.addInPlace(dir.scale(speed * dt));
@@ -876,9 +886,21 @@ export function createMissionScene(
       if (awake) enemy.mesh.rotation.y = Math.atan2(dir.x, dir.z);
       enemy.body.animate(dt, walkingEnemy);
 
-      if (enemy.kind !== "ranged" && dist <= ENEMY_ATTACK_RADIUS && nowMs - enemy.lastAttackTimeMs >= ENEMY_ATTACK_INTERVAL_MS) {
+      if (enemy.kind === "boss" && dist <= ENEMY_ATTACK_RADIUS && nowMs - enemy.lastAttackTimeMs >= ENEMY_ATTACK_INTERVAL_MS) {
         enemy.lastAttackTimeMs = nowMs;
-        damagePlayer(enemy.kind === "boss" ? BOSS_ATTACK_DAMAGE : ENEMY_ATTACK_DAMAGE);
+        damagePlayer(BOSS_ATTACK_DAMAGE);
+      }
+      if (enemy.kind === "melee") {
+        const before = enemy.body.swingMs ?? -1;
+        if (before >= 0) {
+          const now = before + dtMs;
+          // Only lands on whoever did not step or dodge away.
+          if (before < IMPACT_MS && now >= IMPACT_MS && dist <= ENEMY_ATTACK_RADIUS + 0.4) damagePlayer(ENEMY_ATTACK_DAMAGE);
+          enemy.body.swingMs = now < SWING_MS ? now : -1;
+        } else if (dist <= ENEMY_ATTACK_RADIUS && nowMs - enemy.lastAttackTimeMs >= SWING_INTERVAL_MS) {
+          enemy.lastAttackTimeMs = nowMs;
+          enemy.body.swingMs = 0;
+        }
       }
       if (enemy.kind !== "melee" && awake && (enemy.nextShotMs -= dtMs) <= 0) {
         enemy.nextShotMs = enemy.kind === "boss" ? (plan.boss?.shotIntervalMs ?? RANGED_SHOT_INTERVAL_MS) : RANGED_SHOT_INTERVAL_MS;

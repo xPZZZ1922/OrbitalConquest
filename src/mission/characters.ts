@@ -37,6 +37,10 @@ export interface Character {
   fire?(): void;
   /** World position of that weapon's muzzle. */
   muzzle?(): Vector3;
+  /** Time into the current blade swing; negative or absent while at rest. */
+  swingMs?: number;
+  /** Where the hand holds the blade, relative to the hitbox. */
+  grip?(): Vector3;
 }
 
 /** A small articulated low-poly humanoid built from primitives. */

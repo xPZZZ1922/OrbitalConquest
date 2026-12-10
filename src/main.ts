@@ -50,10 +50,11 @@ function endMission(result: MissionResult) {
 }
 
 // Development only: ?mission=expedition|incursion|assault|space goes straight into a mission.
-// No reward is paid, as the map never asked for it.
+// (&goal=escort|mothership|mining for a space sortie). No reward is paid, as the map never asked for it.
 const trial = import.meta.env.DEV ? new URLSearchParams(location.search).get("mission") : null;
 if (trial === "expedition" || trial === "incursion" || trial === "assault" || trial === "space") {
-  launchMission({ planetName: "Essai", specialization: "balanced", eraIndex: 4, kind: trial });
+  const goal = new URLSearchParams(location.search).get("goal") as MissionContext["goal"];
+  launchMission({ planetName: "Essai", specialization: "balanced", eraIndex: 4, kind: trial, goal: goal ?? undefined });
 }
 
 // Installable and playable offline, only from a published build.

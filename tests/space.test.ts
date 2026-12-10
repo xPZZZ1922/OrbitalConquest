@@ -27,3 +27,12 @@ test("the space sortie has a reward that grows with the era", () => {
   assert.ok(plan.reward.minerals > planMission({ ...context, eraIndex: 0 }).reward.minerals);
   assert.equal(plan.boss, null);
 });
+
+test("each goal keeps its own ground clear of rocks", async () => {
+  const { clearFor, CARGO_START, MOTHERSHIP_AT, ORE_SPOTS } = await import("../src/mission/spaceRules.ts");
+  const blocking = [CARGO_START, MOTHERSHIP_AT, ...ORE_SPOTS].map((at) => ({ ...at, radius: 3 }));
+  assert.equal(clearFor("fighters", blocking).length, blocking.length);
+  assert.ok(!clearFor("escort", blocking).includes(blocking[0]));
+  assert.ok(!clearFor("mothership", blocking).includes(blocking[1]));
+  assert.deepEqual(clearFor("mining", blocking.slice(2)), []);
+});

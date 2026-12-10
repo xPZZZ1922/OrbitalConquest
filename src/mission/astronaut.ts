@@ -11,6 +11,7 @@ import { MeshBuilder } from "@babylonjs/core/Meshes/meshBuilder";
 import { TransformNode } from "@babylonjs/core/Meshes/transformNode";
 import type { Scene } from "@babylonjs/core/scene";
 import { loadModel } from "./loading";
+import { blend, swingPose } from "./blade";
 import "@babylonjs/core/Animations/animatable";
 import "@babylonjs/core/Engines/Extensions/engine.rawTexture";
 import type { Character } from "./characters";
@@ -113,6 +114,8 @@ export function createWardrobe(scene: Scene, shadows: ShadowGenerator) {
           }).catch((error: unknown) => console.warn("[astronaut] blaster failed to load", error));
         }
 
+        if (suit === SUITS.melee) wield(scene, character, holder, name);
+
         const clip = (wanted: string) => copy.animationGroups.find((g) => g.name.endsWith(wanted));
         const gait = clip(suit === SUITS.player ? "run" : "walk");
         for (const group of copy.animationGroups) group.stop();
@@ -134,13 +137,64 @@ export function createWardrobe(scene: Scene, shadows: ShadowGenerator) {
   };
 }
 
-/** Puts the blaster in the right hand and holds both arms in a firing pose, over the walk cycle. */
-function equip(scene: Scene, character: Character, body: TransformNode, name: string, blaster: AssetContainer, shadows: ShadowGenerator) {
-  const { hitbox } = character;
+/** Points a bone at `direction` (in the body's frame), on top of whatever its animation did. */
+function pointBone(bone: TransformNode, child: TransformNode, direction: Vector3, frame: Matrix) {
+  if (!bone.parent || !bone.rotationQuaternion) return;
+  bone.computeWorldMatrix(true);
+  child.computeWorldMatrix(true);
+  // Both directions in the parent's own space, where a plain rotation takes one to the other.
+  const toParent = Matrix.Invert((bone.parent as TransformNode).computeWorldMatrix(true));
+  const current = Vector3.TransformNormal(child.getAbsolutePosition().subtract(bone.getAbsolutePosition()), toParent).normalize();
+  const wanted = Vector3.TransformNormal(Vector3.TransformNormal(direction, frame), toParent).normalize();
+  const swing = Quaternion.Identity();
+  Quaternion.FromUnitVectorsToRef(current, wanted, swing);
+  swing.multiplyToRef(bone.rotationQuaternion, bone.rotationQuaternion);
+  bone.computeWorldMatrix(true);
+}
+
+function bonesOf(body: TransformNode, name: string) {
   const bones = new Map<string, TransformNode>();
   for (const node of body.getDescendants(false)) {
     if (node instanceof TransformNode) bones.set(node.name.slice(name.length + 1), node);
   }
+  return bones;
+}
+
+/** +1 when the right arm lies towards the body's +x, as the loader may mirror the model. */
+function rightSideOf(hitbox: TransformNode, right: TransformNode, left: TransformNode) {
+  hitbox.computeWorldMatrix(true);
+  const toBody = Matrix.Invert(hitbox.getWorldMatrix());
+  const sideX = (node: TransformNode) => Vector3.TransformCoordinates(node.computeWorldMatrix(true).getTranslation(), toBody).x;
+  return Math.sign(sideX(right) - sideX(left)) || 1;
+}
+
+/** The blade arm of a melee fighter: it follows the swing the mission times. */
+function wield(scene: Scene, character: Character, body: TransformNode, name: string) {
+  const { hitbox } = character;
+  const bones = bonesOf(body, name);
+  const [arm, fore, hand, left] = ["RightArm", "RightForeArm", "RightHand", "LeftArm"].map((bone) => bones.get(bone));
+  if (!arm || !fore || !hand || !left) return;
+  const side = rightSideOf(hitbox, arm, left);
+  const held = new Vector3(0.45, -0.1, 0.3);
+  character.grip = () => held;
+
+  const observer = scene.onAfterAnimationsObservable.add(() => {
+    const frame = hitbox.getWorldMatrix();
+    const pose = swingPose(character.swingMs);
+    const upper = blend(pose, [0.45, 0.55, -0.15], [0.35, -0.75, 0.4], [0.1, -0.25, 0.95]);
+    const lower = blend(pose, [0, 0.9, -0.4], [0, -0.1, 1], [-0.4, -0.4, 0.85]);
+    pointBone(arm, fore, new Vector3(upper[0] * side, upper[1], upper[2]), frame);
+    pointBone(fore, hand, new Vector3(lower[0] * side, lower[1], lower[2]), frame);
+    hand.computeWorldMatrix(true);
+    Vector3.TransformCoordinatesToRef(Vector3.TransformCoordinates(GRIP, hand.getWorldMatrix()), Matrix.Invert(frame), held);
+  });
+  hitbox.onDisposeObservable.add(() => scene.onAfterAnimationsObservable.remove(observer));
+}
+
+/** Puts the blaster in the right hand and holds both arms in a firing pose, over the walk cycle. */
+function equip(scene: Scene, character: Character, body: TransformNode, name: string, blaster: AssetContainer, shadows: ShadowGenerator) {
+  const { hitbox } = character;
+  const bones = bonesOf(body, name);
   const hand = bones.get("RightHand");
   const left = bones.get("LeftArm");
   const right = bones.get("RightArm");
@@ -233,29 +287,15 @@ function equip(scene: Scene, character: Character, body: TransformNode, name: st
     return muzzle.getAbsolutePosition().clone();
   };
 
-  // Which side of the body each arm is on, as the loader may mirror the model.
-  hitbox.computeWorldMatrix(true);
-  const toBody = Matrix.Invert(hitbox.getWorldMatrix());
-  const sideX = (node: TransformNode) => Vector3.TransformCoordinates(node.computeWorldMatrix(true).getTranslation(), toBody).x;
-  const rightSide = Math.sign(sideX(right) - sideX(left)) || 1;
+  const rightSide = rightSideOf(hitbox, right, left);
 
   const observer = scene.onAfterAnimationsObservable.add(() => {
     const frame = hitbox.getWorldMatrix();
     for (const [boneName, childName, [x, y, z]] of AIM_POSE) {
       const bone = bones.get(boneName);
       const child = bones.get(childName);
-      if (!bone?.parent || !child || !bone.rotationQuaternion) continue;
       const side = boneName.startsWith("Right") ? rightSide : -rightSide;
-      bone.computeWorldMatrix(true);
-      child.computeWorldMatrix(true);
-      // Both directions in the parent's own space, where a plain rotation takes one to the other.
-      const toParent = Matrix.Invert((bone.parent as TransformNode).computeWorldMatrix(true));
-      const current = Vector3.TransformNormal(child.getAbsolutePosition().subtract(bone.getAbsolutePosition()), toParent).normalize();
-      const wanted = Vector3.TransformNormal(Vector3.TransformNormal(new Vector3(x * side, y, z), frame), toParent).normalize();
-      const swing = Quaternion.Identity();
-      Quaternion.FromUnitVectorsToRef(current, wanted, swing);
-      swing.multiplyToRef(bone.rotationQuaternion, bone.rotationQuaternion);
-      bone.computeWorldMatrix(true);
+      if (bone && child) pointBone(bone, child, new Vector3(x * side, y, z), frame);
     }
     // Wrist: fingers ahead first, then a roll around them so the palm closes on the handle from the side.
     if (hand.rotationQuaternion && hand.parent) {

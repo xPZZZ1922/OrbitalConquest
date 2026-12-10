@@ -30,10 +30,12 @@ import { createEngineHum, playSfx } from "../core/AudioManager";
 import { fitToScreen } from "../core/fitToScreen";
 import { createCard, THEME } from "../core/hudTheme";
 import { createTouchControls } from "./touchControls";
+import { isLowQuality, mouseSensitivity } from "../core/settings";
 import { createExplosions } from "./effects";
 import { createShipyard } from "./spaceEffects";
 import { commanderStats, MissionContext, MissionResult, planMission } from "./missions";
-import { bounceOff, createField, FIELD_RADIUS, heading, segmentHits, turnTowards } from "./spaceRules";
+import { bounceOff, clearFor, createField, FIELD_RADIUS, heading, segmentHits, turnTowards } from "./spaceRules";
+import { createGoal, Target } from "./spaceGoals";
 import { loadModel } from "./loading";
 
 const ROOT = "/assets/realistic/";
@@ -134,7 +136,8 @@ export function createSpaceMissionScene(
 
 
   // ---- Asteroids ----
-  const field = createField(ASTEROID_COUNT);
+  const goalKind = context.kind === "space" ? (context.goal ?? "fighters") : "fighters";
+  const field = clearFor(goalKind, createField(ASTEROID_COUNT));
   ROCKS.forEach((id, kind) => {
     loadModel(`${ROOT}${id}/${id}.gltf`, scene)
       .then((container) => {
@@ -199,7 +202,7 @@ export function createSpaceMissionScene(
   const friendlyLaser = glowing("friendlyLaser", new Color3(0.3, 1, 0.9));
   const enemyLaser = glowing("enemyLaser", new Color3(1, 0.25, 0.2));
 
-  const dress = createShipyard(scene, touch);
+  const dress = createShipyard(scene, touch || isLowQuality());
   const explosions = createExplosions(scene);
   const player: Ship = { node: createShip("playerShip", playerHull, blueFlame), yaw: 0, pitch: 0 };
   dress(player.node, blueFlame, null);
@@ -232,7 +235,7 @@ export function createSpaceMissionScene(
     ui.addControl(rect);
     return { rect, text };
   };
-  const status = card("spaceStatus", 520, 12, Control.VERTICAL_ALIGNMENT_TOP);
+  const status = card("spaceStatus", goalKind === "fighters" ? 520 : 700, 12, Control.VERTICAL_ALIGNMENT_TOP);
   const dodgeCard = card("spaceDodge", 280, -14, Control.VERTICAL_ALIGNMENT_BOTTOM);
   const alertCard = card("spaceAlert", 560, 56, Control.VERTICAL_ALIGNMENT_TOP);
   alertCard.rect.color = THEME.danger;
@@ -342,7 +345,7 @@ export function createSpaceMissionScene(
   };
   const onKeyUp = (e: KeyboardEvent) => (keys[e.code] = false);
   const onMouseMove = (e: MouseEvent) => {
-    if (document.pointerLockElement === canvas) steer(e.movementX, e.movementY, MOUSE_SENSITIVITY);
+    if (document.pointerLockElement === canvas) steer(e.movementX, e.movementY, MOUSE_SENSITIVITY * mouseSensitivity());
   };
   const onPointerDown = (e: PointerEvent) => {
     resume();
@@ -388,6 +391,22 @@ export function createSpaceMissionScene(
   let shieldMs = 0;
   let playerSmoke: { stop(): void } | null = null;
 
+  const goal = createGoal(goalKind, {
+    scene,
+    ui,
+    explosions,
+    hull: enemyHull,
+    ship(name, enemy, tint) {
+      const flame = enemy ? redFlame : blueFlame;
+      const node = createShip(name, enemy ? enemyHull : playerHull, flame);
+      // Placed by the goal before the first frame, so the engine trails start there.
+      dress(node, flame, tint);
+      return node;
+    },
+    enemyShot: (from, direction) => addShot(from, direction, false),
+  });
+  const aliveTargets = (): Target[] => goal.targets.filter((target) => target.health > 0);
+
   // ---- Combat ----
   function addShot(from: Vector3, direction: Vector3, friendly: boolean) {
     const mesh = MeshBuilder.CreateBox("laser", { width: 0.14, height: 0.14, depth: friendly ? 2.4 : 1.4 }, scene);
@@ -406,9 +425,9 @@ export function createSpaceMissionScene(
     // The guns lean towards an enemy that is nearly in the sights.
     let aim = forward;
     let best = AIM_ASSIST;
-    for (const enemy of enemies) {
-      if (enemy.health <= 0) continue;
-      const towards = enemy.node.position.subtract(player.node.position).normalize();
+    const marks = [...enemies.filter((e) => e.health > 0).map((e) => e.node.position), ...aliveTargets().map((t) => t.position)];
+    for (const mark of marks) {
+      const towards = mark.subtract(player.node.position).normalize();
       const alignment = Vector3.Dot(towards, forward);
       if (alignment > best) {
         best = alignment;
@@ -432,7 +451,7 @@ export function createSpaceMissionScene(
     enemy.smoke?.stop();
     enemy.marker.dispose();
     enemy.node.dispose();
-    playSfx("raidDamage");
+    playSfx("explosion");
   }
 
   function finish(success: boolean) {
@@ -486,7 +505,7 @@ export function createSpaceMissionScene(
   function advance(ship: Ship, speed: number, dt: number): boolean {
     const nose = heading(ship.yaw, ship.pitch);
     const p = ship.node.position;
-    const next = bounceOff({ x: p.x + nose.x * speed * dt, y: p.y + nose.y * speed * dt, z: p.z + nose.z * speed * dt }, SHIP_RADIUS, field);
+    const next = bounceOff({ x: p.x + nose.x * speed * dt, y: p.y + nose.y * speed * dt, z: p.z + nose.z * speed * dt }, SHIP_RADIUS, [...field, ...goal.solids]);
     p.set(next.x, next.y, next.z);
     return next.hit;
   }
@@ -522,9 +541,12 @@ export function createSpaceMissionScene(
       }
       if (firing) shoot();
 
-      for (const enemy of enemies) {
+      goal.update(dtMs, player.node.position);
+      for (const [index, enemy] of enemies.entries()) {
         if (enemy.health <= 0) continue;
-        const towards = player.node.position.subtract(enemy.node.position);
+        // Every other raider goes after what the player is protecting.
+        const prey = index % 2 === 0 && goal.ward && goal.ward.health > 0 ? goal.ward.position : player.node.position;
+        const towards = prey.subtract(enemy.node.position);
         const distance = towards.length();
         // Closes in, then peels off instead of ramming.
         const away = distance < 16 ? Math.PI : 0;
@@ -538,7 +560,7 @@ export function createSpaceMissionScene(
         const nose = heading(enemy.yaw, enemy.pitch);
         const aim = towards.scale(1 / (distance || 1));
         const facing = aim.x * nose.x + aim.y * nose.y + aim.z * nose.z;
-        const hidden = field.some((rock) => segmentHits(enemy.node.position, player.node.position, rock, rock.radius));
+        const hidden = field.some((rock) => segmentHits(enemy.node.position, prey, rock, rock.radius));
         if (graceMs <= 0 && enemy.nextShotMs <= 0 && distance < ENEMY_FIRE_RANGE && facing > 0.8 && !hidden) {
           enemy.nextShotMs = ENEMY_FIRE_INTERVAL_MS;
           addShot(enemy.node.position.add(aim.scale(1.8)), aim, false);
@@ -553,9 +575,15 @@ export function createSpaceMissionScene(
         let spent = shot.ttlMs <= 0 || field.some((rock) => segmentHits(from, shot.mesh.position, rock, rock.radius));
         if (!spent && shot.friendly) {
           const target = enemies.find((e) => e.health > 0 && segmentHits(from, shot.mesh.position, e.node.position, 1.8));
+          const mark = target ? undefined : aliveTargets().find((t) => segmentHits(from, shot.mesh.position, t.position, t.radius));
+          if (mark) {
+            spent = true;
+            mark.hit(LASER_DAMAGE * commander.damageFactor);
+          }
           if (target) {
             spent = true;
             target.health -= LASER_DAMAGE * commander.damageFactor;
+            playSfx("hit");
             explosions.hit(shot.mesh.position);
             if (target.health <= 0) destroy(target);
             else if (target.health < plan.enemyHealth * 0.6) target.smoke ??= explosions.smoke(target.node.position);
@@ -563,6 +591,9 @@ export function createSpaceMissionScene(
         } else if (!spent && segmentHits(from, shot.mesh.position, player.node.position, SHIP_RADIUS)) {
           spent = true;
           damage(ENEMY_SHOT_DAMAGE);
+        } else if (!spent && goal.ward && goal.ward.health > 0 && segmentHits(from, shot.mesh.position, goal.ward.position, goal.ward.radius)) {
+          spent = true;
+          goal.ward.hit(ENEMY_SHOT_DAMAGE);
         }
         if (spent) {
           shot.mesh.dispose();
@@ -593,26 +624,27 @@ export function createSpaceMissionScene(
     crosshair.moveToVector3(player.node.position.add(forward.scale(60)), scene);
     const alive = enemies.filter((e) => e.health > 0);
     for (const enemy of alive) enemy.marker.isVisible = onScreen(enemy.node.position);
-    const lost = !ended && alive.length > 0 && !alive.some((e) => onScreen(e.node.position));
+    // Points at whatever there is left to shoot, or failing that to protect.
+    const wanted = [...alive.map((e) => e.node.position), ...aliveTargets().map((t) => t.position), ...(goal.ward && goal.ward.health > 0 ? [goal.ward.position] : [])];
+    const lost = !ended && wanted.length > 0 && !wanted.some(onScreen);
     compass.isVisible = lost;
     if (lost) {
-      const nearest = alive.reduce((a, b) =>
-        Vector3.DistanceSquared(a.node.position, player.node.position) < Vector3.DistanceSquared(b.node.position, player.node.position) ? a : b
-      );
-      const local = Vector3.TransformCoordinates(nearest.node.position, camera.getViewMatrix());
+      const nearest = wanted.reduce((a, b) => (Vector3.DistanceSquared(a, player.node.position) < Vector3.DistanceSquared(b, player.node.position) ? a : b));
+      const local = Vector3.TransformCoordinates(nearest, camera.getViewMatrix());
       const angle = Math.atan2(local.x, local.y);
       compass.leftInPixels = Math.sin(angle) * 220;
       compass.topInPixels = -Math.cos(angle) * 220;
       compass.rotation = angle;
     }
 
-    status.text.text = `Coque : ${Math.max(0, Math.ceil(health))}/${commander.maxHealth} · Chasseurs ennemis : ${alive.length}`;
+    const extra = goal.status();
+    status.text.text = `Coque : ${Math.max(0, Math.ceil(health))}/${commander.maxHealth} · Chasseurs ennemis : ${alive.length}${extra ? ` · ${extra}` : ""}`;
     status.text.color = health < commander.maxHealth * 0.3 ? THEME.danger : THEME.text;
     dodgeCard.text.text = dodgeCooldownMs > 0 ? "Tonneau en recharge…" : touch ? "Tonneau prêt" : "Tonneau prêt (Espace)";
     dodgeCard.text.color = dodgeCooldownMs <= 0 ? THEME.gain : THEME.muted;
 
-    if (health <= 0) finish(false);
-    else if (alive.length === 0) finish(true);
+    const outcome = health <= 0 ? false : goal.outcome(alive.length);
+    if (outcome !== null) finish(outcome);
   });
 
   return {

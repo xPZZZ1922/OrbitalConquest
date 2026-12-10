@@ -66,3 +66,27 @@ export function turnTowards(angle: number, target: number, step: number): number
   const difference = Math.atan2(Math.sin(target - angle), Math.cos(target - angle));
   return angle + Math.max(-step, Math.min(step, difference));
 }
+
+/** What a space sortie asks for, beyond staying alive. */
+export const SPACE_GOALS = ["fighters", "escort", "mothership", "mining"] as const;
+export type SpaceGoal = (typeof SPACE_GOALS)[number];
+
+export const CARGO_START: Point = { x: 10, y: -4, z: 18 };
+export const CARGO_END: Point = { x: 10, y: -4, z: 118 };
+export const MOTHERSHIP_AT: Point = { x: 0, y: 6, z: 115 };
+export const ORE_SPOTS: Point[] = [
+  { x: 6, y: 2, z: 48 },
+  { x: 52, y: -6, z: 22 },
+  { x: 30, y: 8, z: -50 },
+  { x: -44, y: -4, z: -30 },
+  { x: -48, y: 6, z: 36 },
+];
+
+/** The field without the rocks that would sit in the way of the goal. */
+export function clearFor(goal: SpaceGoal, field: Asteroid[]): Asteroid[] {
+  const away = (from: Point, to: Point, margin: number) => (rock: Asteroid) => !segmentHits(from, to, rock, rock.radius + margin);
+  if (goal === "escort") return field.filter(away(CARGO_START, CARGO_END, 8));
+  if (goal === "mothership") return field.filter(away(MOTHERSHIP_AT, MOTHERSHIP_AT, 22));
+  if (goal === "mining") return ORE_SPOTS.reduce((rocks, spot) => rocks.filter(away(spot, spot, 7)), field);
+  return field;
+}

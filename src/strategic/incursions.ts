@@ -1,5 +1,5 @@
 // Pure rules (no Babylon), so `node --test` can load this file.
-// Small hostile landings that keep the game alive before the space age.
+// Small enemy raiding parties, met in space once the space program exists.
 
 export const FIRST_INCURSION_MS = 180_000;
 export const INCURSION_INTERVAL_MS = 240_000;

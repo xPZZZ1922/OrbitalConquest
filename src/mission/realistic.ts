@@ -125,6 +125,11 @@ export function applyRealism(scene: Scene, { ground, skyBox, ambient, sun, shado
   }
 
   const report = (error: unknown) => console.warn("[realistic] model failed to load", error);
+  /** Pieces of equipment standing together: model, offset, size. */
+  const group = (x: number, z: number, turn: number, pieces: [string, number, number, number][]) => {
+    for (const [id, dx, dz, size] of pieces) put(id, x + dx, z + dz, size, turn + dx * 0.3, 0).catch(report);
+  };
+
   props.forEach((prop, i) => {
     const turn = i * 2.4;
     const reach = Math.max(prop.solid, 0.8);
@@ -132,8 +137,17 @@ export function applyRealism(scene: Scene, { ground, skyBox, ambient, sun, shado
       // Walked through, so only low rubble: nothing that looks like cover.
       put(i % 2 ? "boulder_01" : "namaqualand_boulder_02", prop.x, prop.z, 1.8, turn, 0.65).catch(report);
     } else if (prop.file.includes("barrel")) {
-      for (const [dx, dz] of [[-0.45, 0], [0.45, 0.1], [0, 0.6]]) put("Barrel_01", prop.x + dx, prop.z + dz, 1.1, turn + dx, 0).catch(report);
-    } else if (prop.file.includes("turret") || prop.file.includes("pipe") || prop.file.includes("platform")) {
+      group(prop.x, prop.z, turn, [["Barrel_01", -0.45, 0, 1.1], ["Barrel_01", 0.45, 0.1, 1.1], ["propane_tank", 0, 0.7, 1]]);
+    } else if (prop.file.includes("hangar")) {
+      // A supply depot where the hangar stood.
+      group(prop.x, prop.z, turn, [["old_military_crate", -0.8, 0, 1.7], ["old_military_crate", 0.8, 0.5, 1.5], ["metal_tool_chest", 0.3, -0.9, 1.3]]);
+    } else if (prop.file.includes("rover")) {
+      group(prop.x, prop.z, turn, [["portable_generator", 0, 0, 2], ["propane_tank", 1.1, 0.5, 1]]);
+    } else if (prop.file.includes("pipe")) {
+      put("modular_industrial_pipes_01", prop.x, prop.z, reach * 2.8, turn, 0).catch(report);
+    } else if (prop.file.includes("turret")) {
+      group(prop.x, prop.z, turn, [["utility_box_02", 0, 0, 1.6], ["old_military_crate", 0.9, 0.4, 1.1]]);
+    } else if (prop.file.includes("platform")) {
       put("concrete_road_barrier", prop.x, prop.z, reach * 2.6, turn, 0).catch(report);
     } else {
       put(i % 2 ? "boulder_01" : "namaqualand_boulder_02", prop.x, prop.z, reach * 2.6, turn, 0.15).catch(report);

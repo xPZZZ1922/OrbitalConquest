@@ -1,5 +1,6 @@
 // Pure mission definitions (type imports only), so `node --test` can load this file.
 import type { PlanetSpecialization } from "../strategic/types";
+import type { SpaceGoal } from "./spaceRules";
 
 export interface MissionContext {
   planetName: string;
@@ -13,6 +14,8 @@ export interface MissionContext {
   /** Above 1 while at war. */
   lootFactor?: number;
   commanderLevel?: number;
+  /** What a space sortie asks for; hunting the fighters by default. */
+  goal?: SpaceGoal;
   /** Which enemy leader commands the assaulted base (index in diplomacy's LEADERS). */
   leader?: number;
 }
@@ -139,6 +142,13 @@ export function isCovered(from: { x: number; z: number }, to: { x: number; z: nu
 
 type Template = Omit<MissionPlan, "bossHealth" | "boss" | "scenery">;
 
+/** The harder space sorties, and what they pay on top. */
+const GOALS: Partial<Record<SpaceGoal, { briefing: string; enemyCount: number; pay: number }>> = {
+  escort: { briefing: "Escortez le cargo jusqu'au bout du champ d'astéroïdes.", enemyCount: 6, pay: 1.2 },
+  mothership: { briefing: "Détruisez le vaisseau-mère ennemi.", enemyCount: 3, pay: 1.5 },
+  mining: { briefing: "Brisez les 5 gisements pour récolter le minerai, sous le feu ennemi.", enemyCount: 4, pay: 1.3 },
+};
+
 const TEMPLATES: Record<Theme, Template> = {
   balanced: {
     objective: "eliminate",
@@ -258,8 +268,9 @@ export const BOSSES: Boss[] = [
 export function planMission(context: MissionContext): MissionPlan {
   const kind = context.kind ?? "expedition";
   const theme = kind === "expedition" ? context.specialization : kind;
-  const template = TEMPLATES[theme];
-  const scale = (1 + context.eraIndex * 0.25) * (context.lootFactor ?? 1);
+  const variant = kind === "space" && context.goal ? GOALS[context.goal] : undefined;
+  const template = variant ? { ...TEMPLATES[theme], briefing: variant.briefing, enemyCount: variant.enemyCount } : TEMPLATES[theme];
+  const scale = (1 + context.eraIndex * 0.25) * (context.lootFactor ?? 1) * (variant?.pay ?? 1);
   const boss = kind === "assault" ? BOSSES[(context.leader ?? 0) % BOSSES.length] : null;
   return {
     ...template,

@@ -16,6 +16,7 @@ import { TextBlock } from "@babylonjs/gui/2D/controls/textBlock";
 
 import { playSfx } from "../core/AudioManager";
 import type { MissionContext, MissionResult } from "../mission/missions";
+import { SPACE_GOALS } from "../mission/spaceRules";
 import { createIncursionState, endIncursion, tickIncursion, type IncursionState } from "./incursions";
 import { advanceObjectives, OBJECTIVES } from "./objectives";
 import {
@@ -1319,7 +1320,7 @@ export function createStrategicScene(engine: Engine, onLaunchMission: (context: 
   function tickWorldEvents(dtMs: number) {
     // The timer holds while the player is down there fighting it.
     if (pendingMission?.context.kind !== "incursion") {
-      const event = tickIncursion(incursion, dtMs, !gameOver && !isSpaceProgramUnlocked());
+      const event = tickIncursion(incursion, dtMs, !gameOver && isSpaceProgramUnlocked());
       if (event === "started") {
         notify("Incursion ennemie près de la base ! Repoussez-la avant le pillage.");
         playSfx("raidWarning");
@@ -1497,6 +1498,7 @@ export function createStrategicScene(engine: Engine, onLaunchMission: (context: 
         specialization: currentDevelopTarget.specialization,
         eraIndex: currentEraIndex,
         kind: "space",
+        goal: SPACE_GOALS[Math.floor(Math.random() * SPACE_GOALS.length)],
       });
     },
     onMission: () => {

@@ -12,6 +12,7 @@ import { Slider } from "@babylonjs/gui/2D/controls/sliders/slider";
 import { StackPanel } from "@babylonjs/gui/2D/controls/stackPanel";
 import { TextBlock } from "@babylonjs/gui/2D/controls/textBlock";
 import { getMasterVolume, isMuted, playSfx, setMasterVolume, setMuted } from "../core/AudioManager";
+import { isLowQuality, MAX_SENSITIVITY, MIN_SENSITIVITY, mouseSensitivity, setLowQuality, setMouseSensitivity } from "../core/settings";
 import { createIcon, THEME } from "../core/hudTheme";
 
 /** The Kenney icons are white silhouettes and GUI Image has no tint, so each sits on a colored badge. */
@@ -107,7 +108,7 @@ export function createSettingsPanel(
   colorblind: { get: () => boolean; toggle: () => void },
   save: () => void
 ) {
-  const { panel, body } = createSidePanel(ui, "settingsPanel", "Réglages", 550);
+  const { panel, body } = createSidePanel(ui, "settingsPanel", "Réglages", 650);
   body.spacing = 8;
   const label = (text: string) => body.addControl(createText(`settings-${text}`, text, "#9fd0ff", 12, 16));
   const toggle = (name: string, text: () => string, onClick: () => void) => {
@@ -146,7 +147,33 @@ export function createSettingsPanel(
   toggle("muteToggle", () => (isMuted() ? "Réactiver le son" : "Couper le son"), () => setMuted(!isMuted()));
   toggle("musicToggle", () => `Musique : ${isMusicOn() ? "oui" : "non"}`, () => setMusicOn(!isMusicOn()));
 
+  label("Sensibilité de la souris en mission");
+  const lookRow = new StackPanel("lookRow");
+  lookRow.isVertical = false;
+  lookRow.heightInPixels = 26;
+  lookRow.spacing = 8;
+  body.addControl(lookRow);
+  const lookSlider = new Slider("lookSlider");
+  lookSlider.widthInPixels = 190;
+  lookSlider.heightInPixels = 18;
+  lookSlider.minimum = MIN_SENSITIVITY;
+  lookSlider.maximum = MAX_SENSITIVITY;
+  lookSlider.value = mouseSensitivity();
+  lookSlider.color = "#3a7a4a";
+  lookSlider.background = "#1c2330";
+  lookRow.addControl(lookSlider);
+  const lookText = new TextBlock("lookValue", `${Math.round(mouseSensitivity() * 100)} %`);
+  lookText.color = "white";
+  lookText.fontSize = 12;
+  lookText.widthInPixels = 50;
+  lookRow.addControl(lookText);
+  lookSlider.onValueChangedObservable.add((value) => {
+    setMouseSensitivity(value);
+    lookText.text = `${Math.round(value * 100)} %`;
+  });
+
   label("Performances");
+  toggle("qualityToggle", () => `Qualité des missions : ${isLowQuality() ? "basse" : "haute"}`, () => setLowQuality(!isLowQuality()));
   let lowPerformance = false;
   toggle(
     "perfToggle",
