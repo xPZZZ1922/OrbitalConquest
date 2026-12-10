@@ -13,7 +13,6 @@ import { Color3, Color4 } from "@babylonjs/core/Maths/math.color";
 import { Scalar } from "@babylonjs/core/Maths/math.scalar";
 import { Vector3 } from "@babylonjs/core/Maths/math.vector";
 import type { AbstractMesh } from "@babylonjs/core/Meshes/abstractMesh";
-import type { LinesMesh } from "@babylonjs/core/Meshes/linesMesh";
 import type { Mesh } from "@babylonjs/core/Meshes/mesh";
 import { MeshBuilder } from "@babylonjs/core/Meshes/meshBuilder";
 import { DefaultRenderingPipeline } from "@babylonjs/core/PostProcesses/RenderPipeline/Pipelines/defaultRenderingPipeline";
@@ -430,7 +429,7 @@ export function createMissionScene(
   let wasLocked = false;
   let survivedMs = 0;
   let graceMs = GRACE_MS;
-  let tracer: LinesMesh | null = null;
+  let tracer: Mesh | null = null;
   let tracerMs = 0;
   let dashMs = 0;
   let dashSafeMs = 0;
@@ -441,7 +440,8 @@ export function createMissionScene(
   const projectiles: Array<{ mesh: Mesh; velocity: Vector3; ttlMs: number }> = [];
 
   function fireProjectile(enemy: Enemy, angleOffset: number) {
-    const origin = enemy.mesh.position.add(new Vector3(0, 0.3 * enemy.size, 0));
+    enemy.body.fire?.();
+    const origin = enemy.body.muzzle?.() ?? enemy.mesh.position.add(new Vector3(0, 0.3 * enemy.size, 0));
     const aim = player.position.subtract(origin);
     const angle = Math.atan2(aim.x, aim.z) + angleOffset;
     const flat = Math.hypot(aim.x, aim.z) || 1;
@@ -644,6 +644,14 @@ export function createMissionScene(
     }
   }
 
+  const bolt = (name: string, color: Color3) => {
+    const material = new StandardMaterial(name, scene);
+    material.emissiveColor = color;
+    material.disableLighting = true;
+    return material;
+  };
+  const rifleBolt = bolt("rifleBolt", new Color3(0.4, 0.95, 1));
+  const plasmaBolt = bolt("plasmaBolt", new Color3(0.5, 1, 0.5));
   const blastMat = new StandardMaterial("blastMat", scene);
   blastMat.emissiveColor = new Color3(0.5, 1, 0.5);
   blastMat.disableLighting = true;
@@ -669,8 +677,17 @@ export function createMissionScene(
     }
 
     tracer?.dispose();
-    tracer = MeshBuilder.CreateLines("tracer", { points: [player.position.add(new Vector3(0, 0.6, 0)), impact] }, scene);
-    tracer.color = plasma ? new Color3(0.5, 1, 0.5) : new Color3(0.4, 0.95, 1);
+    playerBody.fire?.();
+    const from = playerBody.muzzle?.();
+    if (from) {
+      // With a modelled blaster the shot is a bolt of light leaving its muzzle.
+      tracer = MeshBuilder.CreateTube("tracer", { path: [from, impact], radius: plasma ? 0.07 : 0.035, tessellation: 6 }, scene);
+      tracer.material = plasma ? plasmaBolt : rifleBolt;
+    } else {
+      const line = MeshBuilder.CreateLines("tracer", { points: [player.position.add(new Vector3(0, 0.6, 0)), impact] }, scene);
+      line.color = plasma ? new Color3(0.5, 1, 0.5) : new Color3(0.4, 0.95, 1);
+      tracer = line;
+    }
     tracer.isPickable = false;
     tracerMs = 90;
     playSfx(plasma ? "plasma" : "shot");

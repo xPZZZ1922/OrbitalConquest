@@ -1,5 +1,6 @@
 import type { Material } from "@babylonjs/core/Materials/material";
 import { Color3 } from "@babylonjs/core/Maths/math.color";
+import type { Vector3 } from "@babylonjs/core/Maths/math.vector";
 import { PBRMaterial } from "@babylonjs/core/Materials/PBR/pbrMaterial";
 import { StandardMaterial } from "@babylonjs/core/Materials/standardMaterial";
 import { MeshBuilder } from "@babylonjs/core/Meshes/meshBuilder";
@@ -32,6 +33,10 @@ export interface Character {
   hitbox: Mesh;
   /** Swings arms and legs while walking and settles them when standing. */
   animate(dtSeconds: number, walking: boolean): void;
+  /** Recoil and muzzle flash, when the figure holds a modelled weapon. */
+  fire?(): void;
+  /** World position of that weapon's muzzle. */
+  muzzle?(): Vector3;
 }
 
 /** A small articulated low-poly humanoid built from primitives. */

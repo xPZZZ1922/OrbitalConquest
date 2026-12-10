@@ -42,6 +42,13 @@ function endMission(result: MissionResult) {
   strategic.finishMission(result);
 }
 
+// Development only: ?mission=expedition|incursion|assault|space goes straight into a mission.
+// No reward is paid, as the map never asked for it.
+const trial = import.meta.env.DEV ? new URLSearchParams(location.search).get("mission") : null;
+if (trial === "expedition" || trial === "incursion" || trial === "assault" || trial === "space") {
+  launchMission({ planetName: "Essai", specialization: "balanced", eraIndex: 4, kind: trial });
+}
+
 // Installable and playable offline, only from a published build.
 if (import.meta.env.PROD && "serviceWorker" in navigator) {
   navigator.serviceWorker.register("/sw.js").catch((err) => console.warn("[Offline] Not available.", err));
