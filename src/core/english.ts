@@ -15,7 +15,7 @@ export const ENGLISH: Table = {
   "Récupérez les 3 caisses de minerai.": "Recover the 3 ore crates.",
   "Réactivez les 4 cellules d'énergie.": "Restart the 4 power cells.",
   "Purgez l'usine : les intrus sont blindés.": "Clear the factory: the intruders are armoured.",
-  "Tenez 30 secondes le temps de l'évacuation.": "Hold out 30 seconds for the evacuation.",
+  "Tenez 45 secondes le temps de l'évacuation.": "Hold out 45 seconds for the evacuation.",
   "Interceptez les chasseurs de l'incursion dans les astéroïdes, avant le pillage.": "Intercept the incursion's fighters among the asteroids, before the looting.",
   "Abattez le commandant et sa garde.": "Take down the commander and their guard.",
   "{} : {}": "{}: {}",
@@ -155,7 +155,7 @@ export const ENGLISH: Table = {
   "Espace : tonneau": "Space: barrel roll", "Manche : virer et accélérer": "Stick: turn and throttle",
   "glisser : viser": "drag: aim",
   "Coque : {}/{}": "Hull: {}/{}", "Chasseurs ennemis : {}": "Enemy fighters: {}",
-  "Tonneau prêt (Espace)": "Barrel roll ready (Space)", "Tonneau prêt": "Barrel roll ready", "Escortez le cargo jusqu'au bout du champ d'astéroïdes.": "Escort the freighter to the far side of the asteroid field.", "Détruisez le vaisseau-mère ennemi.": "Destroy the enemy mothership.", "Brisez les 5 gisements pour récolter le minerai, sous le feu ennemi.": "Break the 5 deposits to collect the ore, under enemy fire.", "Cargo : {} %": "Freighter: {}%", "Trajet : {} %": "Route: {}%", "Vaisseau-mère : {} %": "Mothership: {}%", "Gisements : {}/{}": "Deposits: {}/{}", "Sensibilité de la souris en mission": "Mouse sensitivity in missions", "Qualité des missions : haute": "Mission quality: high", "Qualité des missions : basse": "Mission quality: low", "Chargement de la mission…": "Loading the mission…", "Tonneau en recharge…": "Barrel roll recharging…",
+  "Tonneau prêt (Espace)": "Barrel roll ready (Space)", "Tonneau prêt": "Barrel roll ready", "Escortez le cargo jusqu'au bout du champ d'astéroïdes.": "Escort the freighter to the far side of the asteroid field.", "Détruisez le vaisseau-mère ennemi.": "Destroy the enemy mothership.", "Brisez les 5 gisements pour récolter le minerai, sous le feu ennemi.": "Break the 5 deposits to collect the ore, under enemy fire.", "Cargo : {} %": "Freighter: {}%", "Trajet : {} %": "Route: {}%", "Vaisseau-mère : {} %": "Mothership: {}%", "Gisements : {}/{}": "Deposits: {}/{}", "Sensibilité de la souris en mission": "Mouse sensitivity in missions", "Qualité des missions : haute": "Mission quality: high", "Qualité des missions : basse": "Mission quality: low", "Chargement de la mission…": "Loading the mission…", "Tonneau en recharge…": "Barrel roll recharging…", "Reprendre": "Resume", "Volume": "Volume", "Sensibilité de la souris": "Mouse sensitivity", "La qualité change à la prochaine mission.": "Quality changes at the next mission.", "Abandonner la mission": "Give up the mission", "Confirmer : mission perdue": "Confirm: mission lost",
 
   // Repairs
   "Endommagé : hors service": "Damaged: out of order", Réparer: "Repair", "Aucun dégât.": "No damage.",

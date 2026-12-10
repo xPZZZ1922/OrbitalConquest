@@ -144,18 +144,18 @@ type Template = Omit<MissionPlan, "bossHealth" | "boss" | "scenery">;
 
 /** The harder space sorties, and what they pay on top. */
 const GOALS: Partial<Record<SpaceGoal, { briefing: string; enemyCount: number; pay: number }>> = {
-  escort: { briefing: "Escortez le cargo jusqu'au bout du champ d'astéroïdes.", enemyCount: 6, pay: 1.2 },
+  escort: { briefing: "Escortez le cargo jusqu'au bout du champ d'astéroïdes.", enemyCount: 8, pay: 1.2 },
   mothership: { briefing: "Détruisez le vaisseau-mère ennemi.", enemyCount: 3, pay: 1.5 },
-  mining: { briefing: "Brisez les 5 gisements pour récolter le minerai, sous le feu ennemi.", enemyCount: 4, pay: 1.3 },
+  mining: { briefing: "Brisez les 5 gisements pour récolter le minerai, sous le feu ennemi.", enemyCount: 7, pay: 1.3 },
 };
 
 const TEMPLATES: Record<Theme, Template> = {
   balanced: {
     objective: "eliminate",
     briefing: "Éliminez tous les intrus.",
-    enemyCount: 5,
-    enemyHealth: 30,
-    rangedCount: 1,
+    enemyCount: 8,
+    enemyHealth: 50,
+    rangedCount: 2,
     collectCount: 0,
     surviveSeconds: 0,
     ground: "#7a5a3c",
@@ -164,9 +164,9 @@ const TEMPLATES: Record<Theme, Template> = {
   mining: {
     objective: "collect",
     briefing: "Récupérez les 3 caisses de minerai.",
-    enemyCount: 4,
-    enemyHealth: 30,
-    rangedCount: 1,
+    enemyCount: 8,
+    enemyHealth: 50,
+    rangedCount: 3,
     collectCount: 3,
     surviveSeconds: 0,
     ground: "#5c5c66",
@@ -175,9 +175,9 @@ const TEMPLATES: Record<Theme, Template> = {
   energy: {
     objective: "collect",
     briefing: "Réactivez les 4 cellules d'énergie.",
-    enemyCount: 4,
-    enemyHealth: 30,
-    rangedCount: 2,
+    enemyCount: 8,
+    enemyHealth: 50,
+    rangedCount: 3,
     collectCount: 4,
     surviveSeconds: 0,
     ground: "#7a6a2c",
@@ -186,9 +186,9 @@ const TEMPLATES: Record<Theme, Template> = {
   industrial: {
     objective: "eliminate",
     briefing: "Purgez l'usine : les intrus sont blindés.",
-    enemyCount: 6,
-    enemyHealth: 45,
-    rangedCount: 2,
+    enemyCount: 9,
+    enemyHealth: 65,
+    rangedCount: 3,
     collectCount: 0,
     surviveSeconds: 0,
     ground: "#4a4442",
@@ -196,21 +196,21 @@ const TEMPLATES: Record<Theme, Template> = {
   },
   agricultural: {
     objective: "survive",
-    briefing: "Tenez 30 secondes le temps de l'évacuation.",
-    enemyCount: 5,
-    enemyHealth: 30,
-    rangedCount: 1,
+    briefing: "Tenez 45 secondes le temps de l'évacuation.",
+    enemyCount: 9,
+    enemyHealth: 50,
+    rangedCount: 3,
     collectCount: 0,
-    surviveSeconds: 30,
+    surviveSeconds: 45,
     ground: "#46653a",
     reward: { minerals: 90, energy: 60, tools: 15 },
   },
   space: {
     objective: "eliminate",
     briefing: "Détruisez les chasseurs ennemis cachés dans les astéroïdes.",
-    enemyCount: 5,
-    enemyHealth: 36,
-    rangedCount: 5,
+    enemyCount: 7,
+    enemyHealth: 72,
+    rangedCount: 7,
     collectCount: 0,
     surviveSeconds: 0,
     ground: "#000000",
@@ -219,8 +219,8 @@ const TEMPLATES: Record<Theme, Template> = {
   incursion: {
     objective: "eliminate",
     briefing: "Interceptez les chasseurs de l'incursion dans les astéroïdes, avant le pillage.",
-    enemyCount: 3,
-    enemyHealth: 30,
+    enemyCount: 5,
+    enemyHealth: 60,
     rangedCount: 1,
     collectCount: 0,
     surviveSeconds: 0,
@@ -230,8 +230,8 @@ const TEMPLATES: Record<Theme, Template> = {
   assault: {
     objective: "eliminate",
     briefing: "Abattez le commandant et sa garde.",
-    enemyCount: 4,
-    enemyHealth: 45,
+    enemyCount: 5,
+    enemyHealth: 50,
     rangedCount: 2,
     collectCount: 0,
     surviveSeconds: 0,
@@ -259,9 +259,9 @@ export interface Boss {
 const RING = Array.from({ length: 10 }, (_, i) => (i * Math.PI * 2) / 10);
 
 export const BOSSES: Boss[] = [
-  { name: "Champion de Vharok", health: 280, size: 2, speedFactor: 0.7, spread: [0], shotIntervalMs: 2600, move: "charge", reinforcements: 0, hint: "Il charge : esquivez sur le côté." },
-  { name: "Garde d'Ilyra", health: 200, size: 1.6, speedFactor: 0.6, spread: [-0.4, -0.2, 0, 0.2, 0.4], shotIntervalMs: 3000, move: "none", reinforcements: 2, hint: "Elle appellera des renforts." },
-  { name: "Émissaire de l'Oracle", health: 220, size: 1.7, speedFactor: 0.5, spread: RING, shotIntervalMs: 3200, move: "blink", reinforcements: 0, hint: "Il se déplace d'un bond et tire en cercle." },
+  { name: "Champion de Vharok", health: 310, size: 2, speedFactor: 0.7, spread: [0], shotIntervalMs: 2600, move: "charge", reinforcements: 0, hint: "Il charge : esquivez sur le côté." },
+  { name: "Garde d'Ilyra", health: 270, size: 1.6, speedFactor: 0.6, spread: [-0.4, -0.2, 0, 0.2, 0.4], shotIntervalMs: 3000, move: "none", reinforcements: 2, hint: "Elle appellera des renforts." },
+  { name: "Émissaire de l'Oracle", health: 320, size: 1.7, speedFactor: 0.5, spread: RING, shotIntervalMs: 3200, move: "blink", reinforcements: 0, hint: "Il se déplace d'un bond et tire en cercle." },
 ];
 
 /** Loot grows by 25 % per completed era. */

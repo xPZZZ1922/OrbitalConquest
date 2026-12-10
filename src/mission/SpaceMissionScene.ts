@@ -30,6 +30,7 @@ import { createEngineHum, playSfx } from "../core/AudioManager";
 import { fitToScreen } from "../core/fitToScreen";
 import { createCard, THEME } from "../core/hudTheme";
 import { createTouchControls } from "./touchControls";
+import { createPauseMenu } from "./pauseMenu";
 import { isLowQuality, mouseSensitivity } from "../core/settings";
 import { createExplosions } from "./effects";
 import { createShipyard } from "./spaceEffects";
@@ -326,15 +327,26 @@ export function createSpaceMissionScene(
   const resume = () => {
     if (ended) return;
     paused = false;
+    menu.close();
     centerMsg.isVisible = false;
   };
   const pause = () => {
     if (paused || ended) return;
     paused = true;
     firing = false;
-    centerMsg.text = `PAUSE\nCliquez pour reprendre.\n${controlsHelp}`;
-    centerMsg.isVisible = true;
+    centerMsg.isVisible = false;
+    menu.open();
   };
+  const menu = createPauseMenu({
+    resume() {
+      resume();
+      if (!touch) Promise.resolve(canvas.requestPointerLock() as unknown).catch(() => {});
+    },
+    abandon() {
+      menu.close();
+      finish(false);
+    },
+  });
   const onKeyDown = (e: KeyboardEvent) => {
     keys[e.code] = true;
     if (e.code === "Space") {
@@ -375,6 +387,7 @@ export function createSpaceMissionScene(
           shoot();
         },
         dash: dodge,
+        pause,
       })
     : null;
 
@@ -651,6 +664,7 @@ export function createSpaceMissionScene(
     scene,
     showAlert,
     dispose() {
+      menu.close();
       window.clearTimeout(alertTimeout);
       hum.stop();
       window.removeEventListener("keydown", onKeyDown);

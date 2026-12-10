@@ -12,11 +12,11 @@ import type { createExplosions } from "./effects";
 import { playSfx } from "../core/AudioManager";
 import { Asteroid, CARGO_END, CARGO_START, MOTHERSHIP_AT, ORE_SPOTS, Point, SpaceGoal } from "./spaceRules";
 
-const CARGO_HULL = 220;
-const CARGO_SPEED = 3.5;
-const MOTHERSHIP_HULL = 700;
+const CARGO_HULL = 180;
+const CARGO_SPEED = 2.5;
+const MOTHERSHIP_HULL = 430;
 const MOTHERSHIP_RANGE = 90;
-const MOTHERSHIP_FIRE_MS = 1300;
+const MOTHERSHIP_FIRE_MS = 2600;
 const ORE_HEALTH = 60;
 
 /** Something other than a fighter that shots can hit. */

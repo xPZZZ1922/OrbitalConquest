@@ -7,6 +7,7 @@ interface TouchActions {
   dash: () => void;
   /** Left out when there is only one weapon. */
   switchWeapon?: () => void;
+  pause?: () => void;
 }
 
 const STICK_RADIUS = 56;
@@ -62,6 +63,7 @@ export function createTouchControls(canvas: HTMLCanvasElement, actions: TouchAct
   button("Tir", 24, 40, 82, actions.fire);
   button("Esquive", 116, 28, 64, actions.dash);
   if (actions.switchWeapon) button("Arme", 32, 136, 56, actions.switchWeapon);
+  if (actions.pause) element(root, `${ROUND}left:12px;top:12px;width:40px;height:40px;`, "II").addEventListener("pointerdown", actions.pause);
 
   // Dragging anywhere else on the view turns the camera.
   const fingers = new Map<number, { x: number; y: number }>();

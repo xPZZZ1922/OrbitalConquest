@@ -38,6 +38,7 @@ import { createTouchControls } from "./touchControls";
 import { applyRealism } from "./realistic";
 import { createWardrobe, SUITS } from "./astronaut";
 import { createExplosions } from "./effects";
+import { createPauseMenu } from "./pauseMenu";
 import { attachBlade, IMPACT_MS, SWING_MS } from "./blade";
 import { isLowQuality, mouseSensitivity } from "../core/settings";
 import { aimAssist, commanderStats, isCovered, MissionContext, MissionResult, planMission, pushOut } from "./missions";
@@ -114,7 +115,6 @@ export function createMissionScene(
   const touch = window.matchMedia("(pointer: coarse)").matches;
   /** The light models and scenery: phones, and whoever asks for them. */
   const light = touch || isLowQuality();
-  const sensitivity = MOUSE_SENSITIVITY * mouseSensitivity();
   const scene = new Scene(engine);
   scene.clearColor = new Color4(0.03, 0.03, 0.07, 1);
 
@@ -299,6 +299,9 @@ export function createMissionScene(
     [-6, -9],
     [9, -6],
     [13, 11],
+    [-14, 14],
+    [15, -13],
+    [-16, -5],
   ];
   const ui = AdvancedDynamicTexture.CreateFullscreenUI("MissionHUD", true, scene);
   fitToScreen(ui, scene);
@@ -481,9 +484,26 @@ export function createMissionScene(
   function pause() {
     if (paused || missionEnded) return;
     paused = true;
-    centerMsg.text = `PAUSE\nCliquez pour reprendre.\n${controlsHelp}`;
-    centerMsg.isVisible = true;
+    centerMsg.isVisible = false;
+    menu.open();
   }
+
+  function resume() {
+    if (missionEnded) return;
+    paused = false;
+    menu.close();
+    centerMsg.isVisible = false;
+  }
+  const menu = createPauseMenu({
+    resume() {
+      resume();
+      if (!touch) lockPointer();
+    },
+    abandon() {
+      menu.close();
+      endMission(false);
+    },
+  });
 
   function showEndScreen(result: MissionResult) {
     const backdrop = new Rectangle("endBackdrop");
@@ -559,6 +579,7 @@ export function createMissionScene(
 
   const onMouseMove = (e: MouseEvent) => {
     if (paused || document.pointerLockElement !== canvas) return;
+    const sensitivity = MOUSE_SENSITIVITY * mouseSensitivity();
     yaw += e.movementX * sensitivity;
     pitch = Scalar.Clamp(pitch + e.movementY * sensitivity, MIN_PITCH, MAX_PITCH);
   };
@@ -575,8 +596,7 @@ export function createMissionScene(
     if (missionEnded) return;
     if (!touch) lockPointer();
     if (paused) {
-      paused = false;
-      centerMsg.isVisible = false;
+      resume();
       if (plan.boss && !bossAnnounced) playSfx("bossIntro");
       bossAnnounced = true;
       return;
@@ -611,6 +631,7 @@ export function createMissionScene(
         },
         dash: () => dash(),
         switchWeapon: () => switchWeapon(),
+        pause,
       })
     : null;
 
@@ -974,6 +995,7 @@ export function createMissionScene(
     scene,
     showAlert,
     dispose() {
+      menu.close();
       window.clearTimeout(alertTimeout);
       window.removeEventListener("keydown", onKeyDown);
       window.removeEventListener("keyup", onKeyUp);
