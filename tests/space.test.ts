@@ -93,3 +93,12 @@ test("later waves bring the special foes, a swarm every second wave and a dreadn
   assert.ok(!spaceWaves([2, 2]).flat().includes("dreadnought"));
   assert.deepEqual(spaceWaves([3]).flat(), ["fighter", "fighter", "fighter"]);
 });
+
+test("the new foes join the lineup after the first specials and never touch the early waves", async () => {
+  const { spaceWaves, waveSizes } = await import("../src/mission/missions.ts");
+  const waves = spaceWaves([3, 6, 6, 6, 6]);
+  assert.ok(waves[0].every((kind) => kind === "fighter"));
+  assert.ok(waves[1].includes("sniper") && waves[2].includes("corvette"));
+  assert.ok(waves[3].includes("leech") && waves[3].includes("mirror"));
+  assert.ok(waves[4].includes("carrier"));
+});

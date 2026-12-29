@@ -5,7 +5,7 @@ import { Mesh } from "@babylonjs/core/Meshes/mesh.js";
 import { VertexData } from "@babylonjs/core/Meshes/mesh.vertexData.js";
 import type { TransformNode } from "@babylonjs/core/Meshes/transformNode.js";
 
-export type HullRole = "bomber" | "interceptor" | "cargo" | "mothership" | "sniper" | "drone" | "corvette" | "jammer" | "minelayer" | "dreadnought";
+export type HullRole = "bomber" | "interceptor" | "cargo" | "mothership" | "sniper" | "drone" | "corvette" | "jammer" | "minelayer" | "dreadnought" | "carrier" | "leech" | "mirror";
 type Role = HullRole;
 type Section = [z: number, x: number, y: number, halfWidth: number, halfHeight: number];
 type Point = [number, number, number];
@@ -78,7 +78,7 @@ export function buildHull(ship: TransformNode, role: Role, tint: Color3, light: 
   const red = new Color3(1, 0.13, 0.1);
   const violet = new Color3(0.72, 0.3, 1);
   const signal = role === "cargo" ? cyan : role === "interceptor" ? new Color3(1, 0.24, 0.96)
-    : role === "sniper" || role === "drone" ? red : role === "jammer" ? violet : amber;
+    : role === "sniper" || role === "drone" || role === "leech" ? red : role === "jammer" ? violet : role === "mirror" ? cyan : amber;
   const bevel = light ? 0 : 0.3;
   const sides = [-1, 1];
   for (const s of sides) {
@@ -224,6 +224,34 @@ export function buildHull(ship: TransformNode, role: Role, tint: Color3, light: 
       lights.block(signal, s*1.4, 0, -2.09, 0.28, 0.28, 0.02);
       if (!light) hull.block(steel, s*1.55, 0.3, 0.9, 0.3, 0.22, 0.7, bevel);
     }
+  } else if (role === "carrier") {
+    // Wide flight deck with a lit hangar mouth, outrigger launch pods and a stubby command tower.
+    hull.loft(tint, [[-2.1,0,0,0.9,0.4],[-1.0,0,0,1.9,0.6],[0.9,0,0,1.6,0.55],[2.1,0,0,0.35,0.25]]);
+    hull.block(dark, 0, 0.52, 0.3, 1.5, 0.12, 2.1, bevel);
+    lights.block(signal, 0, 0.6, 1.3, 1.2, 0.04, 0.05);
+    lights.block(signal, 0, 0.6, -0.7, 1.2, 0.04, 0.05);
+    hull.block(trim, 0, 0.95, -1.2, 0.9, 0.7, 0.8, bevel);
+    lights.block(cyan, 0, 1.0, -0.78, 0.6, 0.08, 0.03);
+    for (const s of sides) {
+      hull.loft(steel, [[-1.5,s*2.6,0,0.3,0.25],[-0.3,s*2.6,0,0.35,0.3],[1.0,s*2.6,0,0.2,0.2]], bevel);
+      hull.block(trim, s*2.15, 0, -0.5, 0.6, 0.12, 1.8, bevel);
+      lights.block(signal, s*2.6, 0, 1.04, 0.2, 0.08, 0.04);
+    }
+  } else if (role === "leech") {
+    // Low crab-like body with two curved clamp arms and a red feeding eye underneath.
+    hull.loft(tint, [[-2.1,0,0,0.3,0.25],[-1.0,0,0,0.7,0.45],[0.8,0,0,0.6,0.4],[2.1,0,0,0.05,0.05]]);
+    lights.block(signal, 0, -0.38, 0.6, 0.3, 0.06, 0.3);
+    for (const s of sides) {
+      hull.loft(steel, [[0.2,s*0.7,0,0.14,0.14],[1.2,s*1.2,0,0.12,0.12],[1.95,s*0.9,0,0.06,0.06]], bevel);
+      hull.block(dark, s*0.35, 0.3, -0.5, 0.2, 0.15, 0.9, bevel);
+    }
+  } else if (role === "mirror") {
+    // Narrow hull hiding behind a tall mirrored plate, with a spike through its middle.
+    hull.loft(tint, [[-2.1,0,0,0.3,0.22],[-1.0,0,0,0.65,0.4],[1.2,0,0,0.5,0.35]]);
+    hull.block(steel, 0, 0, 1.5, 3.5, 2.0, 0.12, bevel);
+    hull.block(trim, 0, 0, 1.4, 3.7, 2.2, 0.06, bevel);
+    lights.block(signal, 0, 0, 1.58, 3.0, 1.6, 0.02);
+    hull.loft(dark, [[1.5,0,0,0.12,0.12],[2.1,0,0,0.02,0.02]], 0);
   } else {
     // Split dreadnought bow framing a luminous launch trench, stepped bridge and side batteries.
     hull.loft(dark, [[-2.1,0,0,0.34,0.28],[-1.6,0,0,0.4,0.3],[-1.19,0,0,1.25,0.48],[0.25,0,0,1.3,0.39],[1.32,0,-0.09,0.34,0.18]]);

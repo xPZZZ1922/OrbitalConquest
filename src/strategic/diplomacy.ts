@@ -90,6 +90,25 @@ export function signTruce(state: Diplomacy) {
   state.tributes++;
 }
 
+/** A diplomat who reaches the enemy base adds this much to a running truce. */
+export const DIPLOMAT_TRUCE_BONUS_MS = 120_000;
+
+/**
+ * What an envoy gets out of the talks: a longer truce, else a cheaper next tribute.
+ * Null when there is nothing to negotiate, so the envoy is not spent.
+ */
+export function diplomatEffect(state: Diplomacy): "extended" | "lowered" | null {
+  if (state.stance === "truce") {
+    state.truceMs += DIPLOMAT_TRUCE_BONUS_MS;
+    return "extended";
+  }
+  if (state.tributes > 0) {
+    state.tributes--;
+    return "lowered";
+  }
+  return null;
+}
+
 export function declareWar(state: Diplomacy) {
   state.stance = "war";
   state.truceMs = 0;

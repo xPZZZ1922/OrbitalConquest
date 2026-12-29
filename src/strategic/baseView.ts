@@ -6,7 +6,7 @@ import { InputText } from "@babylonjs/gui/2D/controls/inputText";
 import type { Rectangle } from "@babylonjs/gui/2D/controls/rectangle";
 import { block, createCard, createIcon, iconSource, label, place, THEME, type IconName } from "../core/hudTheme";
 
-export type BaseTab = "buildings" | "ships" | "defences";
+export type BaseTab = "buildings" | "fleet" | "ships" | "defences";
 
 export interface BaseCard {
   id: string;
@@ -65,7 +65,8 @@ const CENTER = Control.HORIZONTAL_ALIGNMENT_CENTER;
 
 const TABS: Array<{ id: BaseTab; label: string; columns: number; slots: number }> = [
   { id: "buildings", label: "Bâtiments", columns: 4, slots: 8 },
-  { id: "ships", label: "Chantier", columns: 5, slots: 10 },
+  { id: "fleet", label: "Flotte", columns: 3, slots: 6 },
+  { id: "ships", label: "Soutien", columns: 5, slots: 10 },
   { id: "defences", label: "Défenses", columns: 3, slots: 5 },
 ];
 

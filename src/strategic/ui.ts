@@ -14,6 +14,7 @@ import { TextBlock } from "@babylonjs/gui/2D/controls/textBlock";
 import { getMasterVolume, isMuted, playSfx, setMasterVolume, setMuted } from "../core/AudioManager";
 import { isLowQuality, MAX_SENSITIVITY, MIN_SENSITIVITY, mouseSensitivity, setLowQuality, setMouseSensitivity } from "../core/settings";
 import { createIcon, THEME } from "../core/hudTheme";
+import { HULL_STATS, isPlayerHull, PLAYER_HULLS, type PlayerHull } from "../mission/playerHulls";
 
 /** The Kenney icons are white silhouettes and GUI Image has no tint, so each sits on a colored badge. */
 export function createIconBadge(name: string, iconUrl: string, color: string, size: number): Ellipse {
@@ -233,18 +234,49 @@ export function createSettingsPanel(
 }
 
 /** The space sorties on offer, each with what it pays. */
+const HULL_KEY = "orbitalConquest.spaceHull";
+
+/** The hull picked last time, balanced the first time. */
+export function chosenHull(): PlayerHull {
+  const saved = window.localStorage.getItem(HULL_KEY);
+  return isPlayerHull(saved) ? saved : "balanced";
+}
+
 export function showSortieChoice(
   ui: AdvancedDynamicTexture,
   sorties: Array<{ id: string; title: string; reward: string }>,
-  onChoose: (id: string) => void
+  onChoose: (id: string, hull: PlayerHull) => void
 ) {
-  const { backdrop, stack, addText } = createModal(ui, "sortieChoice", 440, 400, THEME.border);
+  const { backdrop, stack, addText } = createModal(ui, "sortieChoice", 440, 490, THEME.border);
   addText("Choisissez votre sortie", "white", 20, 1);
+  let hull = chosenHull();
+  addText("Votre coque", THEME.muted, 12, 1);
+  const row = new StackPanel("hullRow");
+  row.isVertical = false;
+  row.heightInPixels = 34;
+  row.widthInPixels = 380;
+  row.spacing = 10;
+  stack.addControl(row);
+  const blurb = createText("hullBlurb", HULL_STATS[hull].blurb, THEME.muted, 12, 18);
+  blurb.textHorizontalAlignment = Control.HORIZONTAL_ALIGNMENT_CENTER;
+  const hullButtons = PLAYER_HULLS.map((id) => {
+    const button = createButton(`hull-${id}`, HULL_STATS[id].label, { width: 120, height: 34 }, () => {
+      hull = id;
+      window.localStorage.setItem(HULL_KEY, id);
+      blurb.text = HULL_STATS[id].blurb;
+      paint();
+    });
+    row.addControl(button);
+    return { id, button };
+  });
+  const paint = () => hullButtons.forEach(({ id, button }) => (button.background = id === hull ? "#2e6a9a" : THEME.panel));
+  paint();
+  stack.addControl(blurb);
   for (const sortie of sorties) {
     stack.addControl(
       createButton(`sortie-${sortie.id}`, sortie.title, { width: 380, height: 34 }, () => {
         backdrop.dispose();
-        onChoose(sortie.id);
+        onChoose(sortie.id, hull);
       })
     );
     addText(sortie.reward, THEME.muted, 12, 1);

@@ -6,9 +6,9 @@ import { TransformNode } from "@babylonjs/core/Meshes/transformNode.js";
 import { Scene } from "@babylonjs/core/scene.js";
 import { buildHull } from "../src/mission/shipHulls.ts";
 
-const ROLES = ["bomber", "interceptor", "cargo", "mothership", "sniper", "drone", "corvette", "jammer", "minelayer", "dreadnought"] as const;
+const ROLES = ["bomber", "interceptor", "cargo", "mothership", "sniper", "drone", "corvette", "jammer", "minelayer", "dreadnought", "carrier", "leech", "mirror"] as const;
 
-test("ten distinct hulls retain the same length, nozzle anchors and two draw batches in both quality modes", () => {
+test("thirteen distinct hulls retain the same length, nozzle anchors and two draw batches in both quality modes", () => {
   const engine = new NullEngine();
   try {
     const scene = new Scene(engine);

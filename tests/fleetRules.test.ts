@@ -68,3 +68,67 @@ test("troop transports beside the target base soften and enrich a ground assault
   assert.deepEqual(assaultSupport([{ x: 10 + TROOP_RANGE + 1, z: 10 }], target), { backed: false, damageFactor: 1, lootFactor: 1 });
   assert.equal(assaultSupport([], target).backed, false);
 });
+
+test("a carrier weighs five fighters, holds more hull and mends the ships around it", async () => {
+  const { CARRIER_HEAL_PER_TICK, CARRIER_HEAL_RANGE, CARRIER_MAX_HP, CARRIER_WEIGHT, carrierHeal } = await import("../src/strategic/fleetRules.ts");
+  assert.equal(fightingWeight([{ carrier: true }, {}]), CARRIER_WEIGHT + 1);
+  assert.equal(maxHpOf({ carrier: true }, 30), CARRIER_MAX_HP);
+  const fleet = [{ ...ship(0, CARRIER_MAX_HP), carrier: true }, ship(CARRIER_HEAL_RANGE - 1, 10), ship(CARRIER_HEAL_RANGE + 5, 10), ship(0.5, 30)];
+  assert.equal(carrierHeal(fleet, 30), CARRIER_HEAL_PER_TICK);
+  assert.deepEqual(fleet.map((s) => s.hp), [CARRIER_MAX_HP, 10 + CARRIER_HEAL_PER_TICK, 10, 30]);
+});
+
+test("interceptors by the target cut a raid's damage, but never below half", async () => {
+  const { INTERCEPT_DAMAGE_FACTOR, INTERCEPT_MIN_FACTOR, INTERCEPT_RANGE, interceptFactor } = await import("../src/strategic/fleetRules.ts");
+  const at = (x: number) => ({ x, z: 0 });
+  assert.equal(interceptFactor([], at(0)), 1);
+  assert.equal(interceptFactor([at(INTERCEPT_RANGE - 1)], at(0)), INTERCEPT_DAMAGE_FACTOR);
+  assert.equal(interceptFactor([at(INTERCEPT_RANGE + 1)], at(0)), 1);
+  assert.equal(interceptFactor([at(0), at(1), at(2), at(3)], at(0)), INTERCEPT_MIN_FACTOR);
+});
+
+test("jammers give raids a growing, capped chance to miss", async () => {
+  const { JAM_MAX_CHANCE, JAM_MISS_CHANCE, JAM_RANGE, jamChance } = await import("../src/strategic/fleetRules.ts");
+  const at = (x: number) => ({ x, z: 0 });
+  assert.equal(jamChance([], at(0)), 0);
+  assert.equal(jamChance([at(1)], at(0)), JAM_MISS_CHANCE);
+  assert.equal(jamChance([at(JAM_RANGE + 1)], at(0)), 0);
+  assert.equal(jamChance([at(0), at(1), at(2)], at(0)), JAM_MAX_CHANCE);
+});
+
+test("only a mine layer with mines left, within range, covers a planet", async () => {
+  const { MINE_RANGE, coveringMines } = await import("../src/strategic/fleetRules.ts");
+  const layer = (x: number, charges?: number) => ({ mapPosition: { x, z: 0 }, charges });
+  const empty = layer(0, 0), far = layer(MINE_RANGE + 2, 3), ready = layer(1, 2);
+  assert.equal(coveringMines([empty, far, ready], { x: 0, z: 0 }), ready);
+  assert.equal(coveringMines([empty, far], { x: 0, z: 0 }), undefined);
+  assert.equal(coveringMines([layer(0)], { x: 0, z: 0 }), undefined);
+});
+
+test("mobile yards next to a planet shorten its builds, to a floor", async () => {
+  const { BUILDER_MIN_FACTOR, BUILDER_RANGE, BUILDER_TIME_FACTOR, builderFactor } = await import("../src/strategic/fleetRules.ts");
+  const at = (x: number) => ({ x, z: 0 });
+  assert.equal(builderFactor([], at(0)), 1);
+  assert.equal(builderFactor([at(1)], at(0)), BUILDER_TIME_FACTOR);
+  assert.equal(builderFactor([at(BUILDER_RANGE + 1)], at(0)), 1);
+  assert.equal(builderFactor([at(0), at(1), at(2)], at(0)), BUILDER_MIN_FACTOR);
+});
+
+test("an envoy extends a running truce, else lowers the tribute, else is not spent", async () => {
+  const { DIPLOMAT_TRUCE_BONUS_MS, createDiplomacy, diplomatEffect, signTruce } = await import("../src/strategic/diplomacy.ts");
+  const state = createDiplomacy();
+  assert.equal(diplomatEffect(state), null);
+  signTruce(state);
+  const before = state.truceMs;
+  assert.equal(diplomatEffect(state), "extended");
+  assert.equal(state.truceMs, before + DIPLOMAT_TRUCE_BONUS_MS);
+  state.stance = "hostile";
+  assert.equal(diplomatEffect(state), "lowered");
+  assert.equal(state.tributes, 0);
+  assert.equal(diplomatEffect(state), null);
+});
+
+test("the new support roles are recognised", () => {
+  for (const role of ["interceptor", "jammer", "diplomat", "minelayer", "builder"]) assert.ok(isSupportRole(role));
+  assert.ok(!isSupportRole("carrier"));
+});

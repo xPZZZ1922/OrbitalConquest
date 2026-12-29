@@ -75,6 +75,8 @@ export interface CombatShip extends ColonistShip {
   hp: number;
   /** A heavy hull: more hull points, worth several fighters in a fight, slower. */
   frigate?: boolean;
+  /** A carrier: weighs five fighters and mends the ships around it. */
+  carrier?: boolean;
   /** Rally-point waypoints queued via shift-click. */
   queue: Vector3[];
 }
@@ -86,6 +88,8 @@ export interface RadarShip extends ColonistShip {
 /** A repair ship, drill ship or saboteur: they do not fight, each does its own work where it is sent. */
 export interface SupportShip extends ColonistShip {
   role: import("./fleetRules").SupportRole;
+  /** Mines left, for a mine layer. */
+  charges?: number;
   queue: Vector3[];
 }
 
@@ -110,7 +114,9 @@ export interface AiRaider extends ColonistShip {
   targetPlanet: DevelopTarget;
 }
 
-export type ShipKind = "transport" | "cargo" | "combat" | "radar" | "frigate" | "repair" | "drill" | "saboteur" | "scout" | "troop";
+export type ShipKind =
+  | "transport" | "cargo" | "combat" | "radar" | "frigate" | "carrier" | "repair" | "drill" | "saboteur" | "scout" | "troop"
+  | "interceptor" | "jammer" | "diplomat" | "minelayer" | "builder";
 
 export interface ShipDef {
   kind: ShipKind;
@@ -244,8 +250,8 @@ export interface SaveData {
   mineables: SavedMineableState[];
   colonistShips: SavedShip[];
   cargoShips?: Array<SavedShip & { job?: SavedCargoJob }>;
-  combatShips?: Array<SavedShip & { hp?: number; frigate?: boolean; queue?: Array<{ x: number; z: number }> }>;
-  supportShips?: Array<SavedShip & { role: string; queue?: Array<{ x: number; z: number }> }>;
+  combatShips?: Array<SavedShip & { hp?: number; frigate?: boolean; carrier?: boolean; queue?: Array<{ x: number; z: number }> }>;
+  supportShips?: Array<SavedShip & { role: string; charges?: number; queue?: Array<{ x: number; z: number }> }>;
   radarShips?: Array<SavedShip & { queue?: Array<{ x: number; z: number }> }>;
   /** Enemy raids in flight; `target` is the key of the planet they are heading for. */
   raiders?: Array<{ x: number; z: number; power: number; warned: boolean; target: string }>;

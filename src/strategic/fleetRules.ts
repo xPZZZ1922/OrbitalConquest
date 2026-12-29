@@ -23,7 +23,29 @@ export const TROOP_RANGE = 3;
 export const TROOP_DAMAGE_FACTOR = 0.7;
 export const TROOP_LOOT_FACTOR = 1.25;
 
-export const SUPPORT_ROLES = ["repair", "drill", "saboteur", "scout", "troop"] as const;
+/** A carrier is worth five fighters, mends the fighters around it, and is slow and costly to lose. */
+export const CARRIER_WEIGHT = 5;
+export const CARRIER_MAX_HP = 110;
+export const CARRIER_HEAL_RANGE = 3;
+export const CARRIER_HEAL_PER_TICK = 3;
+/** Interceptors parked this close to a raided planet each shave a quarter off the damage (never more than half). */
+export const INTERCEPT_RANGE = 4;
+export const INTERCEPT_DAMAGE_FACTOR = 0.75;
+export const INTERCEPT_MIN_FACTOR = 0.5;
+/** A jammer parked this close to a planet gives each raid aimed at it a chance to lose its way. */
+export const JAM_RANGE = 5;
+export const JAM_MISS_CHANCE = 0.35;
+export const JAM_MAX_CHANCE = 0.6;
+/** A mine layer's mines: charges, the planets they cover and how much damage they take off one raid. */
+export const MINE_CHARGES = 3;
+export const MINE_RANGE = 3;
+export const MINE_DAMAGE_FACTOR = 0.6;
+/** Buildings go up faster on a planet with a mobile yard parked next to it. */
+export const BUILDER_RANGE = 3;
+export const BUILDER_TIME_FACTOR = 0.6;
+export const BUILDER_MIN_FACTOR = 0.4;
+
+export const SUPPORT_ROLES = ["repair", "drill", "saboteur", "scout", "troop", "interceptor", "jammer", "diplomat", "minelayer", "builder"] as const;
 export type SupportRole = (typeof SUPPORT_ROLES)[number];
 
 interface Spot {
@@ -34,11 +56,12 @@ interface Spot {
 export const isSupportRole = (value: unknown): value is SupportRole => SUPPORT_ROLES.includes(value as SupportRole);
 
 /** The hull points a fighter or a frigate starts with, and heals back up to. */
-export const maxHpOf = (ship: { frigate?: boolean }, fighterHp: number) => (ship.frigate ? FRIGATE_MAX_HP : fighterHp);
+export const maxHpOf = (ship: { frigate?: boolean; carrier?: boolean }, fighterHp: number) =>
+  ship.carrier ? CARRIER_MAX_HP : ship.frigate ? FRIGATE_MAX_HP : fighterHp;
 
 /** How many fighters a group is worth. */
-export const fightingWeight = (ships: Array<{ frigate?: boolean }>) =>
-  ships.reduce((sum, ship) => sum + (ship.frigate ? FRIGATE_WEIGHT : 1), 0);
+export const fightingWeight = (ships: Array<{ frigate?: boolean; carrier?: boolean }>) =>
+  ships.reduce((sum, ship) => sum + (ship.carrier ? CARRIER_WEIGHT : ship.frigate ? FRIGATE_WEIGHT : 1), 0);
 
 const distance = (a: Spot, b: Spot) => Math.hypot(a.x - b.x, a.z - b.z);
 
@@ -46,7 +69,7 @@ const distance = (a: Spot, b: Spot) => Math.hypot(a.x - b.x, a.z - b.z);
  * Each repair ship patches up the most damaged ship within its range, once per tick.
  * Returns the total hull points restored.
  */
-export function repairFleet<T extends { mapPosition: Spot; hp: number; frigate?: boolean }>(ships: T[], healers: Spot[], fighterHp: number): number {
+export function repairFleet<T extends { mapPosition: Spot; hp: number; frigate?: boolean; carrier?: boolean }>(ships: T[], healers: Spot[], fighterHp: number): number {
   let restored = 0;
   for (const healer of healers) {
     let patient: T | undefined;
@@ -85,4 +108,42 @@ export function watchedBases<B extends { pos: Spot; alive: boolean }>(scouts: Sp
 export function assaultSupport(troops: Spot[], target: Spot): { backed: boolean; damageFactor: number; lootFactor: number } {
   const backed = troops.some((troop) => distance(troop, target) <= TROOP_RANGE);
   return { backed, damageFactor: backed ? TROOP_DAMAGE_FACTOR : 1, lootFactor: backed ? TROOP_LOOT_FACTOR : 1 };
+}
+
+/** Each carrier slowly patches every other warship in its range. Returns the hull points restored. */
+export function carrierHeal<T extends { mapPosition: Spot; hp: number; frigate?: boolean; carrier?: boolean }>(ships: T[], fighterHp: number): number {
+  let restored = 0;
+  for (const carrier of ships.filter((ship) => ship.carrier)) {
+    for (const ship of ships) {
+      if (ship === carrier || distance(ship.mapPosition, carrier.mapPosition) > CARRIER_HEAL_RANGE) continue;
+      const mended = Math.min(CARRIER_HEAL_PER_TICK, maxHpOf(ship, fighterHp) - ship.hp);
+      if (mended <= 0) continue;
+      ship.hp += mended;
+      restored += mended;
+    }
+  }
+  return restored;
+}
+
+/** What is left of a raid's damage after the interceptors parked by its target. */
+export function interceptFactor(interceptors: Spot[], target: Spot): number {
+  const near = interceptors.filter((ship) => distance(ship, target) <= INTERCEPT_RANGE).length;
+  return Math.max(INTERCEPT_MIN_FACTOR, INTERCEPT_DAMAGE_FACTOR ** near);
+}
+
+/** The chance that a raid aimed at this planet is thrown off by the jammers around it. */
+export function jamChance(jammers: Spot[], target: Spot): number {
+  const near = jammers.filter((ship) => distance(ship, target) <= JAM_RANGE).length;
+  return Math.min(JAM_MAX_CHANCE, near * JAM_MISS_CHANCE);
+}
+
+/** The first mine layer that still has mines and covers the planet. */
+export function coveringMines<L extends { mapPosition: Spot; charges?: number }>(layers: L[], target: Spot): L | undefined {
+  return layers.find((layer) => (layer.charges ?? 0) > 0 && distance(layer.mapPosition, target) <= MINE_RANGE);
+}
+
+/** How long a building takes, as a share of its normal time, with mobile yards parked around the planet. */
+export function builderFactor(builders: Spot[], target: Spot): number {
+  const near = builders.filter((ship) => distance(ship, target) <= BUILDER_RANGE).length;
+  return Math.max(BUILDER_MIN_FACTOR, BUILDER_TIME_FACTOR ** near);
 }

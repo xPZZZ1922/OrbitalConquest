@@ -70,7 +70,7 @@ Dans **Base → Défenses**, construisez un satellite de défense pour renforcer
 
 ## Flotte
 
-Le **Chantier** d'une planète construit dix vaisseaux. Chacun coûte un citoyen d'équipage et se débloque avec une ère.
+Le chantier d'une planète construit seize vaisseaux, répartis en deux onglets : **Flotte** (transport, combat) et **Soutien**. Chacun coûte un citoyen d'équipage et se débloque avec une ère.
 
 | Vaisseau | Rôle |
 | --- | --- |
@@ -83,9 +83,15 @@ Le **Chantier** d'une planète construit dix vaisseaux. Chacun coûte un citoyen
 | **Foreuse** | Posée près d'un gisement découvert, elle rapporte 5 unités de sa ressource à la capitale à chaque cycle |
 | **Saboteur** | Atteint une base ennemie : elle perd 10 de puissance, son prochain raid est retardé de 60 secondes, et le saboteur est perdu. Rompt la trêve |
 | **Éclaireur** | Très rapide : dévoile la carte autour de lui (rayon 7) et garde en surveillance toute base ennemie à moins de 6, sans augmenter son alerte |
+| **Porte-chasseurs** | Vaut cinq chasseurs, 110 points de coque, très lent. Soigne de 3 points par cycle tous les autres vaisseaux de combat à moins de 3 |
+| **Intercepteur** | Rapide. Posé à moins de 4 d'une planète visée, il retire 25 % des dégâts d'un raid (50 % au plus avec plusieurs) |
+| **Brouilleur** | Posé à moins de 5 d'une planète, il donne 35 % de chances par appareil (60 % au plus) que le raid perde sa cible |
+| **Diplomate** | Atteint une base ennemie : prolonge de 2 minutes une trêve en cours, sinon allège le prochain tribut. N'est perdu que si les pourparlers aboutissent |
+| **Poseur de mines** | Trois charges : chaque raid sur une planète à moins de 3 est amorti de 40 % et consomme une mine |
+| **Chantier mobile** | Posé à moins de 3 d'une planète, il réduit de 40 % la durée de ses constructions de bâtiments (60 % au plus avec plusieurs) |
 | **Troupes d'assaut** | Posées à moins de 3 de la base visée au lancement d'un assaut au sol : 30 % de dégâts en moins en mission et 25 % de butin en plus |
 
-Les chasseurs et les frégates se sélectionnent avec **C**, les radars avec **R** et les vaisseaux de soutien (réparateur, foreuse, saboteur, éclaireur, troupes) avec **V**. Un clic sur une planète leur donne l'ordre d'y aller ; Maj-clic ajoute un point de passage. Les règles de ces vaisseaux sont dans `src/strategic/fleetRules.ts`.
+Les chasseurs et les frégates se sélectionnent avec **C**, les radars avec **R** et les vaisseaux de soutien (tous sauf les combattants) avec **V**. Un clic sur une planète leur donne l'ordre d'y aller ; Maj-clic ajoute un point de passage. Les règles de ces vaisseaux sont dans `src/strategic/fleetRules.ts`.
 
 ## Combats spatiaux
 
@@ -99,7 +105,12 @@ Une sortie spatiale (chasse, escorte, assaut du vaisseau-mère, extraction) se j
 | **Corvette** | Grosse coque lente qui tire en rafales de trois |
 | **Brouilleur** | Un anneau violet de 26 m ralentit votre visée et coupe l'aide au tir ; la barre d'état indique « Brouillage actif » |
 | **Poseur de mines** | Dépose des mines qui s'arment après 1,2 s et disparaissent au bout de 32 s ; un tir les détruit |
+| **Porte-drones** | Gros vaisseau lent qui garde ses distances et lance un drone toutes les 5,5 s (trois au plus) |
+| **Sangsue** | Petite et rapide : elle s'accroche à votre coque, la ronge et vous ralentit. Esquivez (Espace) pour la décrocher, ou tirez dessus |
+| **Vaisseau-miroir** | Son bouclier réfléchissant absorbe les tirs reçus de face : frappez-le par le flanc ou par l'arrière |
 | **Dreadnought** | En tête de la dernière vague des sorties longues. Ses deux tourelles encaissent d'abord les tirs : tant qu'elles tiennent, la coque ne subit que 25 % des dégâts |
+
+Avant chaque sortie, vous choisissez votre **coque** : équilibrée, lourde (+40 % de coque, plus lente) ou éclaireuse (rapide mais fragile). Le choix est mémorisé.
 
 ## Commandes
 
@@ -133,6 +144,7 @@ Raccourcis réservés au serveur de développement (absents de la version publi�
 | --- | --- |
 | `?mission=space` | Lance une sortie spatiale (`&goal=escort`, `mothership` ou `mining`) |
 | `?mission=space&foes=sniper,drone` | Envoie ces ennemis à chaque vague (`bomber`, `interceptor`, `corvette`, `jammer`, `minelayer`, `dreadnought`…) |
+| `?hull=heavy` | Choisit la coque du joueur en mission (`balanced`, `heavy`, `scout`) |
 | `?ships=frigate,repair,scout` | Démarre la carte avec ces vaisseaux à la capitale |
 | `?ships=troop@base` | Pose des troupes d'assaut à côté de la base ennemie visée |
 | `?era=4` | Démarre une nouvelle partie à l'âge spatial (sans effet si une sauvegarde existe) |

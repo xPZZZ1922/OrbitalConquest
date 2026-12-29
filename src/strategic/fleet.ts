@@ -15,8 +15,14 @@ import {
   SABOTEUR_SPEED,
   SCOUT_SPEED,
   TROOP_SPEED,
+  INTERCEPTOR_SPEED,
+  CARRIER_SPEED,
+  JAMMER_SPEED,
+  DIPLOMAT_SPEED,
+  MINELAYER_SPEED,
+  BUILDER_SPEED,
 } from "./config";
-import { FRIGATE_MAX_HP, type SupportRole } from "./fleetRules";
+import { maxHpOf, MINE_CHARGES, type SupportRole } from "./fleetRules";
 import { depositTo, distributeDamage } from "./rules";
 import type { Hull } from "./shipArt";
 import { createVesselMarker, placeMarker } from "./shipMarkers";
@@ -61,6 +67,7 @@ function highlight(ship: ColonistShip, selected: boolean) {
 /** The player's ships: creation, selection, orders, movement and cargo runs. */
 const SUPPORT_SPEED: Record<SupportRole, number> = {
   repair: REPAIR_SPEED, drill: DRILL_SPEED, saboteur: SABOTEUR_SPEED, scout: SCOUT_SPEED, troop: TROOP_SPEED,
+  interceptor: INTERCEPTOR_SPEED, jammer: JAMMER_SPEED, diplomat: DIPLOMAT_SPEED, minelayer: MINELAYER_SPEED, builder: BUILDER_SPEED,
 };
 
 export function createFleet(context: FleetContext) {
@@ -168,9 +175,14 @@ export function createFleet(context: FleetContext) {
     return ship;
   }
 
-  function spawnCombatShip(origin: Vector3, frigate = false): CombatShip {
-    const ship: CombatShip = { ...createShip(frigate ? "frigate" : "combat", origin), hp: frigate ? FRIGATE_MAX_HP : COMBAT_SHIP_MAX_HP, queue: [] };
-    if (frigate) ship.frigate = true;
+  function spawnCombatShip(origin: Vector3, frigate = false, carrier = false): CombatShip {
+    const ship: CombatShip = {
+      ...createShip(carrier ? "carrier" : frigate ? "frigate" : "combat", origin),
+      hp: maxHpOf({ frigate, carrier }, COMBAT_SHIP_MAX_HP),
+      queue: [],
+    };
+    if (carrier) ship.carrier = true;
+    else if (frigate) ship.frigate = true;
     ship.image.onPointerClickObservable.add(() => toggleInGroup(selectedCombats, ship));
     placeMarker(ship);
     combatShips.push(ship);
@@ -187,6 +199,7 @@ export function createFleet(context: FleetContext) {
 
   function spawnSupportShip(role: SupportRole, origin: Vector3): SupportShip {
     const ship: SupportShip = { ...createShip(role, origin), role, queue: [] };
+    if (role === "minelayer") ship.charges = MINE_CHARGES;
     ship.image.onPointerClickObservable.add(() => toggleInGroup(selectedSupports, ship));
     placeMarker(ship);
     supportShips.push(ship);
@@ -275,7 +288,7 @@ export function createFleet(context: FleetContext) {
       }
     }
     const crews: Array<[Array<CombatShip | RadarShip | SupportShip>, (ship: never) => number]> = [
-      [combatShips, (ship: CombatShip) => (ship.frigate ? FRIGATE_SPEED : COMBAT_SPEED)],
+      [combatShips, (ship: CombatShip) => (ship.carrier ? CARRIER_SPEED : ship.frigate ? FRIGATE_SPEED : COMBAT_SPEED)],
       [radarShips, () => RADAR_SPEED],
       [supportShips, (ship: SupportShip) => SUPPORT_SPEED[ship.role]],
     ];

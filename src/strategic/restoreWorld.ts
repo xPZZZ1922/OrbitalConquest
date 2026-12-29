@@ -86,7 +86,7 @@ export function applySavedState<P extends Planet>(savedData: SaveData, world: Re
     placeMarker(ship);
   });
   (savedData.combatShips ?? []).forEach((s) => {
-    const ship = fleet.spawnCombatShip(townCenterPos, s.frigate === true);
+    const ship = fleet.spawnCombatShip(townCenterPos, s.frigate === true, s.carrier === true);
     placeShip(ship, s);
     ship.queue = (s.queue ?? []).map(({ x, z }) => new Vector3(x, 0, z));
     ship.hp = s.hp ?? maxHpOf(ship, COMBAT_SHIP_MAX_HP);
@@ -95,6 +95,7 @@ export function applySavedState<P extends Planet>(savedData: SaveData, world: Re
   (savedData.supportShips ?? []).forEach((s) => {
     if (!isSupportRole(s.role)) return;
     const ship = fleet.spawnSupportShip(s.role, townCenterPos);
+    if (typeof s.charges === "number") ship.charges = s.charges;
     placeShip(ship, s);
     ship.queue = (s.queue ?? []).map(({ x, z }) => new Vector3(x, 0, z));
     placeMarker(ship);

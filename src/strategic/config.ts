@@ -25,6 +25,12 @@ export const DRILL_SPEED = 3;
 export const SABOTEUR_SPEED = 6;
 export const SCOUT_SPEED = 9;
 export const TROOP_SPEED = 3.2;
+export const INTERCEPTOR_SPEED = 7;
+export const CARRIER_SPEED = 2.4;
+export const JAMMER_SPEED = 4.5;
+export const DIPLOMAT_SPEED = 5;
+export const MINELAYER_SPEED = 3.5;
+export const BUILDER_SPEED = 2.8;
 /** Radius around a radar ship within which fog-of-war is revealed. */
 export const RADAR_SCAN_RANGE = 11;
 export const CREW_PER_SHIP = 1;
@@ -100,6 +106,12 @@ export const SHIP_DEFS: ShipDef[] = [
   { kind: "drill", label: "Foreuse", icon: DRILL_ICON, color: "#e2a04a", cost: { minerals: 140, energy: 30, tools: 40 }, buildMs: 14000 },
   { kind: "saboteur", label: "Saboteur", icon: SABOTEUR_ICON, color: "#a04ae2", cost: { minerals: 90, energy: 60, alloys: 25 }, buildMs: 11000 },
   { kind: "scout", label: "Éclaireur", icon: SCOUT_ICON, color: "#e2e04a", cost: { minerals: 70, energy: 30, tools: 10 }, buildMs: 8000 },
+  { kind: "carrier", label: "Porte-chasseurs", icon: FRIGATE_ICON, color: "#5a8fd8", cost: { minerals: 420, alloys: 120, tools: 90 }, buildMs: 30000 },
+  { kind: "interceptor", label: "Intercepteur", icon: COMBAT_ICON, color: "#ff8a4a", cost: { minerals: 150, energy: 40, alloys: 30 }, buildMs: 14000 },
+  { kind: "jammer", label: "Brouilleur", icon: RADAR_ICON, color: "#9aa6ff", cost: { minerals: 120, energy: 90, tools: 30 }, buildMs: 13000 },
+  { kind: "diplomat", label: "Diplomate", icon: SCOUT_ICON, color: "#e8e8f0", cost: { minerals: 80, energy: 100 }, buildMs: 10000 },
+  { kind: "minelayer", label: "Poseur de mines", icon: DRILL_ICON, color: "#d0a040", cost: { minerals: 130, energy: 40, alloys: 30 }, buildMs: 12000 },
+  { kind: "builder", label: "Chantier mobile", icon: TROOP_ICON, color: "#c0c860", cost: { minerals: 160, energy: 30, tools: 60 }, buildMs: 14000 },
   { kind: "troop", label: "Troupes d'assaut", icon: TROOP_ICON, color: "#8fae4a", cost: { minerals: 200, energy: 40, alloys: 40 }, buildMs: 15000 },
 ];
 
@@ -185,7 +197,16 @@ export const SHIP_UNLOCK_ERA_INDEX: Record<ShipKind, number> = {
   scout: 3,
   troop: SPACE_AGE_ERA_INDEX,
   transport: SPACE_AGE_ERA_INDEX,
+  carrier: SPACE_AGE_ERA_INDEX,
+  interceptor: SPACE_AGE_ERA_INDEX,
+  jammer: SPACE_AGE_ERA_INDEX,
+  diplomat: 3,
+  minelayer: 3,
+  builder: 3,
 };
+
+/** The ships the first shipyard tab lists; every other kind is on the support tab. */
+export const FLEET_KINDS: ShipKind[] = ["transport", "cargo", "combat", "radar", "frigate", "carrier"];
 
 export function formatCost(cost: { minerals?: number; energy?: number; alloys?: number; tools?: number }): string[] {
   return (["minerals", "energy", "alloys", "tools"] as const)

@@ -77,8 +77,8 @@ export function collectSaveData(progress: Progress, world: WorldState): SaveData
       ...savedShip(s),
       job: s.job ? { ...s.job, from: s.job.from.key, to: s.job.to.key } : undefined,
     })),
-    combatShips: combatShips.map((s) => ({ ...savedShip(s), hp: s.hp, ...(s.frigate ? { frigate: true } : {}), queue: s.queue.map(({ x, z }) => ({ x, z })) })),
-    supportShips: supportShips.map((s) => ({ ...savedShip(s), role: s.role, queue: s.queue.map(({ x, z }) => ({ x, z })) })),
+    combatShips: combatShips.map((s) => ({ ...savedShip(s), hp: s.hp, ...(s.frigate ? { frigate: true } : {}), ...(s.carrier ? { carrier: true } : {}), queue: s.queue.map(({ x, z }) => ({ x, z })) })),
+    supportShips: supportShips.map((s) => ({ ...savedShip(s), role: s.role, ...(s.charges !== undefined ? { charges: s.charges } : {}), queue: s.queue.map(({ x, z }) => ({ x, z })) })),
     radarShips: radarShips.map((s) => ({ ...savedShip(s), queue: s.queue.map(({ x, z }) => ({ x, z })) })),
     raiders: enemy.raiders.map((r) => ({
       x: r.mapPosition.x,

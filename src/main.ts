@@ -11,6 +11,7 @@ import type { IGameScene } from "./core/SceneManager";
 import { createStrategicScene } from "./strategic/StrategicScene";
 import { BIOMES } from "./strategic/biomes";
 import type { MissionContext, MissionResult } from "./mission/missions";
+import { isPlayerHull, type PlayerHull } from "./mission/playerHulls";
 import type { showLoadingScreen } from "./mission/loading";
 
 const canvas = document.getElementById("renderCanvas") as HTMLCanvasElement;
@@ -65,7 +66,7 @@ if (trial === "expedition" || trial === "incursion" || trial === "assault" || tr
   const params = new URLSearchParams(location.search);
   const goal = params.get("goal") as MissionContext["goal"];
   const biome = BIOMES.find((b) => b.id === params.get("biome"))?.id;
-  launchMission({ planetName: "Essai", specialization: "balanced", eraIndex: 4, kind: trial, biome, goal: goal ?? undefined });
+  launchMission({ planetName: "Essai", specialization: "balanced", eraIndex: 4, kind: trial, biome, goal: goal ?? undefined, hull: isPlayerHull(params.get("hull")) ? (params.get("hull") as PlayerHull) : undefined });
 }
 
 // Installable and playable offline, only from a published build.

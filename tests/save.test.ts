@@ -122,3 +122,17 @@ test("saves keep frigates and support ships, and older saves without them still 
   assert.equal(parseSave(JSON.stringify({ ...save(), supportShips: [{ x: 0, z: 0 }] })), null);
   assert.equal(parseSave(JSON.stringify({ ...save(), combatShips: [{ x: 0, z: 0, frigate: "yes" }] })), null);
 });
+
+test("saves keep a carrier and a mine layer's charges, and reject malformed ones", () => {
+  const modern = {
+    ...save(),
+    combatShips: [{ x: 1, z: 2, hp: 100, carrier: true }],
+    supportShips: [{ x: 3, z: 4, role: "minelayer", charges: 2 }, { x: 0, z: 0, role: "jammer" }],
+  };
+  const parsed = parseSave(JSON.stringify(modern));
+  assert.equal(parsed?.combatShips?.[0].carrier, true);
+  assert.equal(parsed?.supportShips?.[0].charges, 2);
+  assert.equal(parsed?.supportShips?.[1].charges, undefined);
+  assert.equal(parseSave(JSON.stringify({ ...save(), supportShips: [{ x: 0, z: 0, role: "minelayer", charges: "3" }] })), null);
+  assert.equal(parseSave(JSON.stringify({ ...save(), combatShips: [{ x: 0, z: 0, carrier: 1 }] })), null);
+});

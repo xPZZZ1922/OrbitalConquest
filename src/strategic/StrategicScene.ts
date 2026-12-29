@@ -62,6 +62,7 @@ import {
   ERA_NAMES,
   SHIP_UNLOCK_ERA_INDEX,
   formatCost,
+  FLEET_KINDS,
 } from "./config";
 import { generateGalaxy, reconstructSolarSystem } from "./galaxy";
 import {
@@ -102,6 +103,7 @@ import {
   createButton,
   createSettingsPanel,
   showEndOfGame,
+  chosenHull,
   showSortieChoice,
 } from "./ui";
 import { createCard, iconSource, THEME } from "../core/hudTheme";
@@ -130,7 +132,7 @@ import { biomeAt, type BiomeId } from "./biomes";
 import { createProbe } from "./probe";
 import { intelRemaining, intercept, stealthCosts } from "./intelligence";
 import { createFleet } from "./fleet";
-import { assaultSupport, DRILL_YIELD, drilledDeposits, isSupportRole, maxHpOf, repairFleet, SCOUT_INTEL_MS, SCOUT_SCAN_RANGE, watchedBases } from "./fleetRules";
+import { assaultSupport, builderFactor, carrierHeal, DRILL_YIELD, drilledDeposits, isSupportRole, maxHpOf, repairFleet, SCOUT_INTEL_MS, SCOUT_SCAN_RANGE, watchedBases } from "./fleetRules";
 import { createMinimap } from "./minimap";
 import { cachedPlanetSvg, capitalSurfaceSvg, DEFENCE_RANKS, FRAME_SIZE, frameLook, frameSvg } from "./planetFrame";
 import { damageBuildings, integrityRepairCost, repairCost, totalRepairCost } from "./repairs";
@@ -758,6 +760,7 @@ export function createStrategicScene(engine: Engine, onLaunchMission: (context: 
   if (import.meta.env.DEV) {
     for (const name of (new URLSearchParams(location.search).get("ships") ?? "").split(",")) {
       if (name === "frigate") fleet.spawnCombatShip(townCenterPos, true);
+      else if (name === "carrier") fleet.spawnCombatShip(townCenterPos, false, true);
       else if (name === "combat") fleet.spawnCombatShip(townCenterPos);
       else if (isSupportRole(name)) fleet.spawnSupportShip(name, townCenterPos);
     }
@@ -1179,6 +1182,7 @@ export function createStrategicScene(engine: Engine, onLaunchMission: (context: 
     else if (order.kind === "cargo") fleet.spawnCargoShip(origin);
     else if (order.kind === "combat") fleet.spawnCombatShip(origin);
     else if (order.kind === "frigate") fleet.spawnCombatShip(origin, true);
+    else if (order.kind === "carrier") fleet.spawnCombatShip(origin, false, true);
     else if (isSupportRole(order.kind)) fleet.spawnSupportShip(order.kind, origin);
     else fleet.spawnRadarShip(origin);
     if (currentDevelopTarget === target) refreshDevelopPanel();
@@ -1527,7 +1531,9 @@ export function createStrategicScene(engine: Engine, onLaunchMission: (context: 
     if (isQueued(buildingKey)) return; // one upgrade in flight at a time
     if (!spendFrom(target.storage, { minerals: buildingCost(b), tools: buildingToolsCost(b) })) return;
     refreshHud();
-    const durationMs = (BUILDING_BASE_DURATION_MS + b.level * BUILDING_DURATION_PER_LEVEL_MS) * ruler().buildTimeFactor;
+    const yards = supportShips.filter((s) => s.role === "builder").map((s) => s.mapPosition);
+    const durationMs =
+      (BUILDING_BASE_DURATION_MS + b.level * BUILDING_DURATION_PER_LEVEL_MS) * ruler().buildTimeFactor * builderFactor(yards, target.mapPosition);
     queueProduction(
       { type: "building", targetKey: target.key, buildingId: b.id },
       `${target.getName()} : ${buildingDisplayName(b)} niv. ${b.level + 1}`,
@@ -1535,6 +1541,9 @@ export function createStrategicScene(engine: Engine, onLaunchMission: (context: 
     );
     if (currentDevelopTarget === target) refreshDevelopPanel();
   }
+
+  const shipCardOf = (target: DevelopTarget) => (def: (typeof SHIP_DEFS)[number]) =>
+    shipCard(target, def, isQueued(`${target.key}:ship-${def.kind}`), isShipUnlocked(def.kind) ? null : shipUnlockEraName(def.kind));
 
   function passiveTick() {
     for (const target of allDevelopTargets) {
@@ -1567,6 +1576,7 @@ export function createStrategicScene(engine: Engine, onLaunchMission: (context: 
     // Repair ships mend the wounded around them; drill ships bring home what the deposit beside them holds.
     const supportAt = (role: string) => supportShips.filter((s) => s.role === role).map((s) => s.mapPosition);
     repairFleet(combatShips, supportAt("repair"), COMBAT_SHIP_MAX_HP);
+    carrierHeal(combatShips, COMBAT_SHIP_MAX_HP);
     for (const deposit of drilledDeposits(supportAt("drill"), solarSystem, discovered)) {
       depositTo(homeTarget.storage, deposit.yieldType, DRILL_YIELD, homeTarget.capacity);
     }
@@ -1589,7 +1599,7 @@ export function createStrategicScene(engine: Engine, onLaunchMission: (context: 
       afterRepair();
     },
     onCard: (tab: BaseTab, id: string) => {
-      if (tab === "ships") {
+      if (tab === "ships" || tab === "fleet") {
         const def = SHIP_DEFS.find((d) => d.kind === id);
         if (def) buildShip(currentDevelopTarget, def);
       } else {
@@ -1605,12 +1615,14 @@ export function createStrategicScene(engine: Engine, onLaunchMission: (context: 
       const ready = () => isSpaceProgramUnlocked() && missionCooldownRemaining(missionReadyAt, pause.now()) <= 0;
       if (!ready()) return;
       const planet = currentDevelopTarget;
+      let hull = chosenHull();
       const context = (goal: SpaceGoal): MissionContext => ({
         planetName: planet.getName(),
         specialization: planet.specialization,
         eraIndex: currentEraIndex,
         kind: "space",
         goal,
+        hull,
       });
       const titles: Record<SpaceGoal, string> = {
         fighters: "Chasse aux pirates",
@@ -1622,8 +1634,9 @@ export function createStrategicScene(engine: Engine, onLaunchMission: (context: 
         const { minerals, energy, tools } = planMission(context(goal)).reward;
         return { id: goal, title: titles[goal], reward: `+${minerals} minerais · +${energy} énergie · +${tools} outils` };
       });
-      showSortieChoice(ui, sorties, (goal) => {
+      showSortieChoice(ui, sorties, (goal, picked) => {
         if (!ready()) return;
+        hull = picked;
         startMission(context(goal as SpaceGoal));
       });
     },
@@ -1739,9 +1752,8 @@ export function createStrategicScene(engine: Engine, onLaunchMission: (context: 
       canRename: Boolean(target.rename),
       cards: {
         buildings: target.buildings.filter((b) => !DEFENCE_IDS.includes(b.id)).map((b) => cardFor(target, b)),
-        ships: SHIP_DEFS.map((def) =>
-          shipCard(target, def, isQueued(`${target.key}:ship-${def.kind}`), isShipUnlocked(def.kind) ? null : shipUnlockEraName(def.kind))
-        ),
+        fleet: SHIP_DEFS.filter((def) => FLEET_KINDS.includes(def.kind)).map(shipCardOf(target)),
+        ships: SHIP_DEFS.filter((def) => !FLEET_KINDS.includes(def.kind)).map(shipCardOf(target)),
         defences: target.buildings.filter((b) => DEFENCE_IDS.includes(b.id)).map((b) => cardFor(target, b)),
       },
       queue: queued

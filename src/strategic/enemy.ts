@@ -22,8 +22,8 @@ import {
   COLONY_INTEGRITY_MAX,
   SPACE_AGE_ERA_INDEX,
 } from "./config";
-import { leaderOf, raidIntervalFactor, tickDiplomacy, type Diplomacy, type LeaderEvent } from "./diplomacy";
-import { fightingWeight, SABOTAGE_DELAY_MS, SABOTAGE_POWER_CUT } from "./fleetRules";
+import { DIPLOMAT_TRUCE_BONUS_MS, diplomatEffect, leaderOf, raidIntervalFactor, tickDiplomacy, type Diplomacy, type LeaderEvent } from "./diplomacy";
+import { coveringMines, fightingWeight, interceptFactor, jamChance, MINE_DAMAGE_FACTOR, SABOTAGE_DELAY_MS, SABOTAGE_POWER_CUT } from "./fleetRules";
 import { chooseRaidTarget, delayRaid, raidDue } from "./raidStrategy";
 import type { Fleet } from "./fleet";
 import type { Difficulty, Ruler } from "./profile";
@@ -212,14 +212,25 @@ export function createEnemy(context: EnemyContext) {
       defenders: fightingWeight(defenders),
       shipPowerFactor: context.ruler().shipPowerFactor,
     });
-    return { defenders, ...outcome };
+    const interceptors = fleet.supportShips.filter((ship) => ship.role === "interceptor").map((ship) => ship.mapPosition);
+    const damage = outcome.damage > 0 ? Math.max(1, Math.round(outcome.damage * interceptFactor(interceptors, target.mapPosition))) : 0;
+    return { defenders, ...outcome, damage };
   }
 
   function resolveRaid(raider: AiRaider) {
     const target = raider.targetPlanet;
     if (target.graceMs > 0) return; // sacked while this raider was in flight
     const label = target.getName();
-    const { defenders, effectivePower, repelled, damage } = evaluateRaid(target, raider.power);
+    const jammers = fleet.supportShips.filter((ship) => ship.role === "jammer").map((ship) => ship.mapPosition);
+    if (Math.random() < jamChance(jammers, target.mapPosition)) {
+      notify(`Brouilleur : le raid visant ${label} a perdu sa cible.`);
+      playSfx("raidRepelled");
+      context.stats.raidsRepelled++;
+      return;
+    }
+    const evaluated = evaluateRaid(target, raider.power);
+    const { defenders, effectivePower, repelled } = evaluated;
+    let damage = evaluated.damage;
 
     context.fx.skirmish(raider.mapPosition, target.mapPosition, repelled);
     if (repelled) {
@@ -229,6 +240,14 @@ export function createEnemy(context: EnemyContext) {
       return;
     }
 
+    const layer = coveringMines(fleet.supportShips.filter((ship) => ship.role === "minelayer"), target.mapPosition);
+    if (layer && damage > 0) {
+      damage = Math.max(1, Math.round(damage * MINE_DAMAGE_FACTOR));
+      layer.charges = (layer.charges ?? 1) - 1;
+      context.fx.blast(target.mapPosition, "#ffd36a");
+      notify(`Mines orbitales : le raid est amorti à ${label} (${Math.max(0, layer.charges)} mine(s) restante(s)).`);
+      if (layer.charges <= 0) fleet.removeSupportShip(layer);
+    }
     const destroyed = fleet.applyDamageToFleet(defenders, effectivePower);
     const losses = destroyed > 0 ? ` ${destroyed} chasseur(s) perdu(s).` : "";
     if (damage <= 0) {
@@ -315,6 +334,15 @@ export function createEnemy(context: EnemyContext) {
       if (raidDue(base, AI_TICK_MS, diplomacy.stance === "truce")) {
         base.raidCooldownMs = AI_BASE_RAID_COOLDOWN_MS * context.difficulty().raidIntervalFactor * raidIntervalFactor(diplomacy);
         launchRaid(base);
+      }
+
+      // An envoy that reaches the base talks: a longer truce, or a cheaper next tribute.
+      const envoy = fleet.supportShips.find((s) => s.role === "diplomat" && Vector3.Distance(s.mapPosition, base.pos) <= AI_CONTACT_RANGE);
+      const talks = envoy ? diplomatEffect(diplomacy) : null;
+      if (envoy && talks) {
+        fleet.removeSupportShip(envoy);
+        notify(talks === "extended" ? `Le diplomate prolonge la trêve de ${DIPLOMAT_TRUCE_BONUS_MS / 60000} min.` : "Le diplomate obtient un tribut moins lourd.");
+        playSfx("raidRepelled");
       }
 
       // A saboteur that reaches the base weakens it, and is lost.

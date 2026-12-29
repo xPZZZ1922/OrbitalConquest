@@ -2,6 +2,7 @@
 import type { PlanetSpecialization } from "../strategic/types";
 import type { BiomeId } from "../strategic/biomes";
 import type { SpaceGoal } from "./spaceRules";
+import type { PlayerHull } from "./playerHulls";
 
 export interface MissionContext {
   planetName: string;
@@ -20,6 +21,8 @@ export interface MissionContext {
   stealthLevel?: number;
   /** What a space sortie asks for; hunting the fighters by default. */
   goal?: SpaceGoal;
+  /** The pilot's hull for a space sortie (balanced by default). */
+  hull?: PlayerHull;
   /** Which enemy leader commands the assaulted base (index in diplomacy's LEADERS). */
   leader?: number;
 }
@@ -401,7 +404,7 @@ export function shielded(facing: number, at: { x: number; z: number }, shooter: 
   return Math.abs(Math.atan2(Math.sin(turn), Math.cos(turn))) < (65 * Math.PI) / 180;
 }
 
-export type SpaceFoe = "fighter" | "bomber" | "interceptor" | "sniper" | "drone" | "corvette" | "jammer" | "minelayer" | "dreadnought";
+export type SpaceFoe = "fighter" | "bomber" | "interceptor" | "sniper" | "drone" | "corvette" | "jammer" | "minelayer" | "dreadnought" | "carrier" | "leech" | "mirror";
 
 /** From the second wave on, one bomber and one interceptor replace two fighters. */
 export function spaceRoster(sizes: number[]): SpaceFoe[] {
@@ -413,6 +416,8 @@ export function spaceRoster(sizes: number[]): SpaceFoe[] {
 const SPECIAL_PAIRS: SpaceFoe[][] = [
   ["sniper", "jammer"],
   ["corvette", "minelayer"],
+  ["leech", "mirror"],
+  ["carrier", "leech"],
   ["sniper", "corvette"],
   ["jammer", "minelayer"],
 ];

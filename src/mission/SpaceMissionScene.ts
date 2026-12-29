@@ -40,6 +40,7 @@ import { commanderStats, MissionContext, MissionResult, planMission, waveBonuses
 import { bounceOff, clearFor, createField, FIELD_RADIUS, heading, segmentHits, turnTowards } from "./spaceRules";
 import { createGoal, Target } from "./spaceGoals";
 import { loadModel } from "./loading";
+import { playerHull as pilotHull } from "./playerHulls";
 
 const ROOT = "assets/realistic/";
 const ROCKS = ["boulder_01", "namaqualand_boulder_02"];
@@ -97,6 +98,12 @@ interface FoeDef {
   mines?: boolean;
   /** Gun turrets that must fall before the hull takes full damage. */
   hardpoints?: number;
+  /** Sends out these foes now and then, never more than `max` alive. */
+  launches?: { kind: SpaceFoe; everyMs: number; max: number };
+  /** Latches onto the player and drains the hull until shot off or shaken by a dodge. */
+  clings?: boolean;
+  /** Shots striking its front are turned aside. */
+  reflects?: boolean;
 }
 
 /** What sets each kind of raider apart. */
@@ -110,7 +117,14 @@ const FOES: Record<SpaceFoe, FoeDef> = {
   jammer: { health: 1.8, speed: 9, fireMs: 0, damage: 0, shotSpeed: 0, scale: 1.2, tint: new Color3(0.3, 0.1, 0.55), marker: "#b070ff", markerSize: [30, 30], markerTilt: 0, markerRadius: 15, bank: 0.3, hit: 1.8, hold: [22, 34], aura: 26 },
   minelayer: { health: 1.5, speed: 8, fireMs: 4800, damage: 0, shotSpeed: 0, scale: 1.2, tint: new Color3(0.5, 0.38, 0.05), marker: "#ffd23a", markerSize: [28, 28], markerTilt: 0, markerRadius: 3, bank: 0.3, hit: 1.8, hold: [34, 52], mines: true },
   dreadnought: { health: 14, speed: 3.5, fireMs: 2800, damage: 14, shotSpeed: 30, scale: 3, tint: new Color3(0.45, 0.08, 0.08), marker: "#ff4a4a", markerSize: [72, 40], markerTilt: 0, markerRadius: 2, bank: 0.05, hit: 1.8, hardpoints: 2 },
+  carrier: { health: 8, speed: 4, fireMs: 0, damage: 0, shotSpeed: 0, scale: 2.6, tint: new Color3(0.32, 0.28, 0.5), marker: "#9a8aff", markerSize: [64, 40], markerTilt: 0, markerRadius: 2, bank: 0.06, hit: 1.8, hold: [45, 65], launches: { kind: "drone", everyMs: 5500, max: 3 } },
+  leech: { health: 0.5, speed: 17, fireMs: 0, damage: 0, shotSpeed: 0, scale: 0.8, tint: new Color3(0.1, 0.5, 0.25), marker: "#7aff7a", markerSize: [18, 18], markerTilt: Math.PI / 4, markerRadius: 9, bank: 0.8, hit: 2.4, clings: true },
+  mirror: { health: 2.2, speed: 8, fireMs: 2600, damage: 8, shotSpeed: 34, scale: 1.4, tint: new Color3(0.15, 0.4, 0.5), marker: "#5af0ff", markerSize: [36, 36], markerTilt: 0, markerRadius: 4, bank: 0.25, hit: 2.2, hold: [30, 48], reflects: true },
 };
+const LEECH_DRAIN = 3;
+const LEECH_SLOW = 0.6;
+const LEECH_FREE_MS = 4000;
+const REFLECT_CONE = 0.35;
 const MINE_DAMAGE = 14;
 const MINE_MAX = 10;
 const MINE_ARM_MS = 1200;
@@ -140,6 +154,11 @@ interface Enemy extends Ship {
   orbit: 1 | -1;
   aura?: Mesh;
   hardpoints?: Hardpoint[];
+  launchMs: number;
+  cling: boolean;
+  /** A leech shaken off cannot latch on again before this runs out. */
+  freeMs: number;
+  owner?: Enemy;
 }
 
 /** A gun turret on a dreadnought's hull. */
@@ -171,6 +190,8 @@ export function createSpaceMissionScene(
 ): IGameScene & { showAlert(message: string): void } {
   const plan = planMission(context);
   const commander = commanderStats(context.commanderLevel ?? 1);
+  const hullStats = pilotHull(context.hull);
+  const maxHealth = Math.round(commander.maxHealth * hullStats.health);
   const touch = window.matchMedia("(pointer: coarse)").matches;
   const canvas = engine.getRenderingCanvas() as HTMLCanvasElement;
 
@@ -290,6 +311,7 @@ export function createSpaceMissionScene(
   const explosions = createExplosions(scene);
   const player: Ship = { node: createShip("playerShip", playerHull, blueFlame), yaw: 0, pitch: 0 };
   const drive = dress(player.node, blueFlame, null, "player");
+  player.node.scaling.setAll(hullStats.scale);
 
   const camera = new UniversalCamera("spaceCamera", new Vector3(0, 2.4, -9), scene);
   camera.minZ = 0.2;
@@ -369,8 +391,7 @@ export function createSpaceMissionScene(
   ui.addControl(centerMsg);
 
   // ---- Enemies ----
-  function spawnRaider(i: number, x: number, y: number, z: number, yaw: number): Enemy {
-    const kind = raiders[i];
+  function spawnRaider(kind: SpaceFoe, i: number, x: number, y: number, z: number, yaw: number): Enemy {
     const foe = FOES[kind];
     const node = createShip(`raider${i}`, enemyHull, redFlame);
     node.position.set(x, y, z);
@@ -387,7 +408,7 @@ export function createSpaceMissionScene(
     marker.cornerRadius = foe.markerRadius;
     ui.addControl(marker);
     marker.linkWithMesh(node);
-    const enemy: Enemy = { node, kind, yaw, pitch: 0, health: plan.enemyHealth * foe.health, nextShotMs: (foe.fireMs ? 1500 : 3500) + (i % 5) * 300, marker, burstLeft: 0, warned: false, orbit: i % 2 ? 1 : -1 };
+    const enemy: Enemy = { node, kind, yaw, pitch: 0, health: plan.enemyHealth * foe.health, nextShotMs: (foe.fireMs ? 1500 : 3500) + (i % 5) * 300, marker, burstLeft: 0, warned: false, orbit: i % 2 ? 1 : -1, launchMs: 2500, cling: false, freeMs: 0 };
     if (foe.aura) {
       const ring = MeshBuilder.CreateTorus(`aura${i}`, { diameter: foe.aura * 2, thickness: 0.35, tessellation: 56 }, scene);
       ring.material = jamField;
@@ -414,10 +435,9 @@ export function createSpaceMissionScene(
     : spaceWaves(waveSizes(plan.enemyCount, plan.waves));
   const sizes = lineup.map((wave) => wave.length);
   const totalFoes = sizes.reduce((sum, n) => sum + n, 0);
-  const raiders = lineup.flat();
   const enemies: Enemy[] = Array.from({ length: sizes[0] }, (_, i) => {
     const angle = -0.9 + (i / Math.max(1, sizes[0] - 1)) * 1.8;
-    return spawnRaider(i, Math.sin(angle) * 75, ((i % 3) - 1) * 8, Math.cos(angle) * 75, angle + Math.PI);
+    return spawnRaider(lineup[0][i], i, Math.sin(angle) * 75, ((i % 3) - 1) * 8, Math.cos(angle) * 75, angle + Math.PI);
   });
   let wave = 0;
   const bonuses = createBonuses(scene, ui);
@@ -426,7 +446,7 @@ export function createSpaceMissionScene(
 
   // ---- State and input ----
   const shots: Shot[] = [];
-  let health = commander.maxHealth;
+  let health = maxHealth;
   let paused = false;
   let elapsedMs = 0;
   let kills = 0;
@@ -443,9 +463,12 @@ export function createSpaceMissionScene(
 
   /** A jammer is close: the aim turns slowly and the guns no longer lean towards a target. */
   let jammed = false;
+  /** A leech is latched on: slower aim and flight, and the hull drains. */
+  let clung = false;
+  let reflectHinted = false;
   const steer = (dx: number, dy: number, sensitivity: number) => {
     if (paused || ended) return;
-    sensitivity *= jammed ? JAM_STEER : 1;
+    sensitivity *= (jammed ? JAM_STEER : 1) * (clung ? LEECH_SLOW : 1);
     player.yaw += dx * sensitivity;
     player.pitch = Math.max(-MAX_PITCH, Math.min(MAX_PITCH, player.pitch + dy * sensitivity));
     roll = Math.max(-0.8, Math.min(0.8, roll - dx * sensitivity * 2.5));
@@ -601,7 +624,7 @@ export function createSpaceMissionScene(
 
   function shoot() {
     if (paused || ended || fireCooldownMs > 0) return;
-    fireCooldownMs = FIRE_INTERVAL_MS;
+    fireCooldownMs = FIRE_INTERVAL_MS * hullStats.fireInterval;
     const nose = heading(player.yaw, player.pitch);
     const forward = new Vector3(nose.x, nose.y, nose.z);
     const orientation = Matrix.RotationYawPitchRoll(player.yaw, player.pitch, player.node.rotation.z);
@@ -630,7 +653,7 @@ export function createSpaceMissionScene(
     damageTaken += amount * (context.damageFactor ?? 1);
     shieldMs = SHIELD_MS;
     playSfx("hurt");
-    if (health < commander.maxHealth / 2) playerSmoke ??= explosions.smoke(player.node.position);
+    if (health < maxHealth / 2) playerSmoke ??= explosions.smoke(player.node.position);
   }
 
   function destroy(enemy: Enemy, scored = true) {
@@ -676,7 +699,7 @@ export function createSpaceMissionScene(
     const seconds = elapsedMs / 1000;
     // The big targets take longer than fighters alone.
     const par = parSeconds(plan) + (goalKind === "mothership" || goalKind === "mining" ? 40 : 0);
-    const stars = missionStars(success, Math.max(0, health) / commander.maxHealth, seconds, par);
+    const stars = missionStars(success, Math.max(0, health) / maxHealth, seconds, par);
     const result: MissionResult = { success, reward: success ? withStarBonus(plan.reward, stars) : { minerals: 0, energy: 0, tools: 0 } };
 
     const backdrop = new Rectangle("spaceEnd");
@@ -733,7 +756,7 @@ export function createSpaceMissionScene(
       const angle = player.yaw + (n - (count - 1) / 2) * 1.1 + wave * 2;
       const at = player.node.position.add(new Vector3(Math.sin(angle) * 70, ((n % 3) - 1) * 10, Math.cos(angle) * 70));
       if (at.length() > FIELD_RADIUS) at.scaleInPlace(FIELD_RADIUS / at.length());
-      enemies.push(spawnRaider(enemies.length, at.x, at.y, at.z, angle + Math.PI));
+      enemies.push(spawnRaider(lineup[wave][n], enemies.length, at.x, at.y, at.z, angle + Math.PI));
     }
     playSfx("raidWarning");
     // A repair and a boost, a short flight ahead.
@@ -761,14 +784,15 @@ export function createSpaceMissionScene(
       rockCooldownMs -= dtMs;
       graceMs -= dtMs;
       if (graceMs <= 0) centerMsg.isVisible = false;
-      health = Math.min(commander.maxHealth, health + commander.regenPerSecond * dt);
+      health = Math.min(maxHealth, health + commander.regenPerSecond * dt);
 
       const turn = (keys["KeyD"] || keys["ArrowRight"] ? 1 : 0) - (keys["KeyA"] || keys["ArrowLeft"] ? 1 : 0) + (pad?.stick.x ?? 0);
       const climb = (keys["ArrowDown"] ? 1 : 0) - (keys["ArrowUp"] ? 1 : 0);
       if (turn || climb) steer(turn, climb, TURN_RATE * dt);
       const throttle = pad?.stick.y ?? 0;
-      const speed = keys["KeyW"] || throttle > 0.4 ? BOOST_SPEED : keys["KeyS"] || throttle < -0.4 ? BRAKE_SPEED : CRUISE_SPEED;
-      thrust = speed === BOOST_SPEED ? 1 : speed === BRAKE_SPEED ? 0.3 : 0.55;
+      const gear = keys["KeyW"] || throttle > 0.4 ? BOOST_SPEED : keys["KeyS"] || throttle < -0.4 ? BRAKE_SPEED : CRUISE_SPEED;
+      thrust = gear === BOOST_SPEED ? 1 : gear === BRAKE_SPEED ? 0.3 : 0.55;
+      const speed = gear * hullStats.speed * (clung ? LEECH_SLOW + 0.2 : 1);
       keepInside(player, dt);
       if (advance(player, speed, dt) && rockCooldownMs <= 0) {
         rockCooldownMs = 700;
@@ -778,17 +802,19 @@ export function createSpaceMissionScene(
 
       if (graceMs <= 0 && wave < plan.waves - 1 && enemies.filter((e) => e.health > 0).length <= 1) nextWave();
       for (const kind of bonuses.update(dtMs, player.node.position, 4.5)) {
-        if (kind === "heal") health = Math.min(commander.maxHealth, health + HEAL_AMOUNT);
+        if (kind === "heal") health = Math.min(maxHealth, health + HEAL_AMOUNT);
       }
       elapsedMs += dtMs;
       updateTurrets(dtMs);
       goal.update(dtMs, player.node.position);
       jammed = false;
+      clung = false;
       for (const [index, enemy] of enemies.entries()) {
         if (enemy.health <= 0) continue;
         const foe = FOES[enemy.kind];
         // Every other raider goes after what the player is protecting.
-        const prey = index % 2 === 0 && !foe.kamikaze && goal.ward && goal.ward.health > 0 ? goal.ward.position : player.node.position;
+        const rush = foe.kamikaze || foe.clings;
+        const prey = index % 2 === 0 && !rush && goal.ward && goal.ward.health > 0 ? goal.ward.position : player.node.position;
         const towards = prey.subtract(enemy.node.position);
         const distance = towards.length();
         let course = Math.atan2(towards.x, towards.z);
@@ -796,12 +822,12 @@ export function createSpaceMissionScene(
           // Backs off when too close, closes when too far and circles in between.
           if (distance < foe.hold[0]) course += Math.PI;
           else if (distance <= foe.hold[1]) course += (Math.PI / 2) * enemy.orbit;
-        } else if (!foe.kamikaze && distance < 16) {
+        } else if (!rush && distance < 16) {
           // Closes in, then peels off instead of ramming.
           course += Math.PI;
         }
         const lastYaw = enemy.yaw;
-        enemy.yaw = turnTowards(enemy.yaw, course, ENEMY_TURN_RATE * (foe.kamikaze ? 2 : 1) * dt);
+        enemy.yaw = turnTowards(enemy.yaw, course, ENEMY_TURN_RATE * (rush ? 2 : 1) * dt);
         enemy.pitch = turnTowards(enemy.pitch, -Math.atan2(towards.y, Math.hypot(towards.x, towards.z)), ENEMY_TURN_RATE * dt);
         keepInside(enemy, dt);
         if (advance(enemy, graceMs > 0 ? foe.speed / 3 : foe.speed, dt)) enemy.yaw += 2 * dt;
@@ -819,6 +845,43 @@ export function createSpaceMissionScene(
           enemy.health = 0;
           destroy(enemy, false);
           continue;
+        }
+
+        if (foe.clings) {
+          enemy.freeMs = Math.max(0, enemy.freeMs - dtMs);
+          if (enemy.cling) {
+            clung = true;
+            // Rides on the hull and feeds on it until shot off or shaken by a dodge.
+            enemy.node.position.copyFrom(player.node.position.add(new Vector3(0, 0.9, 0)));
+            if (graceMs <= 0) {
+              const drained = LEECH_DRAIN * dt * (context.damageFactor ?? 1);
+              health -= drained;
+              damageTaken += drained;
+            }
+            if (dodgeMs > 0) {
+              enemy.cling = false;
+              enemy.freeMs = LEECH_FREE_MS;
+              enemy.yaw += Math.PI;
+            }
+            continue;
+          }
+          if (enemy.freeMs <= 0 && graceMs <= 0 && Vector3.Distance(enemy.node.position, player.node.position) < 3.2) {
+            enemy.cling = true;
+            showAlert("Une sangsue s'accroche ! Esquivez (Espace) ou tirez dessus.");
+            continue;
+          }
+        }
+        if (foe.launches) {
+          enemy.launchMs -= dtMs;
+          if (graceMs <= 0 && enemy.launchMs <= 0 && enemies.filter((e) => e.owner === enemy && e.health > 0).length < foe.launches.max) {
+            enemy.launchMs = foe.launches.everyMs;
+            const bay = heading(enemy.yaw, enemy.pitch);
+            const at = enemy.node.position.add(new Vector3(bay.x, bay.y, bay.z).scale(3 * foe.scale));
+            const child = spawnRaider(foe.launches.kind, enemies.length, at.x, at.y, at.z, enemy.yaw);
+            child.owner = enemy;
+            enemies.push(child);
+            playSfx("raidWarning");
+          }
         }
 
         enemy.nextShotMs -= dtMs;
@@ -884,7 +947,7 @@ export function createSpaceMissionScene(
         // Turrets first: they sit against the rock that would otherwise take the shot.
         const turret = shot.friendly ? liveTurrets().find((t) => segmentHits(from, shot.mesh.position, t.position, 2)) : undefined;
         if (turret) {
-          turret.health -= LASER_DAMAGE * commander.damageFactor * bonuses.damageFactor();
+          turret.health -= LASER_DAMAGE * hullStats.damage * commander.damageFactor * bonuses.damageFactor();
           playSfx("hit");
           explosions.hit(shot.mesh.position);
           if (turret.health <= 0) {
@@ -912,7 +975,7 @@ export function createSpaceMissionScene(
         if (turretHit) {
           spent = true;
           const { enemy, point } = turretHit;
-          point.health -= LASER_DAMAGE * commander.damageFactor * bonuses.damageFactor();
+          point.health -= LASER_DAMAGE * hullStats.damage * commander.damageFactor * bonuses.damageFactor();
           playSfx("hit");
           explosions.hit(shot.mesh.position);
           if (point.health <= 0) {
@@ -926,12 +989,23 @@ export function createSpaceMissionScene(
           const mark = target ? undefined : aliveTargets().find((t) => segmentHits(from, shot.mesh.position, t.position, t.radius));
           if (mark) {
             spent = true;
-            mark.hit(LASER_DAMAGE * commander.damageFactor * bonuses.damageFactor());
+            mark.hit(LASER_DAMAGE * hullStats.damage * commander.damageFactor * bonuses.damageFactor());
           }
-          if (target) {
+          const faceNose = target ? heading(target.yaw, target.pitch) : undefined;
+          const incoming = shot.velocity.normalizeToNew();
+          if (target && FOES[target.kind].reflects && faceNose && incoming.x * faceNose.x + incoming.y * faceNose.y + incoming.z * faceNose.z < -REFLECT_CONE) {
+            // Struck on the mirror: no damage.
+            spent = true;
+            playSfx("hit");
+            explosions.hit(shot.mesh.position);
+            if (!reflectHinted) {
+              reflectHinted = true;
+              showAlert("Bouclier réfléchissant : frappez par le flanc ou par l'arrière.");
+            }
+          } else if (target) {
             spent = true;
             const armored = target.hardpoints?.some((p) => p.health > 0) ? HARDPOINT_SHIELD : 1;
-            target.health -= LASER_DAMAGE * commander.damageFactor * bonuses.damageFactor() * armored;
+            target.health -= LASER_DAMAGE * hullStats.damage * commander.damageFactor * bonuses.damageFactor() * armored;
             playSfx("hit");
             explosions.hit(shot.mesh.position);
             if (target.health <= 0) destroy(target);
@@ -989,10 +1063,10 @@ export function createSpaceMissionScene(
 
     boostCard.text.text = bonuses.status();
     boostCard.rect.isVisible = boostCard.text.text !== "";
-    const extra = [goal.status(), jammed ? "Brouillage actif" : ""].filter(Boolean).join(" · ");
+    const extra = [goal.status(), jammed ? "Brouillage actif" : "", clung ? "Sangsue accrochée" : ""].filter(Boolean).join(" · ");
     const waves = plan.waves > 1 ? ` · Vague ${wave + 1}/${plan.waves}` : "";
-    status.text.text = `Coque : ${Math.max(0, Math.ceil(health))}/${commander.maxHealth} · Chasseurs ennemis : ${alive.length}${waves}${extra ? ` · ${extra}` : ""}`;
-    status.text.color = health < commander.maxHealth * 0.3 ? THEME.danger : THEME.text;
+    status.text.text = `Coque : ${Math.max(0, Math.ceil(health))}/${maxHealth} · Chasseurs ennemis : ${alive.length}${waves}${extra ? ` · ${extra}` : ""}`;
+    status.text.color = health < maxHealth * 0.3 ? THEME.danger : THEME.text;
     dodgeCard.text.text = dodgeCooldownMs > 0 ? "Tonneau en recharge…" : touch ? "Tonneau prêt" : "Tonneau prêt (Espace)";
     dodgeCard.text.color = dodgeCooldownMs <= 0 ? THEME.gain : THEME.muted;
 

@@ -16,6 +16,12 @@ const SHIP_LOOKS: Record<ShipKind, { icon: BaseCard["icon"]; role: string }> = {
   saboteur: { icon: "sword", role: "Affaiblit une base" },
   scout: { icon: "fit", role: "Explore et surveille" },
   troop: { icon: "flag", role: "Appuie les assauts" },
+  carrier: { icon: "crown", role: "Vaut 5 chasseurs" },
+  interceptor: { icon: "plane", role: "Freine les raids" },
+  jammer: { icon: "radar", role: "Égare les raids" },
+  diplomat: { icon: "journal", role: "Prolonge la trêve" },
+  minelayer: { icon: "building", role: "Mines contre raids" },
+  builder: { icon: "tools", role: "Accélère chantiers" },
 };
 
 export const GROUND_DEFENCE_IDS = ["shield", "flak", "minefield", "missileBattery"];
