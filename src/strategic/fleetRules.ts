@@ -13,7 +13,17 @@ export const DRILL_YIELD = 5;
 export const SABOTAGE_DELAY_MS = 60_000;
 export const SABOTAGE_POWER_CUT = 10;
 
-export const SUPPORT_ROLES = ["repair", "drill", "saboteur"] as const;
+/** A scout reveals the map this far around itself, and keeps watch on an enemy base this close. */
+export const SCOUT_SCAN_RANGE = 7;
+export const SCOUT_WATCH_RANGE = 6;
+/** Each passive tick near a base renews the watch for this long. */
+export const SCOUT_INTEL_MS = 15_000;
+/** Troops this close to the base an assault targets support it. */
+export const TROOP_RANGE = 3;
+export const TROOP_DAMAGE_FACTOR = 0.7;
+export const TROOP_LOOT_FACTOR = 1.25;
+
+export const SUPPORT_ROLES = ["repair", "drill", "saboteur", "scout", "troop"] as const;
 export type SupportRole = (typeof SUPPORT_ROLES)[number];
 
 interface Spot {
@@ -64,4 +74,15 @@ export function drilledDeposits<B extends { pos: Spot; mineable: boolean }>(dril
     if (index !== -1) worked.push(bodies[index]);
   }
   return worked;
+}
+
+/** The live enemy bases a scout is close enough to watch. */
+export function watchedBases<B extends { pos: Spot; alive: boolean }>(scouts: Spot[], bases: B[]): B[] {
+  return bases.filter((base) => base.alive && scouts.some((scout) => distance(scout, base.pos) <= SCOUT_WATCH_RANGE));
+}
+
+/** What troop transports parked by the target do for a ground assault. */
+export function assaultSupport(troops: Spot[], target: Spot): { backed: boolean; damageFactor: number; lootFactor: number } {
+  const backed = troops.some((troop) => distance(troop, target) <= TROOP_RANGE);
+  return { backed, damageFactor: backed ? TROOP_DAMAGE_FACTOR : 1, lootFactor: backed ? TROOP_LOOT_FACTOR : 1 };
 }

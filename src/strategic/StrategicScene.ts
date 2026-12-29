@@ -130,7 +130,7 @@ import { biomeAt, type BiomeId } from "./biomes";
 import { createProbe } from "./probe";
 import { intelRemaining, intercept, stealthCosts } from "./intelligence";
 import { createFleet } from "./fleet";
-import { DRILL_YIELD, drilledDeposits, isSupportRole, maxHpOf, repairFleet } from "./fleetRules";
+import { assaultSupport, DRILL_YIELD, drilledDeposits, isSupportRole, maxHpOf, repairFleet, SCOUT_INTEL_MS, SCOUT_SCAN_RANGE, watchedBases } from "./fleetRules";
 import { createMinimap } from "./minimap";
 import { cachedPlanetSvg, capitalSurfaceSvg, DEFENCE_RANKS, FRAME_SIZE, frameLook, frameSvg } from "./planetFrame";
 import { damageBuildings, integrityRepairCost, repairCost, totalRepairCost } from "./repairs";
@@ -854,6 +854,17 @@ export function createStrategicScene(engine: Engine, onLaunchMission: (context: 
       });
     }
 
+    for (const ship of supportShips) {
+      if (ship.role !== "scout") continue;
+      solarSystem.forEach((body, i) => {
+        if (!discovered[i] && Vector3.Distance(ship.mapPosition, body.pos) <= SCOUT_SCAN_RANGE) revealBody(i);
+      });
+    }
+    // A scout next to an enemy base keeps it under watch, without raising the alert.
+    for (const base of watchedBases(supportShips.filter((s) => s.role === "scout").map((s) => s.mapPosition), enemy.bases)) {
+      base.intelUntil = Math.max(base.intelUntil ?? 0, playMs + SCOUT_INTEL_MS);
+    }
+
     if (!gameOver) enemy.advance(dt);
     battleFx.update(dt);
 
@@ -1204,9 +1215,12 @@ export function createStrategicScene(engine: Engine, onLaunchMission: (context: 
   cornerStack.addControl(incursionButton);
 
   const sabotageDelayMs = 90_000;
+  const troopsAt = () => fleet.supportShips.filter((s) => s.role === "troop").map((s) => s.mapPosition);
   function launchOffensive(kind: "assault" | "sabotage" | "infiltration", base = assaultTarget()) {
     if (!base || missionCooldownRemaining(missionReadyAt, pause.now()) > 0) return;
     const planet = decorativePlanets.find((p) => p.index === base.planetIndex);
+    const troops = kind === "assault" ? assaultSupport(troopsAt(), base.pos) : null;
+    if (troops?.backed) notify("Les troupes du transport appuient l'assaut : -30 % de dégâts subis, +25 % de butin.");
     startMission(
       {
         planetName: planet?.name ?? "Base ennemie",
@@ -1214,6 +1228,7 @@ export function createStrategicScene(engine: Engine, onLaunchMission: (context: 
         eraIndex: currentEraIndex,
         kind,
         leader: diplomacy.leader,
+        ...(troops?.backed ? { damageFactor: troops.damageFactor, lootFactor: troops.lootFactor } : {}),
       },
       base.planetIndex
     );
@@ -1300,7 +1315,7 @@ export function createStrategicScene(engine: Engine, onLaunchMission: (context: 
     const context: MissionContext = {
       ...request,
       stealthLevel,
-      damageFactor: difficulty().missionDamageFactor,
+      damageFactor: difficulty().missionDamageFactor * (request.damageFactor ?? 1),
       commanderLevel: commanderLevel(commanderXp),
     };
     void missions.start(context, baseIndex);
@@ -1331,7 +1346,7 @@ export function createStrategicScene(engine: Engine, onLaunchMission: (context: 
       assaultButton.textBlock.text =
         cooldown > 0
           ? `Assaut au sol dans ${formatMs(cooldown)}`
-          : `Assaut au sol (${base?.assaults ?? 0}/${ASSAULTS_TO_DESTROY_BASE})`;
+          : `Assaut au sol (${base?.assaults ?? 0}/${ASSAULTS_TO_DESTROY_BASE})${base && assaultSupport(troopsAt(), base.pos).backed ? " · troupes en place" : ""}`;
     }
     const objective = OBJECTIVES[objectiveIndex];
     objectiveCard.isVisible = Boolean(objective);

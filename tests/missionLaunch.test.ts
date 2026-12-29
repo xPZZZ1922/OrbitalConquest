@@ -49,3 +49,12 @@ test("failed assault preserves the truce and a successful retry keeps the war bo
   assert.equal(mission?.context.lootFactor, lootFactor(diplomacy));
   assert.equal(missions.finish(), null);
 });
+
+test("a loot bonus already on the request multiplies the war bonus instead of replacing it", async () => {
+  const diplomacy = createDiplomacy();
+  declareWar(diplomacy);
+  const launcher = createMissionLaunch(diplomacy, async () => true, () => {}, () => {});
+  const context = { planetName: "Essai", specialization: "balanced", eraIndex: 1, kind: "assault", lootFactor: 1.25 } as const;
+  await launcher.start({ ...context }, 0);
+  assert.equal(launcher.finish()?.context.lootFactor, lootFactor(diplomacy) * 1.25);
+});

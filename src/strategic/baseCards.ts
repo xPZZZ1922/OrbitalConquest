@@ -7,13 +7,15 @@ import type { DevelopTarget, PlanetBuilding, ShipDef, ShipKind } from "./types";
 
 const SHIP_LOOKS: Record<ShipKind, { icon: BaseCard["icon"]; role: string }> = {
   transport: { icon: "rocket", role: "Colonise une planète" },
-  cargo: { icon: "cargo", role: "Transporte les ressources" },
+  cargo: { icon: "cargo", role: "Transporte le fret" },
   combat: { icon: "plane", role: "Combat et défense" },
-  radar: { icon: "radar", role: "Alerte dès le départ d'un raid" },
-  frigate: { icon: "shield", role: "Vaut 3 chasseurs, mais lente" },
+  radar: { icon: "radar", role: "Alerte des raids" },
+  frigate: { icon: "shield", role: "Vaut 3 chasseurs" },
   repair: { icon: "heart", role: "Soigne les chasseurs" },
-  drill: { icon: "tools", role: "Extrait près d'un gisement" },
-  saboteur: { icon: "sword", role: "Retarde et affaiblit une base" },
+  drill: { icon: "tools", role: "Mine un gisement" },
+  saboteur: { icon: "sword", role: "Affaiblit une base" },
+  scout: { icon: "fit", role: "Explore et surveille" },
+  troop: { icon: "flag", role: "Appuie les assauts" },
 };
 
 export const GROUND_DEFENCE_IDS = ["shield", "flak", "minefield", "missileBattery"];
@@ -53,7 +55,7 @@ export function buildingCard(target: DevelopTarget, b: PlanetBuilding, busy: boo
 export function shipCard(target: DevelopTarget, def: ShipDef, busy: boolean, lockedUntil: string | null): BaseCard {
   const look = SHIP_LOOKS[def.kind];
   const card = { id: def.kind, icon: look.icon, color: def.color, name: def.label, detail: look.role };
-  if (lockedUntil) return { ...card, effect: "", cost: "", action: `${lockedUntil} requis`, state: "locked" };
+  if (lockedUntil) return { ...card, effect: lockedUntil, cost: "", action: "Verrouillé", state: "locked" };
   let action = `Construire (${Math.round(def.buildMs / 1000)} s)`;
   if (Object.values(def.cost).some((need) => need > target.capacity)) action = "Stockage insuffisant";
   if (busy) action = "En cours…";

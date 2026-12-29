@@ -23,6 +23,8 @@ export const FRIGATE_SPEED = 3.6;
 export const REPAIR_SPEED = 4;
 export const DRILL_SPEED = 3;
 export const SABOTEUR_SPEED = 6;
+export const SCOUT_SPEED = 9;
+export const TROOP_SPEED = 3.2;
 /** Radius around a radar ship within which fog-of-war is revealed. */
 export const RADAR_SCAN_RANGE = 11;
 export const CREW_PER_SHIP = 1;
@@ -72,6 +74,8 @@ export const FRIGATE_ICON = `${SPACE}/ship_J.png`;
 export const REPAIR_ICON = `${SPACE}/ship_C.png`;
 export const DRILL_ICON = `${SPACE}/ship_F.png`;
 export const SABOTEUR_ICON = `${SPACE}/ship_L.png`;
+export const SCOUT_ICON = `${SPACE}/ship_B.png`;
+export const TROOP_ICON = `${SPACE}/ship_D.png`;
 export const AI_BASE_ICON = `${SPACE}/enemy_C.png`;
 export const AI_RAIDER_ICON = `${SPACE}/enemy_A.png`;
 export const STAR_ICONS = [`${SPACE}/star_tiny.png`, `${SPACE}/star_small.png`, `${SPACE}/star_medium.png`];
@@ -95,6 +99,8 @@ export const SHIP_DEFS: ShipDef[] = [
   { kind: "repair", label: "Réparateur", icon: REPAIR_ICON, color: "#7ae29a", cost: { minerals: 110, energy: 50, tools: 30 }, buildMs: 12000 },
   { kind: "drill", label: "Foreuse", icon: DRILL_ICON, color: "#e2a04a", cost: { minerals: 140, energy: 30, tools: 40 }, buildMs: 14000 },
   { kind: "saboteur", label: "Saboteur", icon: SABOTEUR_ICON, color: "#a04ae2", cost: { minerals: 90, energy: 60, alloys: 25 }, buildMs: 11000 },
+  { kind: "scout", label: "Éclaireur", icon: SCOUT_ICON, color: "#e2e04a", cost: { minerals: 70, energy: 30, tools: 10 }, buildMs: 8000 },
+  { kind: "troop", label: "Troupes d'assaut", icon: TROOP_ICON, color: "#8fae4a", cost: { minerals: 200, energy: 40, alloys: 40 }, buildMs: 15000 },
 ];
 
 export const SPECIALIZATION_INFO: Record<PlanetSpecialization, { label: string; bonus: string }> = {
@@ -176,6 +182,8 @@ export const SHIP_UNLOCK_ERA_INDEX: Record<ShipKind, number> = {
   drill: 3,
   frigate: SPACE_AGE_ERA_INDEX,
   saboteur: SPACE_AGE_ERA_INDEX,
+  scout: 3,
+  troop: SPACE_AGE_ERA_INDEX,
   transport: SPACE_AGE_ERA_INDEX,
 };
 

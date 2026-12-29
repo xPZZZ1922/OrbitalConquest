@@ -13,6 +13,8 @@ import {
   RADAR_SPEED,
   REPAIR_SPEED,
   SABOTEUR_SPEED,
+  SCOUT_SPEED,
+  TROOP_SPEED,
 } from "./config";
 import { FRIGATE_MAX_HP, type SupportRole } from "./fleetRules";
 import { depositTo, distributeDamage } from "./rules";
@@ -57,6 +59,10 @@ function highlight(ship: ColonistShip, selected: boolean) {
 }
 
 /** The player's ships: creation, selection, orders, movement and cargo runs. */
+const SUPPORT_SPEED: Record<SupportRole, number> = {
+  repair: REPAIR_SPEED, drill: DRILL_SPEED, saboteur: SABOTEUR_SPEED, scout: SCOUT_SPEED, troop: TROOP_SPEED,
+};
+
 export function createFleet(context: FleetContext) {
   const colonistShips: ColonistShip[] = [];
   const cargoShips: CargoShip[] = [];
@@ -271,7 +277,7 @@ export function createFleet(context: FleetContext) {
     const crews: Array<[Array<CombatShip | RadarShip | SupportShip>, (ship: never) => number]> = [
       [combatShips, (ship: CombatShip) => (ship.frigate ? FRIGATE_SPEED : COMBAT_SPEED)],
       [radarShips, () => RADAR_SPEED],
-      [supportShips, (ship: SupportShip) => (ship.role === "repair" ? REPAIR_SPEED : ship.role === "drill" ? DRILL_SPEED : SABOTEUR_SPEED)],
+      [supportShips, (ship: SupportShip) => SUPPORT_SPEED[ship.role]],
     ];
     for (const [ships, speedOf] of crews) {
       for (const ship of ships) {

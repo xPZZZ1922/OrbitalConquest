@@ -110,7 +110,7 @@ export interface AiRaider extends ColonistShip {
   targetPlanet: DevelopTarget;
 }
 
-export type ShipKind = "transport" | "cargo" | "combat" | "radar" | "frigate" | "repair" | "drill" | "saboteur";
+export type ShipKind = "transport" | "cargo" | "combat" | "radar" | "frigate" | "repair" | "drill" | "saboteur" | "scout" | "troop";
 
 export interface ShipDef {
   kind: ShipKind;

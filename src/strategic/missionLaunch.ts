@@ -17,7 +17,7 @@ export function createMissionLaunch(
       // Preview the war bonus without breaking a truce until scene creation succeeds.
       const projected = { ...diplomacy };
       if (context.kind === "assault" && projected.stance === "truce") declareWar(projected);
-      context.lootFactor = context.kind === "assault" ? lootFactor(projected) : 1;
+      context.lootFactor = (context.kind === "assault" ? lootFactor(projected) : 1) * (context.lootFactor ?? 1);
       pending = { context, baseIndex };
       if (await launch(context)) {
         onStarted(context);

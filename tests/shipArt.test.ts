@@ -11,7 +11,7 @@ test("fleet headings use screen-space z and turn off thrust at rest", () => {
   assert.equal(shipHeading(4, 3, null), null);
 });
 
-test("all nine hulls are distinct and reuse their embedded SVG across spawns", () => {
+test("all eleven hulls are distinct and reuse their embedded SVG across spawns", () => {
   const hulls = new Set();
   for (const role of Object.keys(hullColors)) {
     const art = shipSprites(role);
@@ -20,6 +20,6 @@ test("all nine hulls are distinct and reuse their embedded SVG across spawns", (
     assert.ok(decodeURIComponent(art.hull).includes(hullColors[role]));
     hulls.add(art.hull);
   }
-  assert.equal(hulls.size, 9);
+  assert.equal(hulls.size, 11);
   assert.notEqual(shipSprites("combat").exhaust, shipSprites("raider").exhaust);
 });
