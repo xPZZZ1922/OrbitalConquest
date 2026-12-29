@@ -22,7 +22,7 @@ import {
   MINELAYER_SPEED,
   BUILDER_SPEED,
 } from "./config";
-import { maxHpOf, MINE_CHARGES, type SupportRole } from "./fleetRules";
+import { combatKind, maxHpOf, MINE_CHARGES, type SupportRole } from "./fleetRules";
 import { depositTo, distributeDamage } from "./rules";
 import type { Hull } from "./shipArt";
 import { createVesselMarker, placeMarker } from "./shipMarkers";
@@ -325,6 +325,16 @@ export function createFleet(context: FleetContext) {
     selectAllCombats: () => selectAll(selectedCombats, combatShips),
     selectAllRadars: () => selectAll(selectedRadars, radarShips),
     selectAllSupports: () => selectAll(selectedSupports, supportShips),
+    /** Replaces the selection with every ship of one kind. */
+    selectKind(kind: string) {
+      clearGroup(selectedCombats);
+      clearGroup(selectedRadars);
+      clearGroup(selectedSupports);
+      clearColonist();
+      if (kind === "radar") selectAll(selectedRadars, radarShips);
+      else if (kind === "combat" || kind === "frigate" || kind === "carrier") selectAll(selectedCombats, combatShips.filter((ship) => combatKind(ship) === kind));
+      else selectAll(selectedSupports, supportShips.filter((ship) => ship.role === kind));
+    },
     orderColonistTo(ship: ColonistShip, destination: Vector3) {
       ship.target = destination.clone();
     },

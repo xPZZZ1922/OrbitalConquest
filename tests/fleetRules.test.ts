@@ -132,3 +132,14 @@ test("the new support roles are recognised", () => {
   for (const role of ["interceptor", "jammer", "diplomat", "minelayer", "builder"]) assert.ok(isSupportRole(role));
   assert.ok(!isSupportRole("carrier"));
 });
+
+test("the fleet bar counts each kind of ship and skips the empty ones", async () => {
+  const { combatKind, fleetCounts } = await import("../src/strategic/fleetRules.ts");
+  assert.deepEqual(fleetCounts([], 0, []), []);
+  const counts = fleetCounts([{}, {}, { frigate: true }, { carrier: true }], 2, [{ role: "scout" }, { role: "repair" }, { role: "scout" }]);
+  assert.deepEqual(counts, [
+    { kind: "combat", count: 2 }, { kind: "frigate", count: 1 }, { kind: "carrier", count: 1 }, { kind: "radar", count: 2 },
+    { kind: "repair", count: 1 }, { kind: "scout", count: 2 },
+  ]);
+  assert.equal(combatKind({ carrier: true, frigate: true }), "carrier");
+});

@@ -91,7 +91,7 @@ Le chantier d'une planète construit seize vaisseaux, répartis en deux onglets 
 | **Chantier mobile** | Posé à moins de 3 d'une planète, il réduit de 40 % la durée de ses constructions de bâtiments (60 % au plus avec plusieurs) |
 | **Troupes d'assaut** | Posées à moins de 3 de la base visée au lancement d'un assaut au sol : 30 % de dégâts en moins en mission et 25 % de butin en plus |
 
-Les chasseurs et les frégates se sélectionnent avec **C**, les radars avec **R** et les vaisseaux de soutien (tous sauf les combattants) avec **V**. Un clic sur une planète leur donne l'ordre d'y aller ; Maj-clic ajoute un point de passage. Les règles de ces vaisseaux sont dans `src/strategic/fleetRules.ts`.
+Les chasseurs et les frégates se sélectionnent avec **C**, les radars avec **R** et les vaisseaux de soutien (tous sauf les combattants) avec **V**. La **barre de flotte**, en bas à gauche au-dessus de la mini-carte, liste chaque type de vaisseau avec son nombre : un clic sélectionne tous les vaisseaux de ce type. Un clic sur une planète leur donne l'ordre d'y aller ; Maj-clic ajoute un point de passage. Les règles de ces vaisseaux sont dans `src/strategic/fleetRules.ts`.
 
 ## Combats spatiaux
 

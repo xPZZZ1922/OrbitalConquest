@@ -132,8 +132,9 @@ import { biomeAt, type BiomeId } from "./biomes";
 import { createProbe } from "./probe";
 import { intelRemaining, intercept, stealthCosts } from "./intelligence";
 import { createFleet } from "./fleet";
-import { assaultSupport, builderFactor, carrierHeal, DRILL_YIELD, drilledDeposits, isSupportRole, maxHpOf, repairFleet, SCOUT_INTEL_MS, SCOUT_SCAN_RANGE, watchedBases } from "./fleetRules";
+import { assaultSupport, builderFactor, carrierHeal, fleetCounts, DRILL_YIELD, drilledDeposits, isSupportRole, maxHpOf, repairFleet, SCOUT_INTEL_MS, SCOUT_SCAN_RANGE, watchedBases } from "./fleetRules";
 import { createMinimap } from "./minimap";
+import { createFleetBar } from "./fleetBar";
 import { cachedPlanetSvg, capitalSurfaceSvg, DEFENCE_RANKS, FRAME_SIZE, frameLook, frameSvg } from "./planetFrame";
 import { damageBuildings, integrityRepairCost, repairCost, totalRepairCost } from "./repairs";
 import { createProductionQueue } from "./productionQueue";
@@ -833,6 +834,13 @@ export function createStrategicScene(engine: Engine, onLaunchMission: (context: 
   // Dots reuse the same bodyControls/revealBody plumbing as the real icons,
   // so they appear in lockstep with fog-of-war discovery, for free.
   // ---------------------------------------------------------------------
+  const fleetBar = createFleetBar(
+    ui,
+    (kind) => SHIP_DEFS.find((def) => def.kind === kind)?.label ?? kind,
+    (kind) => fleet.selectKind(kind)
+  );
+  window.setInterval(() => fleetBar.update(fleetCounts(combatShips, radarShips.length, supportShips)), 500);
+
   createMinimap(ui, scene, canvas, {
     bodies: solarSystem,
     radius: maxBodyRadius,

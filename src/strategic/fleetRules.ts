@@ -147,3 +147,28 @@ export function builderFactor(builders: Spot[], target: Spot): number {
   const near = builders.filter((ship) => distance(ship, target) <= BUILDER_RANGE).length;
   return Math.max(BUILDER_MIN_FACTOR, BUILDER_TIME_FACTOR ** near);
 }
+
+/** What the fleet bar lists: one entry per ship kind that has at least one ship, in shipyard order. */
+export const FLEET_BAR_ORDER = [
+  "combat", "frigate", "carrier", "radar",
+  "repair", "drill", "saboteur", "scout", "troop", "interceptor", "jammer", "diplomat", "minelayer", "builder",
+] as const;
+export type FleetBarKind = (typeof FLEET_BAR_ORDER)[number];
+
+/** The ship kind of a warship. */
+export const combatKind = (ship: { frigate?: boolean; carrier?: boolean }): "combat" | "frigate" | "carrier" =>
+  ship.carrier ? "carrier" : ship.frigate ? "frigate" : "combat";
+
+/** How many ships of each kind the player has, for the fleet bar. */
+export function fleetCounts(
+  combat: Array<{ frigate?: boolean; carrier?: boolean }>,
+  radars: number,
+  support: Array<{ role: SupportRole }>
+): Array<{ kind: FleetBarKind; count: number }> {
+  const totals = new Map<string, number>();
+  const add = (kind: string, n = 1) => totals.set(kind, (totals.get(kind) ?? 0) + n);
+  combat.forEach((ship) => add(combatKind(ship)));
+  add("radar", radars);
+  support.forEach((ship) => add(ship.role));
+  return FLEET_BAR_ORDER.filter((kind) => (totals.get(kind) ?? 0) > 0).map((kind) => ({ kind, count: totals.get(kind)! }));
+}
