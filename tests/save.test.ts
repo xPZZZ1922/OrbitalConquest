@@ -1,8 +1,9 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 
-import { parseSave } from "../src/strategic/save.ts";
+import { parseSave, SAVE_KEY, storeImportedSave } from "../src/strategic/save.ts";
 import { planMission } from "../src/mission/missions.ts";
+import { collectSaveData } from "../src/strategic/saveSnapshot.ts";
 import type { SaveData } from "../src/strategic/types.ts";
 
 const save = (): SaveData => ({
@@ -22,6 +23,78 @@ test("parseSave rejects missing, corrupt and unknown-version data", () => {
   assert.equal(parseSave("{oops"), null);
   assert.equal(parseSave(JSON.stringify({ version: 2 })), null);
   assert.equal(parseSave(JSON.stringify(save()))?.home.capacity, 900);
+});
+
+test("parseSave rejects incomplete data and invalid nested state before scene initialization", () => {
+  const { storage, capacity } = save().home;
+  assert.equal(parseSave(JSON.stringify({ ...save(), home: { storage, capacity } })), null);
+  assert.equal(parseSave(JSON.stringify({ ...save(), home: { ...save().home, storage: null } })), null);
+  assert.equal(parseSave(JSON.stringify({ ...save(), mineables: undefined })), null);
+  assert.equal(parseSave(JSON.stringify({ ...save(), planets: [null] })), null);
+  assert.equal(parseSave(JSON.stringify({ ...save(), discovered: [true] })), null);
+  assert.equal(parseSave(JSON.stringify({ ...save(), combatShips: [{ x: 0, z: 0, queue: {} }] })), null);
+  assert.equal(parseSave(JSON.stringify({ ...save(), productionQueue: [null] })), null);
+});
+
+test("invalid imports preserve the active save and legacy imports back it up", () => {
+  const current = JSON.stringify({ ...save(), currentEraIndex: 1 });
+  const backup = `${SAVE_KEY}.beforeImport`;
+  const values = new Map([[SAVE_KEY, current], [backup, "earlier backup"]]);
+  const storage = {
+    getItem: (key: string) => values.get(key) ?? null,
+    setItem: (key: string, value: string) => { values.set(key, value); },
+  };
+  const invalid = JSON.stringify({ ...save(), home: { storage: {} }, aiBases: [] });
+  assert.equal(storeImportedSave(storage, invalid), false);
+  assert.equal(storage.getItem(SAVE_KEY), current);
+  assert.equal(storage.getItem(backup), "earlier backup");
+
+  const legacy = JSON.stringify({
+    ...save(),
+    discovered: [false],
+    solarSystem: [{ x: 12, z: 4, mineable: false, name: "A", kind: "planet", yieldType: "minerals" }],
+    planets: [{ index: 0, colonized: true, name: "A", buildings: [], storage: save().home.storage }],
+  });
+  assert.equal(storeImportedSave(storage, legacy), true);
+  assert.equal(storage.getItem(SAVE_KEY), legacy);
+  assert.equal(storage.getItem(backup), current);
+});
+
+test("a scene snapshot survives JSON reload without runtime ship references", () => {
+  const position = { x: 4, y: 0, z: 12 };
+  const ship = { mapPosition: position, target: { x: 8, z: 9 }, mesh: {} };
+  const snapshot = collectSaveData(
+    { currentEraIndex: 0, alloysDiscovered: false, discovered: [true] },
+    {
+      solarSystem: [{ pos: position, mineable: false, name: "A", kind: "planet", yieldType: "minerals" }],
+      homeTarget: save().home,
+      decorativePlanets: [],
+      resourceNodeClaims: new Map(),
+      fleet: { colonistShips: [ship], cargoShips: [], combatShips: [], radarShips: [] },
+      enemy: { raiders: [], bases: [], reinforced: () => false },
+      productionQueue: [],
+    } as unknown as Parameters<typeof collectSaveData>[1],
+  );
+  const restored = parseSave(JSON.stringify(snapshot));
+  assert.deepEqual(restored?.colonistShips, [{ x: 4, z: 12, tx: 8, tz: 9 }]);
+  assert.deepEqual(restored?.home, save().home);
+  assert.deepEqual(restored?.discovered, [true]);
+});
+
+test("stealth upgrades and enemy vigilance survive validation within the supported levels", () => {
+  const aiBases = [{ planetIndex: 0, power: 30, alive: true, alertUntil: 240000 }];
+  const load = (stealthLevel: number) => parseSave(JSON.stringify({ ...save(), aiBases, stealthLevel }));
+  assert.equal(load(3)?.stealthLevel, 3);
+  assert.equal(load(3)?.aiBases?.[0].alertUntil, 240000);
+  for (const invalid of [-1, 1.5, 4]) assert.equal(load(invalid), null);
+});
+
+test("base timers accept legacy saves and reject negative delays", () => {
+  const base = { planetIndex: 0, power: 30, alive: true };
+  const load = (raidCooldownMs?: number) => parseSave(JSON.stringify({ ...save(), aiBases: [{ ...base, raidCooldownMs }] }));
+  assert.ok(load());
+  assert.equal(load(112000)?.aiBases?.[0].raidCooldownMs, 112000);
+  assert.equal(load(-1), null);
 });
 
 test("mission loot grows with the era and depends on the planet", () => {

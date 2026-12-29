@@ -13,6 +13,7 @@ export interface PlanetRow {
   resource: "minerals" | "tools" | null;
   remaining: number;
   specialty: string;
+  biome?: string;
   distance: number;
   owned: boolean;
   enemy: boolean;
@@ -32,13 +33,13 @@ const FILTERS: Array<{ label: string; width: number; match: (row: PlanetRow) => 
   { label: "À moi", width: 74, match: (r) => r.owned },
 ];
 
-const resourceName = (row: PlanetRow) => (row.resource === "minerals" ? "Minerais" : row.resource === "tools" ? "Outils" : "À coloniser");
+const resourceName = (row: PlanetRow) => (row.resource === "minerals" ? "Minerais" : row.resource === "tools" ? "Outils" : row.biome ?? "À coloniser");
 const resourceColor = (row: PlanetRow) => (row.resource === "minerals" ? "#e8b84a" : row.resource === "tools" ? "#b8c0cc" : "#5d6b86");
 
 const COLUMNS: Array<{ title: string; x: number; width: number; compare: (a: PlanetRow, b: PlanetRow) => number }> = [
   { title: "Nom", x: 34, width: 156, compare: (a, b) => a.name.localeCompare(b.name) },
   { title: "Taille", x: 196, width: 76, compare: (a, b) => Number(b.isPlanet) - Number(a.isPlanet) },
-  { title: "Ressource", x: 278, width: 144, compare: (a, b) => resourceName(a).localeCompare(resourceName(b)) },
+  { title: "Ressource / biome", x: 278, width: 144, compare: (a, b) => resourceName(a).localeCompare(resourceName(b)) },
   { title: "Spécialité", x: 428, width: 104, compare: (a, b) => a.specialty.localeCompare(b.specialty) },
   { title: "Distance", x: 536, width: 68, compare: (a, b) => a.distance - b.distance },
 ];

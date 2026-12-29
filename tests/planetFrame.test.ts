@@ -1,9 +1,24 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { capitalSurfaceSvg, frameLook, frameSvg } from "../src/strategic/planetFrame.ts";
+import { cachedPlanetSvg, capitalSurfaceSvg, frameLook, frameSvg } from "../src/strategic/planetFrame.ts";
 
 const defences = (level: number) => ["shield", "flak", "minefield", "missileBattery"].map((id) => building(id, level));
 const building = (id: string, level: number, damaged = false) => ({ id, name: id, icon: "", level, damaged, baseCost: 1, costGrowth: 1 });
+
+test("static frames reuse the SVG until upgrades, damage, repair or replacement", () => {
+  const target = { buildings: [building("extractor", 1)] };
+  let draws = 0;
+  const render = cachedPlanetSvg(target, () => String(++draws));
+  for (let i = 0; i < 600; i++) assert.equal(render(), "1");
+  target.buildings[0].level++;
+  assert.equal(render(), "2");
+  target.buildings[0].damaged = true;
+  assert.equal(render(), "3");
+  target.buildings[0].damaged = false;
+  assert.equal(render(), "4");
+  target.buildings = [building("shield", 2)];
+  assert.equal(render(), "5");
+});
 
 test("the colour follows defence levels and the shape follows the rest", () => {
   assert.deepEqual(frameLook([building("extractor", 0)]), { rank: 0, tier: 0, notches: 0 });

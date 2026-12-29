@@ -66,7 +66,7 @@ const CENTER = Control.HORIZONTAL_ALIGNMENT_CENTER;
 const TABS: Array<{ id: BaseTab; label: string; columns: number; slots: number }> = [
   { id: "buildings", label: "Bâtiments", columns: 4, slots: 8 },
   { id: "ships", label: "Chantier", columns: 2, slots: 4 },
-  { id: "defences", label: "Défenses", columns: 2, slots: 4 },
+  { id: "defences", label: "Défenses", columns: 3, slots: 5 },
 ];
 
 function text(parent: Rectangle, name: string, x: number, y: number, width: number, height: number, size: number, color: string, align = LEFT) {

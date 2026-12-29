@@ -21,6 +21,7 @@ import type { Prop } from "./missions";
 const ROOT = "assets/realistic/";
 
 interface Stage {
+  customHorizon?: boolean;
   ground: Mesh;
   skyBox: Mesh;
   ambient: HemisphericLight;
@@ -31,7 +32,7 @@ interface Stage {
   tint?: string;
 }
 
-export function applyRealism(scene: Scene, { ground, skyBox, ambient, sun, shadows, props, tint }: Stage) {
+export function applyRealism(scene: Scene, { ground, skyBox, ambient, sun, shadows, props, tint, customHorizon }: Stage) {
   // ---- Sky: it also lights and reflects on everything ----
   const environment = new HDRCubeTexture(`${ROOT}sky_night_2k.hdr`, scene, 512, false, true, false, true);
   scene.environmentTexture = environment;
@@ -155,6 +156,7 @@ export function applyRealism(scene: Scene, { ground, skyBox, ambient, sun, shado
   });
 
   // A ring of large rocks closes the horizon, beyond the reach of the player.
+  if (customHorizon) return;
   for (let i = 0; i < 26; i++) {
     const angle = (i / 26) * Math.PI * 2;
     const distance = 45 + ((i * 7) % 11);

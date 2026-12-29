@@ -1,19 +1,23 @@
 // Pure mission definitions (type imports only), so `node --test` can load this file.
 import type { PlanetSpecialization } from "../strategic/types";
+import type { BiomeId } from "../strategic/biomes";
 import type { SpaceGoal } from "./spaceRules";
 
 export interface MissionContext {
   planetName: string;
   specialization: PlanetSpecialization;
+  biome?: BiomeId;
   eraIndex: number;
   /** Defaults to a normal expedition. */
   /** "space" and "incursion" are fought in ships, among asteroids. */
-  kind?: "expedition" | "incursion" | "assault" | "space";
+  kind?: "expedition" | "incursion" | "assault" | "sabotage" | "infiltration" | "space";
   /** From the difficulty. */
   damageFactor?: number;
   /** Above 1 while at war. */
   lootFactor?: number;
   commanderLevel?: number;
+  /** Infiltration only. Each level removes 10% of the base detection radius. */
+  stealthLevel?: number;
   /** What a space sortie asks for; hunting the fighters by default. */
   goal?: SpaceGoal;
   /** Which enemy leader commands the assaulted base (index in diplomacy's LEADERS). */
@@ -32,7 +36,7 @@ export interface MissionResult {
 }
 
 export interface MissionPlan {
-  objective: "eliminate" | "collect" | "survive";
+  objective: "eliminate" | "collect" | "sabotage" | "infiltration" | "survive";
   briefing: string;
   enemyCount: number;
   /** The enemies arrive in this many groups. */
@@ -48,8 +52,39 @@ export interface MissionPlan {
   /** Base ground color of the planet surface. */
   ground: string;
   scenery: Scenery;
+  conditions?: ExpeditionConditions;
   reward: MissionReward;
 }
+
+interface ExpeditionConditions {
+  hint: string;
+  ground: string;
+  haze: Scenery["haze"];
+  fogDensity: number;
+  weaponCooldown?: number;
+  walkSpeed?: number;
+  dashDistance?: number;
+  projectileSpeed?: number;
+}
+
+const CONDITIONS: Record<BiomeId, ExpeditionConditions> = {
+  volcanic: {
+    ground: "#81352a", haze: [0.52, 0.15, 0.08], fogDensity: 0.022,
+    hint: "Chaleur volcanique · Recharge des armes 15 % plus longue", weaponCooldown: 1.15,
+  },
+  oceanic: {
+    ground: "#256877", haze: [0.12, 0.44, 0.5], fogDensity: 0.021,
+    hint: "Sol détrempé · Marche 15 % plus lente", walkSpeed: 0.85,
+  },
+  glacial: {
+    ground: "#bfdef1", haze: [0.65, 0.81, 0.95], fogDensity: 0.018,
+    hint: "Glace · Distance d'esquive augmentée de 25 %", dashDistance: 1.25,
+  },
+  desert: {
+    ground: "#c78a45", haze: [0.74, 0.52, 0.28], fogDensity: 0.029,
+    hint: "Vent de sable · Projectiles ennemis 25 % plus lents", projectileSpeed: 0.75,
+  },
+};
 
 export interface Prop {
   file: string;
@@ -101,7 +136,7 @@ function scenery(haze: Scenery["haze"], turbidity: number, rayleigh: number, fil
   return { haze, turbidity, rayleigh, props };
 }
 
-type Theme = PlanetSpecialization | "incursion" | "assault" | "space";
+type Theme = PlanetSpecialization | Exclude<MissionContext["kind"], "expedition" | undefined>;
 
 const SCENERY: Record<Theme, Scenery> = {
   // The asteroid field lays out its own decor.
@@ -112,6 +147,8 @@ const SCENERY: Record<Theme, Scenery> = {
   industrial: scenery([0.3, 0.26, 0.25], 30, 1, ["barrels.glb", "hangar_smallA.glb", "pipe_cross.glb", "barrels.glb", "hangar_smallA.glb", "platform_small.glb", "pipe_straight.glb", "rover.glb"]),
   agricultural: scenery([0.45, 0.62, 0.55], 6, 2.5, ["rock.glb", "hangar_smallA.glb", "rover.glb", "rocks_smallA.glb", "rock.glb", "platform_small.glb", "rock_largeB.glb", "barrels.glb"]),
   incursion: scenery([0, 0, 0], 0, 0, []),
+  infiltration: scenery([0.15, 0.25, 0.3], 5, 1, ["rover.glb", "hangar_smallA.glb", "platform_large.glb", "barrels.glb", "platform_small.glb", "pipe_cross.glb"]),
+  sabotage: scenery([0.22, 0.28, 0.37], 8, 1, ["pipe_cross.glb", "barrels.glb", "hangar_smallA.glb", "turret_single.glb", "platform_large.glb", "pipe_straight.glb", "rover.glb", "turret_single.glb"]),
   assault: scenery([0.4, 0.14, 0.2], 20, 5, ["turret_single.glb", "hangar_smallA.glb", "turret_single.glb", "rock_largeB.glb", "pipe_cross.glb", "barrels.glb", "platform_large.glb", "turret_single.glb"]),
 };
 
@@ -150,6 +187,24 @@ const GOALS: Partial<Record<SpaceGoal, { briefing: string; enemyCount: number; w
   mothership: { briefing: "Détruisez le vaisseau-mère ennemi.", enemyCount: 4, waves: 2, pay: 1.5 },
   mining: { briefing: "Brisez les 5 gisements pour récolter le minerai, sous le feu ennemi.", enemyCount: 8, waves: 2, pay: 1.3 },
 };
+
+export const INFILTRATION_POSTS = [[0, 6], [-6, 10], [5, 13], [-3, 18]] as const;
+export const DATA_POSITION = [0, 15] as const;
+export const DETECTION_RADIUS = 3.2;
+export const EXTRACTION_RADIUS = 2;
+
+export function detectionRadius(stealthLevel = 0) {
+  const level = Math.max(0, Math.min(3, Math.floor(stealthLevel)));
+  return DETECTION_RADIUS * (10 - level) / 10;
+}
+
+export function guardSpotsPlayer(distance: number, covered: boolean, radius = DETECTION_RADIUS) {
+  return distance <= radius && !covered;
+}
+
+export function extractedData(hasData: boolean, distanceToStart: number) {
+  return hasData && distanceToStart <= EXTRACTION_RADIUS;
+}
 
 const TEMPLATES: Record<Theme, Template> = {
   balanced: {
@@ -235,6 +290,30 @@ const TEMPLATES: Record<Theme, Template> = {
     surviveSeconds: 0,
     ground: "#000000",
     reward: { minerals: 50, energy: 25, tools: 5 },
+  },
+  infiltration: {
+    objective: "infiltration",
+    briefing: "Évitez les cercles rouges et ne tirez pas. Volez les données jaunes puis rejoignez le cercle vert.",
+    enemyCount: INFILTRATION_POSTS.length,
+    waves: 1,
+    enemyHealth: 65,
+    rangedCount: 2,
+    collectCount: 1,
+    surviveSeconds: 0,
+    ground: "#283940",
+    reward: { minerals: 70, energy: 80, tools: 25 },
+  },
+  sabotage: {
+    objective: "sabotage",
+    briefing: "Restez 3 secondes près de chaque relais rouge pour le saboter.",
+    enemyCount: 6,
+    waves: 1,
+    enemyHealth: 50,
+    rangedCount: 3,
+    collectCount: 3,
+    surviveSeconds: 0,
+    ground: "#363c48",
+    reward: { minerals: 90, energy: 70, tools: 20 },
   },
   assault: {
     objective: "eliminate",
@@ -346,6 +425,14 @@ export function withStarBonus(reward: MissionReward, stars: number): MissionRewa
   return { minerals: Math.round(reward.minerals * factor), energy: Math.round(reward.energy * factor), tools: Math.round(reward.tools * factor) };
 }
 
+export const PICKUP_MS = 3000;
+
+/** Leaving a relay resets the sabotage. Ordinary pickups lose progress gradually. */
+export function interactionProgress(elapsed: number, dtMs: number, near: boolean, sabotage: boolean) {
+  if (near) return Math.min(PICKUP_MS, elapsed + dtMs);
+  return sabotage ? 0 : Math.max(0, elapsed - 2 * dtMs);
+}
+
 /** Where a guard stands beside the object it watches. */
 export function guardPost(spot: readonly [number, number], index: number): [number, number] {
   const angle = index * 2.4 + 0.8;
@@ -356,12 +443,16 @@ export function guardPost(spot: readonly [number, number], index: number): [numb
 export function planMission(context: MissionContext): MissionPlan {
   const kind = context.kind ?? "expedition";
   const theme = kind === "expedition" ? context.specialization : kind;
+  const conditions = kind === "expedition" && context.biome ? CONDITIONS[context.biome] : undefined;
   const variant = kind === "space" && context.goal ? GOALS[context.goal] : undefined;
   const template = variant ? { ...TEMPLATES[theme], briefing: variant.briefing, enemyCount: variant.enemyCount, waves: variant.waves } : TEMPLATES[theme];
   const scale = (1 + context.eraIndex * 0.25) * (context.lootFactor ?? 1) * (variant?.pay ?? 1);
   const boss = kind === "assault" ? BOSSES[(context.leader ?? 0) % BOSSES.length] : null;
   return {
     ...template,
+    conditions,
+    ground: conditions?.ground ?? template.ground,
+    briefing: conditions ? `${template.briefing}\n${conditions.hint}` : template.briefing,
     scenery: SCENERY[theme],
     boss,
     bossHealth: boss?.health ?? 0,

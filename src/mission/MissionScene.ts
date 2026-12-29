@@ -37,6 +37,9 @@ import { createCharacter, createLook, type Character } from "./characters";
 import { fitToScreen } from "../core/fitToScreen";
 import { createTouchControls } from "./touchControls";
 import { applyRealism } from "./realistic";
+import { createWeather } from "./weather";
+import { createBiomeTerrain } from "./biomeTerrain";
+import { createBiomeParticles } from "./biomeParticles";
 import { createWardrobe, SUITS } from "./astronaut";
 import { createExplosions } from "./effects";
 import { createPauseMenu } from "./pauseMenu";
@@ -47,7 +50,12 @@ import { GRENADE_RADIUS, GRENADE_RANGE, inSpread, PRIMARIES, SECONDARIES, shotgu
 import { createWind } from "../core/AudioManager";
 import { attachBlade, IMPACT_MS, SWING_MS } from "./blade";
 import { isLowQuality, mouseSensitivity } from "../core/settings";
-import { aimAssist, commanderStats, isCovered, MissionContext, MissionResult, planMission, pushOut, guardPost, roster, shielded, missionStars, parSeconds, withStarBonus, waveBonuses, waveSizes, HEAL_AMOUNT, BonusKind, FoeKind } from "./missions";
+import {
+  aimAssist, commanderStats, isCovered, planMission, pushOut, guardPost, roster, shielded,
+  missionStars, parSeconds, withStarBonus, waveBonuses, waveSizes, HEAL_AMOUNT, interactionProgress, PICKUP_MS,
+  DATA_POSITION, detectionRadius, EXTRACTION_RADIUS, INFILTRATION_POSTS, extractedData, guardSpotsPlayer,
+  type MissionContext, type MissionResult, type BonusKind, type FoeKind,
+} from "./missions";
 
 interface Enemy {
   mesh: Mesh;
@@ -58,7 +66,7 @@ interface Enemy {
   health: number;
   maxHealth: number;
   lastAttackTimeMs: number;
-  /** Came as a reinforcement, so goes for the player from anywhere. */
+  /** Reinforcements and alerted guards pursue the player from anywhere. */
   alerted: boolean;
   /** Time into a sniper's aim or a bomber's fuse; negative while idle. */
   chargeMs: number;
@@ -73,8 +81,6 @@ const ENEMY_ATTACK_RADIUS = 2.5;
 const ENEMY_ATTACK_DAMAGE = 8;
 /** Between two blade swings, leaving time to strike back. */
 const SWING_INTERVAL_MS = 1400;
-/** How long to stand by an object to take it. */
-const PICKUP_MS = 3000;
 /** Guards leave their post only for someone this close. */
 const GUARD_RADIUS = 11;
 /** An evacuation sends its waves on the clock, cleared or not. */
@@ -140,6 +146,10 @@ export function createMissionScene(
   onMissionEnd: (result: MissionResult) => void
 ): IGameScene & { showAlert(message: string): void } {
   const plan = planMission(context);
+  const { conditions } = plan;
+  const walkSpeed = PLAYER_MOVE_SPEED * (conditions?.walkSpeed ?? 1);
+  const dashSpeed = DASH_SPEED * (conditions?.dashDistance ?? 1);
+  const projectileSpeed = PROJECTILE_SPEED * (conditions?.projectileSpeed ?? 1);
   const level = context.commanderLevel ?? 1;
   const commander = commanderStats(level);
   const touch = window.matchMedia("(pointer: coarse)").matches;
@@ -260,7 +270,11 @@ export function createMissionScene(
   // The photographic look, except in low quality.
   // Expeditions colour the rock after their planet.
   const tint = context.kind === "assault" ? undefined : plan.ground;
-  if (!light) applyRealism(scene, { ground, skyBox, ambient: ambientLight, sun: sunLight, shadows: shadowGenerator, props, tint });
+  const biome = conditions && context.biome;
+  if (!light) applyRealism(scene, {
+    ground, skyBox, ambient: ambientLight, sun: sunLight, shadows: shadowGenerator, props, tint,
+    customHorizon: Boolean(biome),
+  });
   else props.forEach((config, i) => {
     SceneLoader.ImportMeshAsync("", SPACE_KIT_ROOT, config.file, scene)
       .then((result) => {
@@ -272,6 +286,15 @@ export function createMissionScene(
         console.warn(`[MissionScene] failed to load obstacle model ${config.file}`, err);
       });
   });
+
+  // Apply local weather after the high-quality renderer sets its own fog.
+  if (biome) createBiomeTerrain(scene, biome, light);
+  const weather = biome && conditions ? createWeather(biome, conditions.fogDensity) : null;
+  const initialSun = sunLight.intensity;
+  if (conditions) {
+    scene.fogColor = new Color3(...conditions.haze);
+    scene.fogDensity = conditions.fogDensity;
+  }
 
   // ---- Player ----
   const playerBody = createCharacter(
@@ -296,6 +319,7 @@ export function createMissionScene(
   camera.minZ = 0.1;
   camera.fov = 1.0;
   scene.activeCamera = camera;
+  const atmosphere = biome ? createBiomeParticles(scene, biome, light) : null;
 
   // ---- Post-processing: bloom, tonemapping/vignette, glow ----
   const pipeline = new DefaultRenderingPipeline("missionPipeline", true, scene, [camera]);
@@ -349,7 +373,9 @@ export function createMissionScene(
   fitToScreen(ui, scene);
   const sizes = waveSizes(plan.enemyCount, plan.waves);
   const kinds = roster(sizes, plan.rangedCount);
-  const pickupSpots: Array<[number, number]> = [[0, 9], [-11, -3], [11, -9], [-4, 15]];
+  const infiltration = plan.objective === "infiltration";
+  const guardRadius = detectionRadius(context.stealthLevel);
+  const pickupSpots: ReadonlyArray<readonly [number, number]> = infiltration ? [DATA_POSITION] : [[0, 9], [-11, -3], [11, -9], [-4, 15]];
   /** Where reinforcements come in from. */
   const entries: Array<[number, number]> = [[0, 24], [24, 0], [0, -24], [-24, 0], [17, 17], [-17, 17], [17, -17], [-17, -17]];
   function spawnEnemy(kind: Enemy["kind"], i: number, x: number, z: number): Enemy {
@@ -402,6 +428,10 @@ export function createMissionScene(
   }
   // The first wave: guards at their posts around the objects, or spread over the field.
   const enemies = kinds.slice(0, sizes[0]).map((kind, i) => {
+    if (infiltration) {
+      const [x, z] = INFILTRATION_POSTS[i];
+      return spawnEnemy(kind, i, x, z);
+    }
     const [x, z] = plan.collectCount > 0 ? guardPost(pickupSpots[i % plan.collectCount], i) : enemyStartPositions[i];
     return spawnEnemy(kind, i, x, z);
   });
@@ -422,6 +452,32 @@ export function createMissionScene(
   bossRing.material = ringMaterial;
   bossRing.isPickable = false;
   bossRing.setEnabled(false);
+  const detectionRings: Mesh[] = [];
+  let alarmRaised = false;
+  if (infiltration) {
+    for (const enemy of enemies) {
+      const ring = MeshBuilder.CreateTorus("detection", { diameter: guardRadius * 2, thickness: 0.09 }, scene);
+      ring.position.set(enemy.mesh.position.x, 0.08, enemy.mesh.position.z);
+      ring.material = ringMaterial;
+      ring.isPickable = false;
+      detectionRings.push(ring);
+    }
+    const exit = MeshBuilder.CreateTorus("extraction", { diameter: EXTRACTION_RADIUS * 2, thickness: 0.15 }, scene);
+    const green = new StandardMaterial("extractionMaterial", scene);
+    green.emissiveColor = new Color3(0.15, 1, 0.4);
+    green.disableLighting = true;
+    exit.material = green;
+    exit.position.y = 0.08;
+    exit.isPickable = false;
+  }
+  function raiseAlarm() {
+    if (alarmRaised) return;
+    alarmRaised = true;
+    for (const ring of detectionRings) ring.dispose();
+    for (const enemy of enemies) enemy.alerted = true;
+    playSfx("raidWarning");
+    showBanner("Alerte ! Les gardes vous poursuivent.");
+  }
   const boostCard = createCard("boostCard", 300, 28, 14);
   boostCard.verticalAlignment = Control.VERTICAL_ALIGNMENT_BOTTOM;
   boostCard.topInPixels = -94;
@@ -435,13 +491,16 @@ export function createMissionScene(
   let bossAnnounced = false;
 
   // ---- Objective pickups ----
+  const sabotage = plan.objective === "sabotage";
   const pickupMat = new StandardMaterial("pickupMat", scene);
-  pickupMat.emissiveColor = new Color3(1.0, 0.85, 0.2);
+  pickupMat.emissiveColor = sabotage ? new Color3(1, 0.08, 0.05) : new Color3(1.0, 0.85, 0.2);
   pickupMat.disableLighting = true;
   /** Time spent beside each object. */
   const taken = [0, 0, 0, 0];
   const pickups: Mesh[] = pickupSpots.slice(0, plan.collectCount).map(([x, z], i) => {
-    const crate = MeshBuilder.CreateBox(`pickup${i}`, { size: 0.8 }, scene);
+    const crate = sabotage
+      ? MeshBuilder.CreateCylinder(`relay${i}`, { height: 1.6, diameterTop: 0.45, diameterBottom: 1, tessellation: 6 }, scene)
+      : MeshBuilder.CreateBox(`pickup${i}`, { size: 0.8 }, scene);
     crate.position.set(x, 0.8, z);
     crate.material = pickupMat;
     crate.isPickable = false;
@@ -511,7 +570,7 @@ export function createMissionScene(
   centerMsg.outlineColor = "#000000";
   centerMsg.textWrapping = true;
   centerMsg.widthInPixels = 620;
-  centerMsg.heightInPixels = 150;
+  centerMsg.heightInPixels = conditions ? 196 : 150;
   centerMsg.topInPixels = -110;
   centerMsg.isHitTestVisible = false;
   const controlsHelp = touch
@@ -523,7 +582,7 @@ export function createMissionScene(
   if (touch) {
     // Narrow screen: wrap the briefing, and keep the bottom for the stick and buttons.
     centerMsg.widthInPixels = Math.min(620, ui.getSize().width - 24);
-    centerMsg.heightInPixels = 240;
+    centerMsg.heightInPixels = conditions ? 288 : 240;
     centerMsg.fontSize = 18;
     dashCard.isVisible = false;
   }
@@ -560,7 +619,7 @@ export function createMissionScene(
     const aim = player.position.subtract(origin);
     const angle = Math.atan2(aim.x, aim.z) + angleOffset;
     const flat = Math.hypot(aim.x, aim.z) || 1;
-    const velocity = new Vector3(Math.sin(angle), aim.y / flat, Math.cos(angle)).scaleInPlace(PROJECTILE_SPEED);
+    const velocity = new Vector3(Math.sin(angle), aim.y / flat, Math.cos(angle)).scaleInPlace(projectileSpeed);
     const mesh = MeshBuilder.CreateSphere("projectile", { diameter: 0.35, segments: 6 }, scene);
     mesh.position.copyFrom(origin);
     mesh.material = enemy.kind === "boss" ? bossLook.glow : rangedLook.glow;
@@ -881,8 +940,9 @@ export function createMissionScene(
 
   function fireShot() {
     if (cooldowns[slot] > 0) return;
+    if (infiltration) raiseAlarm();
     const chosen = slot === "primary" ? PRIMARIES[loadout.primary] : SECONDARIES[loadout.secondary];
-    cooldowns[slot] = chosen.cooldownMs;
+    cooldowns[slot] = chosen.cooldownMs * (conditions?.weaponCooldown ?? 1);
     if (slot === "secondary" && loadout.secondary === "grenade") {
       playerBody.fire?.();
       playSfx("click");
@@ -1098,10 +1158,17 @@ export function createMissionScene(
 
   // ---- Main loop ----
   scene.onBeforeRenderObservable.add(() => {
-    wind.set(paused || missionEnded ? 0 : 1);
-    if (missionEnded) return;
     const dtMs = scene.getEngine().getDeltaTime();
     const dt = dtMs / 1000;
+    const still = paused || missionEnded;
+    const climate = weather?.(still ? 0 : Math.min(dt, 0.1));
+    if (climate) {
+      scene.fogDensity = climate.fog;
+      sunLight.intensity = initialSun * climate.sunlight;
+      atmosphere?.update(climate.intensity, still);
+    }
+    wind.set(still ? 0 : climate?.wind ?? 1);
+    if (missionEnded) return;
     const nowMs = performance.now();
 
     if (tracer && (tracerMs -= dtMs) <= 0) {
@@ -1153,10 +1220,10 @@ export function createMissionScene(
       if (dashMs > 0) {
         // Dodges along the movement keys, or straight back when standing still.
         if (dashDirection.lengthSquared() === 0) dashDirection.copyFrom(walking ? move : forward.scale(-1));
-        player.position.addInPlace(dashDirection.scale(DASH_SPEED * (Math.min(dtMs, dashMs) / 1000)));
+        player.position.addInPlace(dashDirection.scale(dashSpeed * (Math.min(dtMs, dashMs) / 1000)));
         dashMs -= dtMs;
       } else if (walking) {
-        player.position.addInPlace(move.scale(PLAYER_MOVE_SPEED * bonuses.speedFactor() * dt));
+        player.position.addInPlace(move.scale(walkSpeed * bonuses.speedFactor() * dt));
       }
       const free = pushOut(player.position.x, player.position.z, WALKER_RADIUS, props);
       player.position.x = Scalar.Clamp(free.x, -ARENA_HALF_SIZE, ARENA_HALF_SIZE);
@@ -1187,11 +1254,18 @@ export function createMissionScene(
       dir.y = 0;
       const dist = dir.length();
       dir.normalize();
+      const covered = isCovered(enemy.mesh.position, player.position, props);
+      if (infiltration && !alarmRaised) {
+        if (!guardSpotsPlayer(dist, covered, guardRadius)) {
+          enemy.body.animate(dt, false);
+          continue;
+        }
+        raiseAlarm();
+      }
       const awake =
         plan.objective === "survive" || enemy.alerted || enemy.kind === "boss" || dist <= (plan.collectCount > 0 ? GUARD_RADIUS : ENEMY_CHASE_RADIUS);
       const stopAt =
         enemy.kind === "ranged" ? RANGED_DISTANCE : enemy.kind === "sniper" ? SNIPER_DISTANCE : enemy.kind === "bomber" ? BOMBER_TRIGGER * 0.7 : ENEMY_ATTACK_RADIUS;
-      const covered = isCovered(enemy.mesh.position, player.position, props);
       // A shooter behind a rock keeps moving until it has a line of fire.
       const swinging = (enemy.body.swingMs ?? -1) >= 0;
       // A sniper holds still while it aims.
@@ -1281,12 +1355,15 @@ export function createMissionScene(
         if (crate.isDisposed()) return;
         const flat = Math.hypot(crate.position.x - player.position.x, crate.position.z - player.position.z);
         const near = flat <= PICKUP_RADIUS;
-        // Stepping away loses the progress, faster than it was gained.
-        taken[i] = near ? taken[i] + dtMs : Math.max(0, taken[i] - 2 * dtMs);
+        taken[i] = interactionProgress(taken[i], dtMs, near, sabotage);
         crate.rotation.y += near ? dt * 6 : dt;
         if (taken[i] >= PICKUP_MS) {
+          if (sabotage) {
+            effects.hit(crate.position, 1.4, 10);
+            playSfx("explosion");
+            for (const enemy of enemies) enemy.alerted = true;
+          } else playSfx("claim");
           crate.dispose();
-          playSfx("claim");
           // Without waves, each object taken leaves a repair behind.
           if (plan.waves === 1) dropBonus("heal", 0);
         }
@@ -1320,18 +1397,23 @@ export function createMissionScene(
     const collected = pickups.filter((c) => c.isDisposed()).length;
     const secondsLeft = Math.max(0, Math.ceil(plan.surviveSeconds - survivedMs / 1000));
     const taking = Math.max(0, ...pickups.map((c, i) => (c.isDisposed() ? 0 : Math.floor((taken[i] / PICKUP_MS) * 100))));
-    objectiveText.text =
-      plan.objective === "eliminate"
-        ? `Ennemis restants : ${aliveCount}${plan.waves > 1 ? ` · Vague ${wave + 1}/${plan.waves}` : ""}`
-        : plan.objective === "collect"
-          ? `Objectifs récupérés : ${collected}/${plan.collectCount}${taking > 0 ? ` · Ramassage : ${taking} %` : ""}`
-          : `Évacuation dans ${secondsLeft} s`;
+    const distanceToStart = infiltration ? Math.hypot(player.position.x, player.position.z) : 0;
+    if (infiltration) {
+      objectiveText.text = collected ? `Extraction : ${Math.ceil(distanceToStart)} m` : `Vol des données : ${taking} %`;
+    } else if (sabotage) {
+      objectiveText.text = `Relais sabotés : ${collected}/${plan.collectCount}${taking > 0 ? ` · Sabotage : ${taking} %` : ""}`;
+    } else if (plan.objective === "eliminate") {
+      objectiveText.text = `Ennemis restants : ${aliveCount}${plan.waves > 1 ? ` · Vague ${wave + 1}/${plan.waves}` : ""}`;
+    } else if (plan.objective === "collect") {
+      objectiveText.text = `Objectifs récupérés : ${collected}/${plan.collectCount}${taking > 0 ? ` · Ramassage : ${taking} %` : ""}`;
+    } else objectiveText.text = `Évacuation dans ${secondsLeft} s`;
 
     if (playerHealth <= 0) endMission(false);
     else if (bossDeathMs > 0) return;
     else if (
       (plan.objective === "eliminate" && aliveCount === 0 && wave === plan.waves - 1) ||
-      (plan.objective === "collect" && collected === plan.collectCount) ||
+      ((plan.objective === "collect" || sabotage) && collected === plan.collectCount) ||
+      (infiltration && extractedData(collected === plan.collectCount, distanceToStart)) ||
       (plan.objective === "survive" && secondsLeft === 0)
     ) {
       endMission(true);
@@ -1345,6 +1427,7 @@ export function createMissionScene(
       menu.close();
       arsenal?.close();
       wind.stop();
+      atmosphere?.dispose();
       window.clearTimeout(alertTimeout);
       window.removeEventListener("keydown", onKeyDown);
       window.removeEventListener("keyup", onKeyUp);

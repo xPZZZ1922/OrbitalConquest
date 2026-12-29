@@ -2,7 +2,7 @@
 import type { PlanetBuilding } from "./types";
 
 /** Only buildings whose effect is read from their level can be knocked out. */
-const BREAKABLE = ["extractor", "generator", "powerplant", "factory", "farm", "shield", "flak", "minefield", "missileBattery"];
+const BREAKABLE = ["extractor", "generator", "powerplant", "factory", "farm", "shield", "flak", "minefield", "missileBattery", "satellite"];
 const REPAIR_COST_RATIO = 0.5;
 export const MINERALS_PER_INTEGRITY = 2;
 

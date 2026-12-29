@@ -1,6 +1,6 @@
 import type { AdvancedDynamicTexture } from "@babylonjs/gui/2D/advancedDynamicTexture";
 import { StackPanel } from "@babylonjs/gui/2D/controls/stackPanel";
-import { isCompleteSave, SAVE_KEY } from "./save";
+import { parseSave, SAVE_KEY, storeImportedSave } from "./save";
 import { createButton, createSidePanel } from "./ui";
 
 interface GameMenuActions {
@@ -52,12 +52,16 @@ export function createGameMenu(ui: AdvancedDynamicTexture, actions: GameMenuActi
     );
     row.addControl(
       createButton(`loadSlot-${slot}`, `Charger ${slot}`, { width: 98, height: 28, fontSize: 11, background: "#2a3246" }, () => {
-        const raw = window.localStorage.getItem(slotKey(slot));
-        if (!raw) {
-          actions.notify(`L'emplacement ${slot} est vide.`);
-          return;
-        }
         try {
+          const raw = window.localStorage.getItem(slotKey(slot));
+          if (!raw) {
+            actions.notify(`L'emplacement ${slot} est vide.`);
+            return;
+          }
+          if (!parseSave(raw)) {
+            actions.notify(`La sauvegarde de l'emplacement ${slot} est illisible.`);
+            return;
+          }
           window.localStorage.setItem(SAVE_KEY, raw);
           window.location.reload();
         } catch (err) {
@@ -81,20 +85,17 @@ export function createGameMenu(ui: AdvancedDynamicTexture, actions: GameMenuActi
     input.type = "file";
     input.accept = ".json,application/json";
     input.onchange = async () => {
-      const raw = await input.files?.[0]?.text();
-      if (raw === undefined) return;
-      if (!isCompleteSave(raw)) {
-        actions.notify("Ce fichier n'est pas une sauvegarde lisible.");
-        return;
-      }
       try {
-        // The game being replaced stays recoverable.
-        const current = window.localStorage.getItem(SAVE_KEY);
-        if (current) window.localStorage.setItem(`${SAVE_KEY}.beforeImport`, current);
-        window.localStorage.setItem(SAVE_KEY, raw);
+        const raw = await input.files?.[0]?.text();
+        if (raw === undefined) return;
+        if (!storeImportedSave(window.localStorage, raw)) {
+          actions.notify("Ce fichier n'est pas une sauvegarde lisible.");
+          return;
+        }
         window.location.reload();
       } catch (err) {
         console.warn("[SaveGame] Failed to import.", err);
+        actions.notify("Impossible d’importer la sauvegarde.");
       }
     };
     input.click();

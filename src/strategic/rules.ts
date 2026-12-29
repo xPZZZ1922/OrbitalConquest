@@ -1,9 +1,11 @@
-// Pure game rules: no Babylon, no DOM, and only type imports, so `node --test` can load this file.
+// Pure game rules: no Babylon or DOM.
+import { applyBiomeProduction, type Biome } from "./biomes.ts";
 import type { ResourceCost } from "../core/GameState";
 import type { GameStats, PlanetBuilding, PlanetSpecialization, PlanetStorage } from "./types";
 
 export const COMBAT_SHIP_POWER = 10;
 export const FLAK_POWER_PER_LEVEL = 6;
+export const SATELLITE_POWER_PER_LEVEL = 8;
 export const SHIELD_ABSORB_PER_LEVEL = 10;
 export const MINEFIELD_REDUCTION_PER_LEVEL = 4;
 export const MISSILE_DAMAGE_PER_LEVEL = 3;
@@ -66,14 +68,16 @@ export function buildingLevel(buildings: PlanetBuilding[], id: string): number {
 export function computeProduction(
   buildings: PlanetBuilding[],
   specialization: PlanetSpecialization,
-  alloysDiscovered: boolean
+  alloysDiscovered: boolean,
+  biome?: Biome,
+  samples = 0,
 ): PlanetStorage {
   const extractor = buildingLevel(buildings, "extractor");
   const miningMult = specialization === "mining" ? 1.5 : 1;
   const energyMult = specialization === "energy" ? 1.5 : 1;
   const toolsMult = specialization === "industrial" ? 1.5 : 1;
   const factoryMult = 1 + buildingLevel(buildings, "factory") * 0.5;
-  return {
+  const rates = {
     minerals: Math.ceil(extractor * 4 * miningMult),
     energy:
       Math.ceil(buildingLevel(buildings, "generator") * 3 * energyMult) +
@@ -81,6 +85,11 @@ export function computeProduction(
     alloys: alloysDiscovered ? Math.ceil(extractor * 1.5 * miningMult) : 0,
     tools: extractor > 0 ? Math.max(1, Math.ceil(extractor * 0.8 * factoryMult * toolsMult)) : 0,
   };
+  if (!biome) return rates;
+  const output = applyBiomeProduction(rates, biome);
+  // Samples improve an active production chain without unlocking alloys or bypassing damage.
+  if (output[biome.bonus] > 0) output[biome.bonus] += samples;
+  return output;
 }
 
 /** Focus fire: drains one ship before the next. A resulting HP of 0 means destroyed. */
@@ -97,13 +106,17 @@ export function raidOutcome(input: {
   raiderPower: number;
   minefield: number;
   flak: number;
+  satellite?: number;
   shield: number;
   defenders: number;
   /** Multiplier from the ruler's bonus. */
   shipPowerFactor?: number;
 }) {
   const effectivePower = Math.max(0, input.raiderPower - input.minefield * MINEFIELD_REDUCTION_PER_LEVEL);
-  const defensePower = input.defenders * COMBAT_SHIP_POWER * (input.shipPowerFactor ?? 1) + input.flak * FLAK_POWER_PER_LEVEL;
+  const defensePower =
+    input.defenders * COMBAT_SHIP_POWER * (input.shipPowerFactor ?? 1) +
+    input.flak * FLAK_POWER_PER_LEVEL +
+    (input.satellite ?? 0) * SATELLITE_POWER_PER_LEVEL;
   const repelled = defensePower >= effectivePower;
   const damage = repelled
     ? 0
@@ -132,7 +145,9 @@ export function buildingEffect(
   id: string,
   specialization: PlanetSpecialization,
   alloysDiscovered: boolean,
-  ticksPerMinute: number
+  ticksPerMinute: number,
+  biome?: Biome,
+  samples = 0,
 ): string {
   switch (id) {
     case "habitat":
@@ -143,6 +158,8 @@ export function buildingEffect(
       return "+200 de stockage";
     case "flak":
       return `+${FLAK_POWER_PER_LEVEL} de tir contre les raids`;
+    case "satellite":
+      return `+${SATELLITE_POWER_PER_LEVEL} de tir contre les raids`;
     case "shield":
       return `+${SHIELD_ABSORB_PER_LEVEL} de dégâts absorbés`;
     case "minefield":
@@ -151,8 +168,8 @@ export function buildingEffect(
       return `+${MISSILE_DAMAGE_PER_LEVEL} de frappe sur l'ennemi`;
   }
   const upgraded = buildings.map((b) => (b.id === id ? { ...b, level: b.level + 1 } : b));
-  const before = computeProduction(buildings, specialization, alloysDiscovered);
-  const after = computeProduction(upgraded, specialization, alloysDiscovered);
+  const before = computeProduction(buildings, specialization, alloysDiscovered, biome, samples);
+  const after = computeProduction(upgraded, specialization, alloysDiscovered, biome, samples);
   const names = { minerals: "minerais", energy: "énergie", tools: "outils", alloys: "alliages" } as const;
   const gains = (["minerals", "energy", "alloys", "tools"] as const)
     .filter((r) => after[r] > before[r])

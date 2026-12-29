@@ -106,6 +106,7 @@ export function createDefaultBuildings(): PlanetBuilding[] {
     { id: "flak", name: "Batterie anti-aérienne", icon: building("04"), level: 0, baseCost: 110, costGrowth: 1.6 },
     { id: "minefield", name: "Champ de mines", icon: building("06"), level: 0, baseCost: 90, costGrowth: 1.5 },
     { id: "missileBattery", name: "Batterie de missiles", icon: building("10"), level: 0, baseCost: 200, costGrowth: 1.75 },
+    { id: "satellite", name: "Satellite de défense", icon: `${SPACE}/satellite_A.png`, level: 0, baseCost: 175, costGrowth: 1.65 },
   ];
 }
 

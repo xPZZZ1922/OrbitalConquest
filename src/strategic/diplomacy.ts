@@ -17,9 +17,12 @@ export interface Diplomacy {
 
 export type LeaderEvent = "greeting" | "tribute" | "declared" | "broken" | "expired" | "baseLost";
 
-export const LEADERS: Array<{ name: string; title: string; lines: Record<LeaderEvent, string> }> = [
+export type RaidStrategy = "siege" | "plunder" | "exploit";
+
+export const LEADERS: Array<{ name: string; title: string; strategy: RaidStrategy; lines: Record<LeaderEvent, string> }> = [
   {
     name: "Vharok",
+    strategy: "siege",
     title: "Seigneur de guerre",
     lines: {
       greeting: "Votre monde m'appartiendra. Reste à savoir quand.",
@@ -32,6 +35,7 @@ export const LEADERS: Array<{ name: string; title: string; lines: Record<LeaderE
   },
   {
     name: "Ilyra Sen",
+    strategy: "plunder",
     title: "Matriarche marchande",
     lines: {
       greeting: "Tout a un prix, même votre tranquillité.",
@@ -44,6 +48,7 @@ export const LEADERS: Array<{ name: string; title: string; lines: Record<LeaderE
   },
   {
     name: "L'Oracle Nul",
+    strategy: "exploit",
     title: "Intelligence sans visage",
     lines: {
       greeting: "Votre extinction est probable à 87 %.",

@@ -74,6 +74,7 @@ import {
   depositTo,
   emptyStorage,
   FLAK_POWER_PER_LEVEL,
+  SATELLITE_POWER_PER_LEVEL,
   formatMs,
   MINEFIELD_REDUCTION_PER_LEVEL,
   MISSILE_DAMAGE_PER_LEVEL,
@@ -83,18 +84,17 @@ import {
   SHIELD_ABSORB_PER_LEVEL,
   spendFrom,
 } from "./rules";
+import { applySavedState } from "./restoreWorld";
+import { collectSaveData } from "./saveSnapshot";
 import { loadSaveData, SAVE_KEY } from "./save";
 import type {
   AiBase,
-  ColonistShip,
   DevelopTarget,
   GameStats,
   JournalEntry,
   PlanetBuilding,
   PlanetStorage,
   ProductionOrder,
-  SavedShip,
-  SaveData,
   ShipDef,
   ShipKind,
 } from "./types";
@@ -126,13 +126,18 @@ import { createHelpPanel } from "./helpView";
 import { commanderLevel, missionXp, PERKS, planMission } from "../mission/missions";
 import { createBattleFx } from "./battleFx";
 import { createEnemy } from "./enemy";
+import { biomeAt, type BiomeId } from "./biomes";
+import { createProbe } from "./probe";
+import { intelRemaining, intercept, stealthCosts } from "./intelligence";
 import { createFleet } from "./fleet";
 import { createMinimap } from "./minimap";
-import { capitalSurfaceSvg, DEFENCE_RANKS, FRAME_SIZE, frameLook, frameSvg } from "./planetFrame";
+import { cachedPlanetSvg, capitalSurfaceSvg, DEFENCE_RANKS, FRAME_SIZE, frameLook, frameSvg } from "./planetFrame";
 import { damageBuildings, integrityRepairCost, repairCost, totalRepairCost } from "./repairs";
 import { createProductionQueue } from "./productionQueue";
 import { placeMarker } from "./shipMarkers";
-import { createDiplomacy, declareWar, lootFactor, leaderOf, signTruce, type LeaderEvent, tributeCost } from "./diplomacy";
+import { createDiplomacy, declareWar, leaderOf, signTruce, type LeaderEvent, tributeCost } from "./diplomacy";
+import { createMissionLaunch } from "./missionLaunch";
+import { calculateRewardDeposit } from "./missionReward";
 import { createDiplomacyPanel } from "./diplomacyView";
 import { startGuide, type GuideStep } from "./guide";
 import { DIFFICULTIES, readProfile, RULERS } from "./profile";
@@ -153,7 +158,9 @@ export interface StrategicController {
   finishMission(result: MissionResult): void;
 }
 
-export function createStrategicScene(engine: Engine, onLaunchMission: (context: MissionContext) => void): StrategicController {
+const biomeIcon: Record<BiomeId, number> = { volcanic: 7, oceanic: 6, glacial: 0, desert: 4 };
+
+export function createStrategicScene(engine: Engine, onLaunchMission: (context: MissionContext) => Promise<boolean>): StrategicController {
   const savedData = loadSaveData();
   let profile = readProfile(savedData?.profile);
   const ruler = () => RULERS[profile.ruler];
@@ -162,6 +169,7 @@ export function createStrategicScene(engine: Engine, onLaunchMission: (context: 
   let commanderXp = savedData?.commanderXp ?? 0;
   let chapter = savedData?.chapter ?? 0;
   let playMs = savedData?.playMs ?? 0;
+  let stealthLevel = savedData?.stealthLevel ?? 0;
   const RECORDS_KEY = "orbitalConquest.records";
   const records = readRecords(localStorage.getItem(RECORDS_KEY));
   /** True while a new game waits for its ruler; nothing is saved until then. */
@@ -448,8 +456,8 @@ export function createStrategicScene(engine: Engine, onLaunchMission: (context: 
     integrity: HOME_INTEGRITY_MAX,
     graceMs: 0,
   };
-  frames.push({ image: homeFrame, draw: () => frameSvg(frameLook(homeTarget.buildings), true), drawn: "" });
-  frames.push({ image: homeSurface, draw: () => capitalSurfaceSvg(homeTarget.buildings), drawn: "" });
+  frames.push({ image: homeFrame, draw: cachedPlanetSvg(homeTarget, (b) => frameSvg(frameLook(b), true)), drawn: "" });
+  frames.push({ image: homeSurface, draw: cachedPlanetSvg(homeTarget, capitalSurfaceSvg), drawn: "" });
   const journal: JournalEntry[] = savedData?.journal ?? [];
   let missionReadyAt = savedData?.missionReadyAt ?? 0;
   const allDevelopTargets: DevelopTarget[] = [homeTarget];
@@ -571,7 +579,8 @@ export function createStrategicScene(engine: Engine, onLaunchMission: (context: 
       const colonizedRing = createPlanetFrame(`colonizedRing-${i}`, p);
       colonizedRing.isVisible = false;
 
-      const icon = new Image(`planet-${i}`, PLANET_VARIANT_ICONS[Math.floor(Math.random() * PLANET_VARIANT_ICONS.length)]);
+      const biome = biomeAt(body.pos.x, body.pos.z);
+      const icon = new Image(`planet-${i}`, PLANET_VARIANT_ICONS[biomeIcon[biome.id]]);
       const size = body.kind === "planet" ? 26 + Math.random() * 16 : 10 + Math.random() * 8;
       icon.widthInPixels = size;
       icon.heightInPixels = size;
@@ -592,6 +601,7 @@ export function createStrategicScene(engine: Engine, onLaunchMission: (context: 
         nameLabel,
         developTarget: {
           key: `planet-${i}`,
+          biome,
           getName: () => planetState.name,
           rename: (newName: string) => {
             planetState.name = newName;
@@ -729,9 +739,11 @@ export function createStrategicScene(engine: Engine, onLaunchMission: (context: 
       if (developPanel.isVisible) refreshDevelopPanel();
     },
   });
-  const { colonistShips, cargoShips, combatShips, radarShips, selection, selectedCombats, selectedRadars } = fleet;
+  const { combatShips, radarShips, selection, selectedCombats, selectedRadars } = fleet;
   const battleFx = createBattleFx(mapRoot);
+  const probe = createProbe(mapRoot, zoomIndependentControls, () => applyZoomCounterScale(mapRoot.scaleX));
   const enemy = createEnemy({
+    monitored: (base) => intelRemaining(base, playMs) > 0,
     fx: battleFx,
     mapRoot,
     zoomIndependentControls,
@@ -806,7 +818,10 @@ export function createStrategicScene(engine: Engine, onLaunchMission: (context: 
   function updateWorld(dt: number) {
     if (pause.isPaused() || !isFinite(dt) || dt <= 0) return;
 
-    if (!gameOver) playMs += dt * 1000;
+    if (!gameOver) {
+      playMs += dt * 1000;
+      probe.update(dt);
+    }
     fleet.move(dt);
 
     for (const ship of radarShips) {
@@ -842,7 +857,7 @@ export function createStrategicScene(engine: Engine, onLaunchMission: (context: 
     if (planet.colonized) return;
     planet.colonized = true;
     planet.colonizedRing.isVisible = true;
-    frames.push({ image: planet.colonizedRing, draw: () => frameSvg(frameLook(planet.developTarget.buildings), false), drawn: "" });
+    frames.push({ image: planet.colonizedRing, draw: cachedPlanetSvg(planet.developTarget, (b) => frameSvg(frameLook(b), false)), drawn: "" });
     // The badge reaches below the planet: move the name out of its way.
     planet.nameLabel.topInPixels = planet.colonizedRing.topInPixels + 50;
     // The colonists aboard the transport ship become this planet's first citizens.
@@ -1135,7 +1150,18 @@ export function createStrategicScene(engine: Engine, onLaunchMission: (context: 
   // ---------------------------------------------------------------------
   const incursion: IncursionState = savedData?.incursion ?? createIncursionState();
   let objectiveIndex = savedData?.objectiveIndex ?? 0;
-  let pendingMission: { context: MissionContext; baseIndex?: number } | null = null;
+  const missions = createMissionLaunch(
+    diplomacy,
+    onLaunchMission,
+    (context) => {
+      setSpeed(1);
+      if (context.kind === "assault" || context.kind === "sabotage" || context.kind === "infiltration") breakTruce();
+      // Save the cooldown so reloading mid-mission cannot skip it.
+      if (context.kind !== "incursion") missionReadyAt = Date.now() + MISSION_COOLDOWN_MS;
+      saveGame();
+    },
+    () => notify("Chargement de la mission impossible. Réessayez."),
+  );
 
   const cornerStack = new StackPanel("cornerStack");
   cornerStack.widthInPixels = 220;
@@ -1153,22 +1179,26 @@ export function createStrategicScene(engine: Engine, onLaunchMission: (context: 
   });
   cornerStack.addControl(incursionButton);
 
-  const assaultButton = createButton("assaultButton", "", { width: 220, height: 36, background: "#6a2a5a" }, () => {
-    const base = assaultTarget();
+  const sabotageDelayMs = 90_000;
+  function launchOffensive(kind: "assault" | "sabotage" | "infiltration", base = assaultTarget()) {
     if (!base || missionCooldownRemaining(missionReadyAt, pause.now()) > 0) return;
     const planet = decorativePlanets.find((p) => p.index === base.planetIndex);
-    missionReadyAt = Date.now() + MISSION_COOLDOWN_MS;
     startMission(
       {
         planetName: planet?.name ?? "Base ennemie",
         specialization: planet?.developTarget.specialization ?? "balanced",
         eraIndex: currentEraIndex,
-        kind: "assault",
+        kind,
         leader: diplomacy.leader,
       },
       base.planetIndex
     );
-  });
+  }
+  const sabotageButton = createButton("sabotageButton", "", { width: 220, height: 36, background: "#205368" },
+    () => launchOffensive("sabotage"));
+  cornerStack.addControl(sabotageButton);
+  const assaultButton = createButton("assaultButton", "", { width: 220, height: 36, background: "#6a2a5a" },
+    () => launchOffensive("assault"));
   cornerStack.addControl(assaultButton);
 
   const objectiveCard = createCard("objectiveCard", 210, 60);
@@ -1243,17 +1273,13 @@ export function createStrategicScene(engine: Engine, onLaunchMission: (context: 
   }
 
   function startMission(request: MissionContext, baseIndex?: number) {
-    setSpeed(1);
-    if (request.kind === "assault") breakTruce();
     const context: MissionContext = {
       ...request,
+      stealthLevel,
       damageFactor: difficulty().missionDamageFactor,
-      lootFactor: request.kind === "assault" ? lootFactor(diplomacy) : 1,
       commanderLevel: commanderLevel(commanderXp),
     };
-    pendingMission = { context, baseIndex };
-    saveGame();
-    onLaunchMission(context);
+    void missions.start(context, baseIndex);
   }
 
   function assaultTarget(): AiBase | undefined {
@@ -1269,6 +1295,13 @@ export function createStrategicScene(engine: Engine, onLaunchMission: (context: 
     const base = assaultTarget();
     assaultButton.isVisible = Boolean(base);
     const cooldown = missionCooldownRemaining(missionReadyAt, pause.now());
+    sabotageButton.isVisible = Boolean(base);
+    sabotageButton.isEnabled = cooldown <= 0;
+    if (sabotageButton.textBlock) {
+      sabotageButton.textBlock.text = cooldown > 0
+        ? `Sabotage dans ${formatMs(cooldown)}`
+        : `Saboter · retarder le raid de ${sabotageDelayMs / 1000} s`;
+    }
     assaultButton.background = cooldown > 0 ? "#3a3a3a" : "#6a2a5a";
     if (assaultButton.textBlock) {
       assaultButton.textBlock.text =
@@ -1304,10 +1337,10 @@ export function createStrategicScene(engine: Engine, onLaunchMission: (context: 
   }
 
   function depositReward(reward: Partial<PlanetStorage>) {
-    for (const resource of ["minerals", "energy", "alloys", "tools"] as const) {
-      depositTo(homeTarget.storage, resource, reward[resource] ?? 0, homeTarget.capacity);
-    }
+    const deposit = calculateRewardDeposit(homeTarget.storage, reward, homeTarget.capacity);
+    Object.assign(homeTarget.storage, deposit.storage);
     refreshHud();
+    return deposit;
   }
 
   function loseIncursion() {
@@ -1320,7 +1353,7 @@ export function createStrategicScene(engine: Engine, onLaunchMission: (context: 
 
   function tickWorldEvents(dtMs: number) {
     // The timer holds while the player is down there fighting it.
-    if (pendingMission?.context.kind !== "incursion") {
+    if (!missions.defending) {
       const event = tickIncursion(incursion, dtMs, !gameOver && isSpaceProgramUnlocked());
       if (event === "started") {
         notify("Incursion ennemie près de la base ! Repoussez-la avant le pillage.");
@@ -1336,11 +1369,17 @@ export function createStrategicScene(engine: Engine, onLaunchMission: (context: 
   }
 
   function finishMission(result: MissionResult) {
-    const mission = pendingMission;
-    pendingMission = null;
+    const mission = missions.finish();
     if (!mission) return;
     const kind = mission.context.kind ?? "expedition";
-    depositReward(result.reward);
+    if (kind === "expedition" && result.success && mission.context.biome) {
+      const colony = decorativePlanets.find((p) => p.index === mission.baseIndex && p.colonized)?.developTarget;
+      if (colony?.biome && (colony.samples ?? 0) < 3) {
+        colony.samples = (colony.samples ?? 0) + 1;
+        notify(`${colony.biome.rareResource} · ${colony.samples}/3 · +${60_000 / PASSIVE_TICK_MS} ${RESOURCE_LABELS[colony.biome.bonus]}/min si production active`);
+      }
+    }
+    const { stored, overflow } = depositReward(result.reward);
     if (result.success) stats.missionsWon++;
     const levelBefore = commanderLevel(commanderXp);
     commanderXp += missionXp(result.success, kind);
@@ -1352,6 +1391,17 @@ export function createStrategicScene(engine: Engine, onLaunchMission: (context: 
       endIncursion(incursion);
       if (result.success) notify("Incursion repoussée.");
       else loseIncursion();
+    } else if (kind === "infiltration" && result.success) {
+      for (const base of enemy.bases) {
+        if (intercept(base, playMs, "infiltration")) revealBody(base.planetIndex);
+      }
+      notify("Réseau infiltré. Surveillance des bases pendant 3 min.");
+    } else if (kind === "sabotage" && result.success) {
+      if (mission.baseIndex !== undefined && enemy.sabotageBase(mission.baseIndex, sabotageDelayMs)) {
+        notify(`Sabotage à ${mission.context.planetName} : prochain raid retardé de ${sabotageDelayMs / 1000} s.`);
+      } else {
+        notify("Sabotage terminé. La base a déjà été détruite.");
+      }
     } else if (kind === "assault" && result.success) {
       const base = enemy.bases.find((b) => b.planetIndex === mission.baseIndex && b.alive);
       if (base) {
@@ -1362,6 +1412,11 @@ export function createStrategicScene(engine: Engine, onLaunchMission: (context: 
     } else {
       notify(result.success ? `Mission réussie à ${mission.context.planetName}.` : `Mission échouée à ${mission.context.planetName}.`);
     }
+    const loot = formatCost(stored);
+    const lost = formatCost(overflow);
+    if (loot.length) notify(["Butin stocké", ...loot].join(" · "));
+    else if (lost.length) notify("Aucun butin stocké.");
+    if (lost.length) notify(["Surplus perdu", ...lost].join(" · "));
     checkObjectives();
     refreshCorner();
     if (developPanel.isVisible) refreshDevelopPanel();
@@ -1444,7 +1499,7 @@ export function createStrategicScene(engine: Engine, onLaunchMission: (context: 
           target.growthProgress -= gained;
         }
       }
-      const output = computeProduction(target.buildings, target.specialization, alloysDiscovered);
+      const output = computeProduction(target.buildings, target.specialization, alloysDiscovered, target.biome, target.samples);
       for (const resource of ["minerals", "energy", "alloys", "tools"] as const) {
         if (output[resource] > 0) depositTo(target.storage, resource, output[resource], target.capacity);
       }
@@ -1514,19 +1569,18 @@ export function createStrategicScene(engine: Engine, onLaunchMission: (context: 
       });
       showSortieChoice(ui, sorties, (goal) => {
         if (!ready()) return;
-        missionReadyAt = Date.now() + MISSION_COOLDOWN_MS;
         startMission(context(goal as SpaceGoal));
       });
     },
     onMission: () => {
       if (missionCooldownRemaining(missionReadyAt, pause.now()) > 0) return;
-      // Set before saving, so reloading mid-mission doesn't skip the cooldown.
-      missionReadyAt = Date.now() + MISSION_COOLDOWN_MS;
+      const colony = decorativePlanets.find((p) => p.developTarget === currentDevelopTarget);
       startMission({
         planetName: currentDevelopTarget.getName(),
+        biome: currentDevelopTarget.biome?.id,
         specialization: currentDevelopTarget.specialization,
         eraIndex: currentEraIndex,
-      });
+      }, colony?.index);
     },
     onRename: (name: string) => {
       currentDevelopTarget.rename?.(name);
@@ -1580,7 +1634,8 @@ export function createStrategicScene(engine: Engine, onLaunchMission: (context: 
     const target = currentDevelopTarget;
     const isHome = target === homeTarget;
     const s = target.storage;
-    const rates = computeProduction(target.buildings, target.specialization, alloysDiscovered);
+    const { biome, samples = 0 } = target;
+    const rates = computeProduction(target.buildings, target.specialization, alloysDiscovered, biome, samples);
     const perMinute = (value: number) => Math.round((value * 60_000) / PASSIVE_TICK_MS);
     const shown = (["minerals", "energy", "tools", "alloys"] as const).filter((r) => r !== "alloys" || alloysDiscovered);
 
@@ -1591,6 +1646,7 @@ export function createStrategicScene(engine: Engine, onLaunchMission: (context: 
       subtitle =
         `${info.label} (${info.bonus}) · ${Math.floor(target.population)}/${target.populationCap} citoyens` +
         ` · intégrité ${Math.round(target.integrity)}/${COLONY_INTEGRITY_MAX}${grace}`;
+      if (biome) subtitle += `\n+25 % ${RESOURCE_LABELS[biome.bonus]} · −25 % ${RESOURCE_LABELS[biome.penalty]} · ${biome.rareResource} · ${samples}/3`;
     }
 
     const nextEra = ERAS[currentEraIndex];
@@ -1612,13 +1668,13 @@ export function createStrategicScene(engine: Engine, onLaunchMission: (context: 
     const resource = RESOURCE_LABELS[TRANSFER_RESOURCES[transferResourceIndex]];
 
     baseView.update({
-      title: target.getName(),
+      title: biome ? `${target.getName()} · ${biome.name}` : target.getName(),
       subtitle,
-      portrait: isHome ? PLANET_ICON : PLANET_VARIANT_ICONS[Math.abs(target.key.length * 7) % PLANET_VARIANT_ICONS.length],
+      portrait: biome ? PLANET_VARIANT_ICONS[biomeIcon[biome.id]] : PLANET_ICON,
       stock: `Stock (max ${target.capacity}) : ` + shown.map((r) => `${Math.floor(s[r])} ${RESOURCE_LABELS[r]}`).join(" · "),
       production: "Par minute : " + shown.map((r) => `+${perMinute(rates[r])} ${RESOURCE_LABELS[r]}`).join(" · "),
       defences:
-        `Tir ${buildingLevel(target.buildings, "flak") * FLAK_POWER_PER_LEVEL}` +
+        `Tir ${buildingLevel(target.buildings, "flak") * FLAK_POWER_PER_LEVEL + buildingLevel(target.buildings, "satellite") * SATELLITE_POWER_PER_LEVEL}` +
         ` · bouclier ${buildingLevel(target.buildings, "shield") * SHIELD_ABSORB_PER_LEVEL}` +
         ` · mines -${buildingLevel(target.buildings, "minefield") * MINEFIELD_REDUCTION_PER_LEVEL}` +
         ` · missiles ${buildingLevel(target.buildings, "missileBattery") * MISSILE_DAMAGE_PER_LEVEL}` +
@@ -1639,7 +1695,7 @@ export function createStrategicScene(engine: Engine, onLaunchMission: (context: 
             ratio: 1 - queued.remainingMs / queued.totalMs,
           }
         : null,
-      mission: cooldown > 0 ? `Prochaine mission dans ${formatMs(cooldown)}` : "Lancer une mission",
+      mission: cooldown > 0 ? `Prochaine mission dans ${formatMs(cooldown)}` : biome ? `Expédition · ${biome.name}` : "Lancer une mission",
       missionReady: cooldown <= 0,
       space: isSpaceProgramUnlocked() ? "Mission spatiale" : null,
       repair: repairState(target),
@@ -1800,6 +1856,7 @@ export function createStrategicScene(engine: Engine, onLaunchMission: (context: 
         index,
         name: body.name,
         isPlanet: body.kind === "planet",
+        biome: body.mineable ? undefined : biomeAt(body.pos.x, body.pos.z).name,
         resource: body.mineable ? body.yieldType : null,
         remaining: node ? Math.floor(node.getRemaining()) : 0,
         specialty: body.mineable ? "—" : SPECIALIZATION_INFO[body.specialization].label.replace("Colonie ", ""),
@@ -1906,11 +1963,39 @@ export function createStrategicScene(engine: Engine, onLaunchMission: (context: 
     showStory: () => toggleSidePanel(campaignView.panel, campaignView.refresh),
     showHelp: () => toggleSidePanel(helpView.panel),
     save: () => saveGame(),
-    snapshot: () => collectSaveData(),
+    snapshot,
     notify,
     restart: () => restartGame(),
   });
   const diplomacyView = createDiplomacyPanel(ui, {
+    playMs: () => playMs,
+    stealth: () => stealthLevel,
+    upgrade() {
+      const cost = stealthCosts[stealthLevel];
+      if (!cost || gameOver || !isSpaceProgramUnlocked()) return;
+      if (!spendFrom(homeTarget.storage, cost)) return notify("Ressources insuffisantes.");
+      stealthLevel++;
+      refreshHud();
+      notify(`Furtivité niveau ${stealthLevel} · détection réduite de ${stealthLevel * 10} %`);
+      saveGame();
+    },
+    bases: enemy.bases,
+    nameOf: (base) => decorativePlanets.find((p) => p.index === base.planetIndex)?.name ?? "Base ennemie",
+    remaining: (base) => intelRemaining(base, playMs),
+    probing: probe.inFlight,
+    cooldown: () => missionCooldownRemaining(missionReadyAt, pause.now()),
+    sendProbe(base) {
+      if (gameOver || !base.alive) return;
+      probe.launch(townCenterPos, base.pos, () => {
+        if (!intercept(base, playMs, "probe", stealthLevel)) return notify("Sonde sans cible. Base détruite.");
+        revealBody(base.planetIndex);
+        notify("Sonde en position. Consultez les renseignements.");
+        saveGame();
+      });
+    },
+    infiltrate: (base) => {
+      if (!gameOver && base.alive) launchOffensive("infiltration", base);
+    },
     state: diplomacy,
     known: isSpaceProgramUnlocked,
     canPay: () => canAffordFrom(homeTarget.storage, tributeCost(diplomacy)),
@@ -1963,180 +2048,38 @@ export function createStrategicScene(engine: Engine, onLaunchMission: (context: 
 
   // ---------------------------------------------------------------------
   // Save / Load: restores the exact system layout (not a fresh random one)
-  // plus every planet's own progress. In-flight production queue items are
-  // the one thing deliberately not persisted.
+  // plus each planet's progress and the production queue.
   // ---------------------------------------------------------------------
-  function savedShip(ship: ColonistShip) {
-    const { x, z } = ship.mapPosition;
-    return ship.target ? { x, z, tx: ship.target.x, tz: ship.target.z } : { x, z };
-  }
-
-  /** Puts a restored ship back where it was, still heading where it was going. */
-  function placeShip(ship: ColonistShip, saved: SavedShip) {
-    ship.mapPosition.set(saved.x, 0, saved.z);
-    if (saved.tx !== undefined && saved.tz !== undefined) ship.target = new Vector3(saved.tx, 0, saved.tz);
-  }
-
-  function collectSaveData(): SaveData {
-    return {
-      profile,
-      diplomacy,
-      commanderXp,
-      chapter,
-      playMs,
-      version: 1,
-      currentEraIndex,
-      alloysDiscovered,
-      discovered: discovered.slice(),
-      solarSystem: solarSystem.map((b) => ({
-        x: b.pos.x,
-        z: b.pos.z,
-        mineable: b.mineable,
-        name: b.name,
-        kind: b.kind,
-        yieldType: b.yieldType,
-        specialization: b.specialization,
-      })),
-      home: {
-        buildings: homeTarget.buildings,
-        storage: homeTarget.storage,
-        capacity: homeTarget.capacity,
-        population: homeTarget.population,
-        populationCap: homeTarget.populationCap,
+  function snapshot() {
+    return collectSaveData(
+      {
+        profile, diplomacy, commanderXp, chapter, playMs, stealthLevel, currentEraIndex, alloysDiscovered,
+        discovered, homeIntegrity, stats, journal, missionReadyAt, incursion, objectiveIndex,
       },
-      planets: decorativePlanets.map((p) => ({
-        index: p.index,
-        colonized: p.colonized,
-        name: p.name,
-        buildings: p.developTarget.buildings,
-        storage: p.developTarget.storage,
-        capacity: p.developTarget.capacity,
-        population: p.developTarget.population,
-        populationCap: p.developTarget.populationCap,
-        integrity: p.developTarget.integrity,
-        graceMs: p.developTarget.graceMs,
-      })),
-      mineables: Array.from(resourceNodeClaims.entries()).map(([index, entry]) => ({
-        index,
-        owned: entry.isOwned(),
-        remaining: entry.getRemaining(),
-      })),
-      colonistShips: colonistShips.map(savedShip),
-      cargoShips: cargoShips.map((s) => ({
-        ...savedShip(s),
-        job: s.job ? { ...s.job, from: s.job.from.key, to: s.job.to.key } : undefined,
-      })),
-      combatShips: combatShips.map((s) => ({ ...savedShip(s), hp: s.hp, queue: s.queue.map(({ x, z }) => ({ x, z })) })),
-      radarShips: radarShips.map((s) => ({ ...savedShip(s), queue: s.queue.map(({ x, z }) => ({ x, z })) })),
-      raiders: enemy.raiders.map((r) => ({
-        x: r.mapPosition.x,
-        z: r.mapPosition.z,
-        power: r.power,
-        warned: r.warned,
-        target: r.targetPlanet.key,
-      })),
-      aiBases: enemy.bases.map((b) => ({ planetIndex: b.planetIndex, alive: b.alive, power: b.power, assaults: b.assaults })),
-      homeIntegrity,
-      stats,
-      reinforcementSpawned: enemy.reinforced(),
-      journal,
-      missionReadyAt,
-      productionQueue: productionQueue.map(({ order, label, totalMs, remainingMs }) => ({ order, label, totalMs, remainingMs })),
-      incursion,
-      objectiveIndex,
-    };
+      { solarSystem, homeTarget, decorativePlanets, resourceNodeClaims, fleet, enemy, productionQueue },
+    );
   }
 
   function saveGame() {
     if (choosingProfile) return;
     try {
-      window.localStorage.setItem(SAVE_KEY, JSON.stringify(collectSaveData()));
+      window.localStorage.setItem(SAVE_KEY, JSON.stringify(snapshot()));
     } catch (err) {
       console.warn("[SaveGame] Failed to save.", err);
     }
   }
 
-  function applySavedState() {
-    if (!savedData) return;
-
-    homeTarget.population = savedData.home.population ?? homeTarget.population;
-    homeTarget.populationCap = savedData.home.populationCap ?? homeTarget.populationCap;
-
-    savedData.planets.forEach((p) => {
-      const planet = decorativePlanets.find((dp) => dp.index === p.index);
-      if (!planet) return;
-      planet.name = p.name;
-      planet.nameLabel.text = p.name;
-      planet.developTarget.buildings = reconcileBuildings(p.buildings);
-      planet.developTarget.storage = p.storage;
-      // Fallback keeps the freshly-created default capacity intact for saves made before this field existed.
-      planet.developTarget.capacity = p.capacity ?? planet.developTarget.capacity;
-      if (p.colonized) {
-        markPlanetColonized(planet);
-        planet.developTarget.population = p.population ?? planet.developTarget.population;
-        planet.developTarget.populationCap = p.populationCap ?? planet.developTarget.populationCap;
-        planet.developTarget.integrity = p.integrity ?? planet.developTarget.integrity;
-        planet.developTarget.graceMs = p.graceMs ?? 0;
-      }
+  if (savedData) {
+    suppressNotifications = true;
+    applySavedState(savedData, {
+      homeTarget, decorativePlanets, resourceNodeClaims, allDevelopTargets, townCenterPos,
+      fleet, enemy, markPlanetColonized, revealBody, placeMarker,
+      setHomeIntegrity: (value) => { homeIntegrity = value; },
     });
-
-    savedData.mineables.forEach((m) => {
-      const entry = resourceNodeClaims.get(m.index);
-      if (!entry) return;
-      if (m.owned) entry.claim();
-      if (m.remaining !== undefined) entry.setRemaining(m.remaining);
-    });
-
-    savedData.discovered.forEach((isDiscovered, i) => {
-      if (isDiscovered) revealBody(i);
-    });
-
-    savedData.colonistShips.forEach((s) => {
-      const ship = fleet.spawnColonistShip();
-      placeShip(ship, s);
-      placeMarker(ship);
-    });
-    (savedData.cargoShips ?? []).forEach((s) => {
-      const ship = fleet.spawnCargoShip(townCenterPos);
-      placeShip(ship, s);
-      const from = allDevelopTargets.find((t) => t.key === s.job?.from);
-      const to = allDevelopTargets.find((t) => t.key === s.job?.to);
-      if (s.job && from && to) ship.job = { ...s.job, from, to };
-      placeMarker(ship);
-    });
-    (savedData.combatShips ?? []).forEach((s) => {
-      const ship = fleet.spawnCombatShip(townCenterPos);
-      placeShip(ship, s);
-      ship.queue = (s.queue ?? []).map(({ x, z }) => new Vector3(x, 0, z));
-      ship.hp = s.hp ?? COMBAT_SHIP_MAX_HP;
-      placeMarker(ship);
-    });
-    (savedData.radarShips ?? []).forEach((s) => {
-      const ship = fleet.spawnRadarShip(townCenterPos);
-      placeShip(ship, s);
-      ship.queue = (s.queue ?? []).map(({ x, z }) => new Vector3(x, 0, z));
-      placeMarker(ship);
-    });
-
-    (savedData.aiBases ?? []).forEach((saved) => {
-      const base = enemy.baseByIndex.get(saved.planetIndex);
-      if (!base) return;
-      base.power = saved.power;
-      base.assaults = saved.assaults ?? 0;
-      if (!saved.alive) enemy.destroyBase(base);
-    });
-    homeIntegrity = savedData.homeIntegrity ?? homeIntegrity;
-    for (const r of savedData.raiders ?? []) {
-      const target = allDevelopTargets.find((t) => t.key === r.target) ?? homeTarget;
-      enemy.createRaider(new Vector3(r.x, 0, r.z), target, r.power, r.warned);
-    }
-
     refreshHud();
     refreshPlanetsStat();
+    suppressNotifications = false;
   }
-  suppressNotifications = true;
-  applySavedState();
-  suppressNotifications = false;
   // Restoring replays colonize/destroy actions, which bump the counters a second time.
   if (savedData?.stats) Object.assign(stats, savedData.stats);
   refreshHomeIntegrityStat();

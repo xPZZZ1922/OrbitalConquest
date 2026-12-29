@@ -23,7 +23,8 @@ import {
   COLONY_INTEGRITY_MAX,
   SPACE_AGE_ERA_INDEX,
 } from "./config";
-import { raidIntervalFactor, tickDiplomacy, type Diplomacy, type LeaderEvent } from "./diplomacy";
+import { leaderOf, raidIntervalFactor, tickDiplomacy, type Diplomacy, type LeaderEvent } from "./diplomacy";
+import { chooseRaidTarget, delayRaid, raidDue } from "./raidStrategy";
 import type { Fleet } from "./fleet";
 import type { Difficulty, Ruler } from "./profile";
 import { buildingLevel, COMBAT_SHIP_POWER, MISSILE_DAMAGE_PER_LEVEL, formatMs, raidOutcome, sackStorage } from "./rules";
@@ -40,6 +41,7 @@ export interface EnemyPlanet {
 }
 
 interface EnemyContext {
+  monitored: (base: AiBase) => boolean;
   mapRoot: Container;
   zoomIndependentControls: Control[];
   refreshZoom: () => void;
@@ -183,13 +185,11 @@ export function createEnemy(context: EnemyContext) {
   }
 
   function launchRaid(base: AiBase) {
-    const radar = fleet.radarShips.length > 0;
-    // Colonies are fair game too, though home stays the more likely target.
-    const colonies = context.targets().filter((t) => t !== context.home() && t.graceMs <= 0);
-    const target =
-      colonies.length > 0 && Math.random() < 0.5 ? colonies[Math.floor(Math.random() * colonies.length)] : context.home();
+    const radar = fleet.radarShips.length > 0 || context.monitored(base);
     const escalation = Math.max(0, context.eraIndex() - SPACE_AGE_ERA_INDEX) * 3;
     const power = Math.round((AI_RAIDER_POWER + escalation) * context.difficulty().raidPowerFactor);
+    const target = chooseRaidTarget(leaderOf(diplomacy).strategy, context.home(), context.targets(),
+      (candidate) => evaluateRaid(candidate, power).damage);
     createRaider(base.pos.clone(), target, power, radar);
     if (radar) {
       notify(`Radar : un raid part vers ${target.getName()} !`);
@@ -207,20 +207,26 @@ export function createEnemy(context: EnemyContext) {
     notify(`${target.getName()} a été pillée : 30 % du stock et ${lost} citoyen(s) perdus.`);
   }
 
-  /** A raider is consumed on arrival. Defences are those of the planet raided. */
-  function resolveRaid(raider: AiRaider) {
-    const target = raider.targetPlanet;
-    if (target.graceMs > 0) return; // sacked while this raider was in flight
-    const label = target.getName();
+  /** The Oracle sees current defences. Re-evaluate at impact so reinforcements still matter. */
+  function evaluateRaid(target: DevelopTarget, power: number) {
     const defenders = fleet.combatShips.filter((s) => Vector3.Distance(s.mapPosition, target.mapPosition) <= AI_DEFENSE_RANGE);
-    const { effectivePower, repelled, damage } = raidOutcome({
-      raiderPower: raider.power,
+    const outcome = raidOutcome({
+      raiderPower: power,
       minefield: buildingLevel(target.buildings, "minefield"),
       flak: buildingLevel(target.buildings, "flak"),
+      satellite: buildingLevel(target.buildings, "satellite"),
       shield: buildingLevel(target.buildings, "shield"),
       defenders: defenders.length,
       shipPowerFactor: context.ruler().shipPowerFactor,
     });
+    return { defenders, ...outcome };
+  }
+
+  function resolveRaid(raider: AiRaider) {
+    const target = raider.targetPlanet;
+    if (target.graceMs > 0) return; // sacked while this raider was in flight
+    const label = target.getName();
+    const { defenders, effectivePower, repelled, damage } = evaluateRaid(target, raider.power);
 
     context.fx.skirmish(raider.mapPosition, target.mapPosition, repelled);
     if (repelled) {
@@ -286,7 +292,8 @@ export function createEnemy(context: EnemyContext) {
 
   /** A first raid on a bare base can end a new player's game: say so while there is time. */
   function warnIfUndefended() {
-    if (fleet.combatShips.length > 0 || buildingLevel(context.home().buildings, "flak") > 0) return;
+    const { buildings } = context.home();
+    if (fleet.combatShips.length > 0 || buildingLevel(buildings, "flak") > 0 || buildingLevel(buildings, "satellite") > 0) return;
     const delay = Math.min(...bases.filter((b) => b.alive).map((b) => b.raidCooldownMs));
     if (!isFinite(delay)) return;
     notify(`Aucune défense : premier raid ennemi lancé dans ${formatMs(delay)}. Construisez une batterie anti-aérienne ou un chasseur.`);
@@ -312,8 +319,7 @@ export function createEnemy(context: EnemyContext) {
     for (const base of bases) {
       if (!base.alive) continue;
       base.power = Math.max(base.power, Math.min(AI_BASE_MAX_POWER, base.power + AI_BASE_POWER_REGEN_PER_TICK));
-      if (diplomacy.stance !== "truce") base.raidCooldownMs -= AI_TICK_MS;
-      if (base.raidCooldownMs <= 0) {
+      if (raidDue(base, AI_TICK_MS, diplomacy.stance === "truce")) {
         base.raidCooldownMs = AI_BASE_RAID_COOLDOWN_MS * context.difficulty().raidIntervalFactor * raidIntervalFactor(diplomacy);
         launchRaid(base);
       }
@@ -354,6 +360,7 @@ export function createEnemy(context: EnemyContext) {
     createRaider,
     destroyRaider,
     destroyBase,
+    sabotageBase: (planetIndex: number, durationMs: number) => delayRaid(baseByIndex.get(planetIndex), durationMs),
     nearestBase,
     advance,
     tick,

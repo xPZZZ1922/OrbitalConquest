@@ -28,6 +28,8 @@ export interface PlanetBuilding {
 }
 
 export interface DevelopTarget {
+  biome?: import("./biomes").Biome;
+  samples?: number;
   key: string;
   getName: () => string;
   /** Only colonized planets can be renamed, not the home Town Center. */
@@ -87,6 +89,8 @@ export interface AiBase {
   ring: Ellipse;
   badge: Control;
   raidCooldownMs: number;
+  intelUntil?: number;
+  alertUntil?: number;
   /** Successful ground assaults suffered. */
   assaults: number;
 }
@@ -170,6 +174,7 @@ export interface SavedBody {
 }
 
 export interface SavedPlanetState {
+  samples?: number;
   index: number;
   colonized: boolean;
   name: string;
@@ -214,6 +219,7 @@ export interface SaveData {
   chapter?: number;
   /** Time played, pauses excluded. */
   playMs?: number;
+  stealthLevel?: number;
   version: 1;
   currentEraIndex: number;
   alloysDiscovered: boolean;
@@ -234,7 +240,7 @@ export interface SaveData {
   radarShips?: Array<SavedShip & { queue?: Array<{ x: number; z: number }> }>;
   /** Enemy raids in flight; `target` is the key of the planet they are heading for. */
   raiders?: Array<{ x: number; z: number; power: number; warned: boolean; target: string }>;
-  aiBases?: Array<{ planetIndex: number; alive: boolean; power: number; assaults?: number }>;
+  aiBases?: Array<{ planetIndex: number; alive: boolean; power: number; assaults?: number; raidCooldownMs?: number; intelUntil?: number; alertUntil?: number }>;
   homeIntegrity?: number;
   stats?: GameStats;
   reinforcementSpawned?: boolean;

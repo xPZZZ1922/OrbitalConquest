@@ -1,6 +1,6 @@
 // The badge around an owned planet: its colour tells how well it is defended, its shape and notches
 // how developed it is, and the capital wears a crown. Pure, so `node --test` can load it.
-import { DEFENCE_IDS } from "./baseCards.ts";
+import { DEFENCE_IDS, GROUND_DEFENCE_IDS } from "./baseCards.ts";
 import { buildingLevel } from "./rules.ts";
 import type { PlanetBuilding } from "./types";
 
@@ -19,6 +19,29 @@ const NOTCHES = [1, 3, 5, 8, 12];
 /** Frame images are square, this wide, with the planet in the middle. */
 export const FRAME_SIZE = 96;
 
+/** Keep one snapshot per image. Upgrades and damage mutate the buildings in place. */
+export function cachedPlanetSvg(
+  target: { buildings: PlanetBuilding[] },
+  draw: (buildings: PlanetBuilding[]) => string,
+) {
+  let previous: Pick<PlanetBuilding, "id" | "level" | "damaged">[] | undefined;
+  let svg = "";
+  return () => {
+    const buildings = target.buildings;
+    if (previous && previous.length === buildings.length) {
+      let i = 0;
+      for (; i < buildings.length; i++) {
+        const a = buildings[i], b = previous[i];
+        if (a.id !== b.id || a.level !== b.level || a.damaged !== b.damaged) break;
+      }
+      if (i === buildings.length) return svg;
+    }
+    svg = draw(buildings);
+    previous = buildings.map(({ id, level, damaged }) => ({ id, level, damaged }));
+    return svg;
+  };
+}
+
 export interface FrameLook {
   rank: number;
   tier: number;
@@ -27,7 +50,7 @@ export interface FrameLook {
 
 /** A colour needs every defence at its level: the weakest one decides. Damaged buildings count for nothing. */
 export function frameLook(buildings: PlanetBuilding[]): FrameLook {
-  const defence = Math.min(...DEFENCE_IDS.map((id) => buildingLevel(buildings, id)));
+  const defence = Math.min(...GROUND_DEFENCE_IDS.map((id) => buildingLevel(buildings, id)));
   let development = 0;
   for (const { id } of buildings) {
     if (!DEFENCE_IDS.includes(id)) development += buildingLevel(buildings, id);

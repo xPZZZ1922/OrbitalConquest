@@ -14,10 +14,10 @@ test("every enemy leader has a champion of their own, only met on assaults", () 
   assert.equal(planMission(context).bossHealth, 0);
 });
 
-test("an imported file must hold a whole game", async () => {
-  const { isCompleteSave } = await import("../src/strategic/save.ts");
-  const whole = { version: 1, currentEraIndex: 0, home: { storage: {} }, planets: [], solarSystem: [], discovered: [], aiBases: [] };
-  assert.equal(isCompleteSave(JSON.stringify(whole)), true);
-  assert.equal(isCompleteSave('{"version":1}'), false);
-  assert.equal(isCompleteSave("not json"), false);
+test("a partial game with a valid version cannot be loaded", async () => {
+  const { parseSave } = await import("../src/strategic/save.ts");
+  const partial = { version: 1, currentEraIndex: 0, home: { storage: {} }, planets: [], solarSystem: [], discovered: [], aiBases: [] };
+  assert.equal(parseSave(JSON.stringify(partial)), null);
+  assert.equal(parseSave('{"version":1}'), null);
+  assert.equal(parseSave("not json"), null);
 });

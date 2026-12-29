@@ -12,7 +12,8 @@ const SHIP_LOOKS: Record<ShipKind, { icon: BaseCard["icon"]; role: string }> = {
   radar: { icon: "radar", role: "Alerte dès le départ d'un raid" },
 };
 
-export const DEFENCE_IDS = ["shield", "flak", "minefield", "missileBattery"];
+export const GROUND_DEFENCE_IDS = ["shield", "flak", "minefield", "missileBattery"];
+export const DEFENCE_IDS = [...GROUND_DEFENCE_IDS, "satellite"];
 
 export function buildingCard(target: DevelopTarget, b: PlanetBuilding, busy: boolean, alloysDiscovered: boolean): BaseCard {
   if (b.damaged) {
@@ -38,7 +39,7 @@ export function buildingCard(target: DevelopTarget, b: PlanetBuilding, busy: boo
     image: b.icon,
     name: buildingDisplayName(b),
     detail: `Niveau ${b.level}`,
-    effect: buildingEffect(target.buildings, b.id, target.specialization, alloysDiscovered, 60_000 / PASSIVE_TICK_MS),
+    effect: buildingEffect(target.buildings, b.id, target.specialization, alloysDiscovered, 60_000 / PASSIVE_TICK_MS, target.biome, target.samples),
     cost: formatCost({ minerals: cost, tools }).join(" · "),
     action,
     state: busy ? "busy" : canAffordFrom(target.storage, { minerals: cost, tools }) ? "ok" : "no",

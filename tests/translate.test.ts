@@ -9,6 +9,17 @@ import { BOSSES } from "../src/mission/missions.ts";
 
 const en = createTranslator(ENGLISH);
 
+test("sabotage instructions, progress and raid delay translate together", () => {
+  assert.equal(en("Saboter · retarder le raid de 90 s"), "Sabotage · delay raid by 90 s");
+  assert.equal(en("Relais sabotés : 1/3 · Sabotage : 42 %"), "Relays sabotaged: 1/3 · Sabotage: 42%");
+  assert.equal(en("Sabotage à Iris : prochain raid retardé de 90 s."), "Sabotage at Iris: next raid delayed by 90 s.");
+});
+
+test("mission receipt distinguishes stored loot from overflow", () => {
+  assert.equal(en("Butin stocké · 10 minerais · 5 énergie"), "Loot stored · 10 minerals · 5 energy");
+  assert.equal(en("Surplus perdu · 30 minerais"), "Overflow lost · 30 minerals");
+});
+
 test("composed texts are translated piece by piece", () => {
   assert.equal(en("Fin de la trêve dans 1:20"), "Truce ends in 1:20");
   assert.equal(en("Stock (max 220) : 12 minerais · 3 énergie"), "Stock (max 220): 12 minerals · 3 energy");

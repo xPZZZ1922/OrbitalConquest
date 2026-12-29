@@ -1,27 +1,131 @@
-// Type imports only, so tests can load it.
+import { ERA_NAMES, SHIP_DEFS, SPECIALIZATION_INFO } from "./config.ts";
+import { DIFFICULTIES, RULERS } from "./profile.ts";
 import type { SaveData } from "./types";
 
 export const SAVE_KEY = "orbitalConquest.save.v1";
 
+type Check = (value: unknown) => boolean;
+
+const isRecord = (value: unknown): value is Record<string, unknown> =>
+  typeof value === "object" && value !== null && !Array.isArray(value);
+const isString = (value: unknown) => typeof value === "string";
+const isBoolean = (value: unknown) => typeof value === "boolean";
+const isNumber = (value: unknown) => typeof value === "number" && Number.isFinite(value);
+const isIndex = (value: unknown): value is number => typeof value === "number" && Number.isInteger(value) && value >= 0;
+const optional = (check: Check): Check => (value) => value === undefined || check(value);
+const list = (check: Check) => (value: unknown): value is unknown[] => Array.isArray(value) && value.every(check);
+const shape = (fields: Record<string, Check>) => (value: unknown): value is Record<string, unknown> =>
+  isRecord(value) && Object.entries(fields).every(([key, check]) => check(value[key]));
+
+const resourceKeys = ["minerals", "energy", "alloys", "tools"];
+const position = { x: isNumber, z: isNumber };
+const shipPosition = { ...position, tx: optional(isNumber), tz: optional(isNumber) };
+const development = {
+  buildings: list(shape({ id: isString, level: optional(isNumber), damaged: optional(isBoolean) })),
+  storage: shape({ minerals: isNumber, energy: isNumber, alloys: isNumber, tools: isNumber }),
+  capacity: optional(isNumber),
+  population: optional(isNumber),
+  populationCap: optional(isNumber),
+};
+
+const checkOrder = (value: unknown) => {
+  if (!isRecord(value)) return false;
+  if (value.type === "era") return true;
+  if (!isString(value.targetKey)) return false;
+  if (value.type === "building") return isString(value.buildingId);
+  return value.type === "ship" && SHIP_DEFS.some((ship) => ship.kind === value.kind);
+};
+
+const checkSave = shape({
+  version: (value) => value === 1,
+  currentEraIndex: (value) => isIndex(value) && value < ERA_NAMES.length,
+  alloysDiscovered: isBoolean,
+  discovered: list(isBoolean),
+  solarSystem: list(shape({
+    ...position,
+    mineable: isBoolean,
+    name: isString,
+    kind: (value) => value === "planet" || value === "moon",
+    yieldType: (value) => value === "minerals" || value === "tools",
+    specialization: optional((value) => typeof value === "string" && Object.hasOwn(SPECIALIZATION_INFO, value)),
+  })),
+  home: shape(development),
+  planets: list(shape({
+    ...development,
+    index: isIndex,
+    colonized: isBoolean,
+    name: isString,
+    integrity: optional(isNumber),
+    graceMs: optional(isNumber),
+    samples: optional((v) => isIndex(v) && v <= 3),
+  })),
+  mineables: list(shape({ index: isIndex, owned: isBoolean, remaining: optional(isNumber) })),
+  colonistShips: list(shape(shipPosition)),
+  cargoShips: optional(list(shape({
+    ...shipPosition,
+    job: optional(shape({
+      from: isString,
+      to: isString,
+      resource: (value) => typeof value === "string" && resourceKeys.includes(value),
+      amount: isNumber,
+      carrying: isNumber,
+      phase: (value) => value === "toPickup" || value === "toDropoff",
+    })),
+  }))),
+  combatShips: optional(list(shape({ ...shipPosition, hp: optional(isNumber), queue: optional(list(shape(position))) }))),
+  radarShips: optional(list(shape({ ...shipPosition, queue: optional(list(shape(position))) }))),
+  raiders: optional(list(shape({ ...position, power: isNumber, warned: isBoolean, target: isString }))),
+  aiBases: optional(list(shape({
+    planetIndex: isIndex, alive: isBoolean, power: isNumber, assaults: optional(isNumber),
+    raidCooldownMs: optional((v) => typeof v === "number" && Number.isFinite(v) && v >= 0),
+    intelUntil: optional(isNumber),
+    alertUntil: optional(isNumber),
+  }))),
+  profile: optional(shape({
+    name: optional(isString),
+    ruler: optional((value) => typeof value === "string" && Object.hasOwn(RULERS, value)),
+    difficulty: optional((value) => typeof value === "string" && Object.hasOwn(DIFFICULTIES, value)),
+  })),
+  diplomacy: optional(shape({
+    stance: optional((value) => value === "hostile" || value === "truce" || value === "war"),
+    truceMs: optional(isNumber),
+    tributes: optional(isIndex),
+    leader: optional(isIndex),
+    said: optional(isString),
+    met: optional(isBoolean),
+  })),
+  commanderXp: optional(isNumber),
+  chapter: optional(isIndex),
+  playMs: optional(isNumber),
+  stealthLevel: optional((v) => isIndex(v) && v <= 3),
+  homeIntegrity: optional(isNumber),
+  stats: optional((value) => isRecord(value) && Object.values(value).every(isNumber)),
+  reinforcementSpawned: optional(isBoolean),
+  journal: optional(list(shape({ at: isNumber, text: isString }))),
+  missionReadyAt: optional(isNumber),
+  productionQueue: optional(list(shape({ order: checkOrder, label: isString, totalMs: isNumber, remainingMs: isNumber }))),
+  incursion: optional(shape({ nextInMs: isNumber, remainingMs: isNumber })),
+  objectiveIndex: optional(isIndex),
+});
+
 export function parseSave(raw: string | null): SaveData | null {
   if (!raw) return null;
   try {
-    const data = JSON.parse(raw) as SaveData;
-    return data.version === 1 ? data : null;
+    const data: unknown = JSON.parse(raw);
+    if (!checkSave(data) || !Array.isArray(data.discovered) || !Array.isArray(data.solarSystem)) return null;
+    if (data.discovered.length > data.solarSystem.length) return null;
+    return data as unknown as SaveData;
   } catch {
     return null;
   }
 }
 
-/** Whether a file chosen by the player holds a whole game, not just the right version number. */
-export function isCompleteSave(raw: string): boolean {
-  const data = parseSave(raw);
-  return (
-    !!data &&
-    typeof data.currentEraIndex === "number" &&
-    typeof data.home?.storage === "object" &&
-    [data.planets, data.solarSystem, data.discovered, data.aiBases].every(Array.isArray)
-  );
+export function storeImportedSave(storage: Pick<Storage, "getItem" | "setItem">, raw: string): boolean {
+  if (!parseSave(raw)) return false;
+  const current = storage.getItem(SAVE_KEY);
+  if (current) storage.setItem(`${SAVE_KEY}.beforeImport`, current);
+  storage.setItem(SAVE_KEY, raw);
+  return true;
 }
 
 export function loadSaveData(): SaveData | null {
