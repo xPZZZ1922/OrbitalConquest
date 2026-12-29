@@ -802,6 +802,13 @@ export function createStrategicScene(engine: Engine, onLaunchMission: (context: 
     onAllBasesDestroyed: () => triggerVictory(),
   });
   window.setInterval(() => repeatForSpeed(enemy.tick), AI_TICK_MS);
+  if (import.meta.env.DEV && (new URLSearchParams(location.search).get("ships") ?? "").includes("troop@base")) {
+    // Dev only: parks assault troops beside the base an assault would target.
+    window.setTimeout(() => {
+      const target = enemy.nearestBase();
+      if (target) fleet.spawnSupportShip("troop", target.pos.add(new Vector3(1, 0, 0)));
+    }, 1500);
+  }
 
   // ---------------------------------------------------------------------
   // Random events — small, mostly-positive swings that land at Home on an
@@ -1473,7 +1480,9 @@ export function createStrategicScene(engine: Engine, onLaunchMission: (context: 
   // new raw materials (Alloys, from the Bronze Age on) along the way.
   // ---------------------------------------------------------------------
   // index into ERA_NAMES; ERAS[currentEraIndex] is the next one to research
-  let currentEraIndex = savedData?.currentEraIndex ?? 0;
+  // Dev only: ?era=4 starts a new game in that era (e.g. to reach the space program at once).
+  const devEra = import.meta.env.DEV ? Number(new URLSearchParams(location.search).get("era")) || 0 : 0;
+  let currentEraIndex = savedData?.currentEraIndex ?? devEra;
 
   function isSpaceProgramUnlocked(): boolean {
     return currentEraIndex >= SPACE_AGE_ERA_INDEX;

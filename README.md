@@ -134,6 +134,8 @@ Raccourcis réservés au serveur de développement (absents de la version publi�
 | `?mission=space` | Lance une sortie spatiale (`&goal=escort`, `mothership` ou `mining`) |
 | `?mission=space&foes=sniper,drone` | Envoie ces ennemis à chaque vague (`bomber`, `interceptor`, `corvette`, `jammer`, `minelayer`, `dreadnought`…) |
 | `?ships=frigate,repair,scout` | Démarre la carte avec ces vaisseaux à la capitale |
+| `?ships=troop@base` | Pose des troupes d'assaut à côté de la base ennemie visée |
+| `?era=4` | Démarre une nouvelle partie à l'âge spatial (sans effet si une sauvegarde existe) |
 | `/qa-hangar.html` | Affiche les dix coques 3D côte à côte (`?view=side` pour une vue de trois quarts) |
 | `/qa-fleet.html` | Mission de contrôle des silhouettes de la carte et du texte des bandeaux |
 
