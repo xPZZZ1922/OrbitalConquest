@@ -1,0 +1,14 @@
+﻿<!doctype html><meta charset="utf-8"><title>Fleet QA</title><style>body{background:#0b1222;color:white;font:18px monospace}section span{display:inline-block;position:relative;width:96px;height:96px}img{width:100%;position:absolute}canvas{display:block}</style><canvas id="renderCanvas" width="1152" height="648"></canvas><section></section>
+<script type="module">
+import {Engine} from '@babylonjs/core/Engines/engine'
+import '@babylonjs/core/Culling/ray'
+import '@babylonjs/core/Engines/Extensions/engine.dynamicTexture'
+import {createSpaceMissionScene} from './src/mission/SpaceMissionScene'
+import {shipSprites,hullColors} from './src/strategic/shipArt'
+const c=document.querySelector("canvas"),engine=new Engine(c,true)
+for(const role in hullColors){const s=document.createElement('span');for(const url of Object.values(shipSprites(role))){let im=new Image();im.src=url;s.append(im)}document.querySelector('section').append(s)}
+try{
+const m=createSpaceMissionScene(engine,{kind:'space',goal:'mothership',planetName:'QA',eraIndex:4,specialization:'balanced'},()=>{})
+let n=0;engine.runRenderLoop(()=>{m.scene.render();if(m.scene.isReady()&&++n>=110){const ui=m.scene.getTextureByName("SpaceHUD");document.title="Fleet QA "+ui.getControlByName("spaceStatus-text").text;if(n>=140)engine.stopRenderLoop()}})
+}catch(e){document.body.append(String(e));document.title='Fleet QA error'}
+</script>

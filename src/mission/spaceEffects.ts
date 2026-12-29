@@ -2,7 +2,10 @@
 import type { AssetContainer } from "@babylonjs/core/assetContainer";
 import { PBRMaterial } from "@babylonjs/core/Materials/PBR/pbrMaterial";
 import { StandardMaterial } from "@babylonjs/core/Materials/standardMaterial";
-import type { Color3 } from "@babylonjs/core/Maths/math.color";
+import { Color3 } from "@babylonjs/core/Maths/math.color";
+import { MeshBuilder } from "@babylonjs/core/Meshes/meshBuilder";
+import { buildHull } from "./shipHulls";
+import type { SpaceFoe } from "./missions";
 import { Vector3 } from "@babylonjs/core/Maths/math.vector";
 import { TrailMesh } from "@babylonjs/core/Meshes/trailMesh";
 import { TransformNode } from "@babylonjs/core/Meshes/transformNode";
@@ -17,11 +20,39 @@ const ENGINES = [-0.66, 0.66].map((x) => new Vector3(x, -0.15, -1.6));
 
 /** Replaces the shape-built figures by the model once it has arrived; phones get the light one. */
 export function createShipyard(scene: Scene, light: boolean) {
-  let model: Promise<AssetContainer> | null = null;
+  const models = new Map<string, Promise<AssetContainer>>();
+  const titanium = new StandardMaterial("gunmetal", scene);
+  titanium.diffuseColor = new Color3(0.19, 0.26, 0.36);
+  titanium.specularColor = new Color3(0.68, 0.79, 0.93);
 
-  return function dress(ship: TransformNode, flame: StandardMaterial, tint: Color3 | null) {
+  return function dress(ship: TransformNode, flame: StandardMaterial, tint: Color3 | null,
+    role: SpaceFoe | "player" | "cargo" | "mothership") {
     const shapes = ship.getChildMeshes(true);
     const flames = shapes.filter((mesh) => mesh.name.endsWith("-flame"));
+    const custom = role !== "player" && role !== "fighter";
+    if (custom) {
+      for (const mesh of shapes) if (!flames.includes(mesh)) mesh.dispose();
+      buildHull(ship, role, tint ?? Color3.White(), light);
+      flames.forEach((mesh, i) => mesh.position.copyFrom(ENGINES[i]));
+    }
+    // Matched wing cannons and illuminated exhaust collars on the command fighter.
+    if (role === "player") {
+      for (const side of [-1, 1]) {
+        const tube = (id: string, x: number, y: number, z: number, length: number, diameter: number, glow = false) => {
+          const mesh = MeshBuilder.CreateCylinder(id, { height: length, diameter, tessellation: 12 }, scene);
+          mesh.parent = ship;
+          mesh.position.set(side * x, y, z);
+          mesh.rotation.x = Math.PI / 2;
+          mesh.material = glow ? flame : titanium;
+          mesh.isPickable = false;
+        };
+        tube("rail", 1.45, -0.16, -0.23, 1.55, 0.16);
+        tube("cannon", 1.45, -0.16, 0.85, 0.78, 0.09);
+        tube("railLight", 1.45, -0.16, -1.02, 0.06, 0.13, true);
+        tube("exhaust", 0.66, -0.15, -1.78, 0.6, 0.39);
+        tube("collar", 0.66, -0.15, -2.09, 0.04, 0.32, true);
+      }
+    }
 
     // ---- Engine trails ----
     const trailMaterial = new StandardMaterial(`${ship.name}-trailGlow`, scene);
@@ -32,8 +63,9 @@ export function createShipyard(scene: Scene, light: boolean) {
       const nozzle = new TransformNode(`${ship.name}-nozzle${i}`, scene);
       nozzle.parent = ship;
       nozzle.position.copyFrom(position);
+      if (role === "player") nozzle.position.z = -2.12;
       nozzle.computeWorldMatrix(true);
-      const trail = new TrailMesh(`${ship.name}-trail${i}`, nozzle, scene, { diameter: 0.14, length: 22 });
+      const trail = new TrailMesh(`${ship.name}-trail${i}`, nozzle, scene, { diameter: role === "mothership" ? 0.85 : 0.14, length: light ? 10 : 22 });
       trail.material = trailMaterial;
       trail.isPickable = false;
       trail.alwaysSelectAsActiveMesh = true;
@@ -44,7 +76,11 @@ export function createShipyard(scene: Scene, light: boolean) {
       trailMaterial.dispose();
     });
 
-    model ??= loadModel(`${ROOT}${light ? "low-poly-spaceship" : "spaceship"}.glb`, scene);
+    if (custom) return;
+    // Keep the dense model for the player's close chase camera.
+    const url = `${ROOT}${light || role === "fighter" ? "low-poly-spaceship" : "spaceship"}.glb`;
+    const model = models.get(url) ?? loadModel(url, scene);
+    models.set(url, model);
     model
       .then((container) => {
         if (scene.isDisposed || ship.isDisposed()) return;
@@ -67,14 +103,28 @@ export function createShipyard(scene: Scene, light: boolean) {
         const original = meshes.find((m) => m.material)?.material;
         if (tint && original instanceof PBRMaterial) {
           const painted = original.clone(`${ship.name}-paint`);
+          ship.onDisposeObservable.addOnce(() => painted.dispose());
           painted.albedoColor = tint;
           painted.emissiveColor = tint.scale(0.04);
           for (const mesh of meshes) if (mesh.material) mesh.material = painted;
         }
         for (const mesh of meshes) mesh.isPickable = false;
-        for (const mesh of shapes) if (!flames.includes(mesh)) mesh.setEnabled(false);
-        flames.forEach((mesh, i) => mesh.position.copyFrom(ENGINES[i % ENGINES.length]));
+        for (const mesh of shapes) if (!flames.includes(mesh)) mesh.dispose();
+        if (role === "fighter") flames.forEach((mesh, i) => mesh.position.copyFrom(ENGINES[i]));
       })
       .catch((error: unknown) => console.warn("[space] ship model failed to load", error));
+
+    if (role === "player") {
+      let power = 0.25;
+      return (throttle: number, dt: number) => {
+        power += (throttle - power) * (1 - Math.exp(-9 * dt));
+        trailMaterial.alpha = 0.15 + power * 0.42;
+        for (let i = 0; i < flames.length; i++) {
+          const jet = flames[i];
+          jet.scaling.z = 1 + power * 4;
+          jet.position.set(ENGINES[i].x, -0.15, -2.09 - 0.13 * jet.scaling.z);
+        }
+      };
+    }
   };
 }

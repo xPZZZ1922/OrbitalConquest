@@ -218,7 +218,7 @@ export function createSpaceMissionScene(
   const dress = createShipyard(scene, touch || isLowQuality());
   const explosions = createExplosions(scene);
   const player: Ship = { node: createShip("playerShip", playerHull, blueFlame), yaw: 0, pitch: 0 };
-  dress(player.node, blueFlame, null);
+  const drive = dress(player.node, blueFlame, null, "player");
 
   const camera = new UniversalCamera("spaceCamera", new Vector3(0, 2.4, -9), scene);
   camera.minZ = 0.2;
@@ -238,10 +238,14 @@ export function createSpaceMissionScene(
   const ui = AdvancedDynamicTexture.CreateFullscreenUI("SpaceHUD", true, scene);
   fitToScreen(ui, scene);
   const card = (name: string, width: number, top: number, alignment: number) => {
-    const rect = createCard(name, width, 36, 18);
+    const rect = createCard(name, width, 36, 10);
     rect.verticalAlignment = alignment;
     rect.topInPixels = top;
+
     const text = new TextBlock(`${name}-text`, "");
+    text.heightInPixels = 26;
+    text.widthInPixels = width - 20;
+    text.fontFamily = "Segoe UI, sans-serif";
     text.fontSize = 14;
     text.color = THEME.text;
     rect.addControl(text);
@@ -301,13 +305,15 @@ export function createSpaceMissionScene(
     node.position.set(x, y, z);
     node.scaling.setAll(foe.scale);
     // Placed first, so the engine trails don't start from the middle of the field.
-    dress(node, redFlame, foe.tint);
+    node.rotation.y = yaw;
+    dress(node, redFlame, foe.tint, kind);
     const marker = new Rectangle(`raiderMarker${i}`);
-    marker.widthInPixels = 34;
-    marker.heightInPixels = 34;
+    marker.widthInPixels = kind === "bomber" ? 46 : kind === "interceptor" ? 24 : 32;
+    marker.heightInPixels = kind === "bomber" ? 32 : kind === "interceptor" ? 24 : 32;
     marker.thickness = 2;
     marker.color = foe.marker;
-    marker.rotation = Math.PI / 4;
+    marker.rotation = kind === "bomber" ? 0 : Math.PI / 4;
+    marker.cornerRadius = kind === "interceptor" ? 12 : 3;
     ui.addControl(marker);
     marker.linkWithMesh(node);
     return { node, kind, yaw, pitch: 0, health: plan.enemyHealth * foe.health, nextShotMs: 1500 + (i % 5) * 300, marker };
@@ -440,7 +446,7 @@ export function createSpaceMissionScene(
       const flame = enemy ? redFlame : blueFlame;
       const node = createShip(name, enemy ? enemyHull : playerHull, flame);
       // Placed by the goal before the first frame, so the engine trails start there.
-      dress(node, flame, tint);
+      dress(node, flame, tint, enemy ? "mothership" : "cargo");
       return node;
     },
     enemyShot: (from, direction) => addShot(from, direction, false),
@@ -500,7 +506,7 @@ export function createSpaceMissionScene(
     fireCooldownMs = FIRE_INTERVAL_MS;
     const nose = heading(player.yaw, player.pitch);
     const forward = new Vector3(nose.x, nose.y, nose.z);
-    const right = new Vector3(Math.cos(player.yaw), 0, -Math.sin(player.yaw));
+    const orientation = Matrix.RotationYawPitchRoll(player.yaw, player.pitch, player.node.rotation.z);
     // The guns lean towards an enemy that is nearly in the sights.
     let aim = forward;
     let best = AIM_ASSIST;
@@ -513,7 +519,10 @@ export function createSpaceMissionScene(
         aim = towards;
       }
     }
-    for (const side of [-1.45, 1.45]) addShot(player.node.position.add(right.scale(side)).add(aim.scale(1.2)), aim, true);
+    for (const side of [-1.45, 1.45]) {
+      const muzzle = Vector3.TransformNormal(new Vector3(side, -0.16, 1.24), orientation);
+      addShot(player.node.position.add(muzzle), aim, true);
+    }
     playSfx("shot");
   }
 
@@ -662,12 +671,15 @@ export function createSpaceMissionScene(
         const distance = towards.length();
         // Closes in, then peels off instead of ramming.
         const away = distance < 16 ? Math.PI : 0;
+        const lastYaw = enemy.yaw;
         enemy.yaw = turnTowards(enemy.yaw, Math.atan2(towards.x, towards.z) + away, ENEMY_TURN_RATE * dt);
         enemy.pitch = turnTowards(enemy.pitch, -Math.atan2(towards.y, Math.hypot(towards.x, towards.z)), ENEMY_TURN_RATE * dt);
         keepInside(enemy, dt);
         const foe = FOES[enemy.kind];
         if (advance(enemy, graceMs > 0 ? foe.speed / 3 : foe.speed, dt)) enemy.yaw += 2 * dt;
-        enemy.node.rotation.set(enemy.pitch, enemy.yaw, 0);
+        const turnRate = Math.sin(enemy.yaw - lastYaw) / Math.max(0.001, dt);
+        const bank = -Math.max(-1, Math.min(1, turnRate)) * (enemy.kind === "bomber" ? 0.28 : 0.65);
+        enemy.node.rotation.set(enemy.pitch, enemy.yaw, enemy.node.rotation.z + (bank - enemy.node.rotation.z) * (1 - Math.exp(-5 * dt)));
 
         enemy.nextShotMs -= dtMs;
         const nose = heading(enemy.yaw, enemy.pitch);
@@ -730,6 +742,7 @@ export function createSpaceMissionScene(
     }
 
     hum.set(thrust);
+    if (running) drive?.(dodgeMs > 0 ? 1 : thrust, dt);
 
     // Banks into turns and spins during a dodge.
     roll *= Math.max(0, 1 - dt * 3);

@@ -14,7 +14,6 @@ import {
   AI_DEFENSE_RANGE,
   AI_LATE_WARNING_RANGE,
   AI_RAID_STAGGER_MS,
-  AI_RAIDER_ICON,
   AI_RAIDER_POWER,
   AI_RAIDER_SPEED,
   AI_TICK_MS,
@@ -29,7 +28,7 @@ import type { Fleet } from "./fleet";
 import type { Difficulty, Ruler } from "./profile";
 import { buildingLevel, COMBAT_SHIP_POWER, MISSILE_DAMAGE_PER_LEVEL, formatMs, raidOutcome, sackStorage } from "./rules";
 import type { createBattleFx } from "./battleFx";
-import { createShipMarker } from "./shipMarkers";
+import { createVesselMarker, placeMarker } from "./shipMarkers";
 import type { AiBase, AiRaider, DevelopTarget, GameStats } from "./types";
 import { createIconBadge } from "./ui";
 
@@ -157,19 +156,12 @@ export function createEnemy(context: EnemyContext) {
     if (bases.length > 0 && bases.every((b) => !b.alive)) context.onAllBasesDestroyed();
   }
 
-  function placeRaider(raider: AiRaider) {
-    for (const control of [raider.image, raider.ring]) {
-      control.leftInPixels = raider.mapPosition.x * BASE_SCALE;
-      control.topInPixels = raider.mapPosition.z * BASE_SCALE;
-    }
-  }
-
   function createRaider(mapPosition: Vector3, targetPlanet: DevelopTarget, power: number, warned: boolean) {
-    const { ring, image } = createShipMarker(mapRoot, `raider-${raiderCounter++}`, AI_RAIDER_ICON, "#e24a4a", 28);
+    const { ring, image } = createVesselMarker(mapRoot, `raider-${raiderCounter++}`, "raider");
     zoomIndependentControls.push(ring, image);
     context.refreshZoom();
     const raider: AiRaider = { image, ring, mapPosition, target: targetPlanet.mapPosition.clone(), power, warned, targetPlanet };
-    placeRaider(raider);
+    placeMarker(raider);
     raiders.push(raider);
   }
 
@@ -280,7 +272,7 @@ export function createEnemy(context: EnemyContext) {
         playSfx("raidWarning");
       }
       pos.addInPlace(toTarget.scale(Math.min(AI_RAIDER_SPEED * dt, distance) / distance));
-      placeRaider(raider);
+      placeMarker(raider);
     }
   }
 

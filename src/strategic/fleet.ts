@@ -3,19 +3,16 @@ import type { Control } from "@babylonjs/gui/2D/controls/control";
 import { Vector3 } from "@babylonjs/core/Maths/math.vector";
 import {
   ARRIVE_EPSILON,
-  CARGO_ICON,
   CARGO_SPEED,
-  COLONIST_ICON,
   COLONIST_SPEED,
   COLONIZE_RANGE,
-  COMBAT_ICON,
   COMBAT_SHIP_MAX_HP,
   COMBAT_SPEED,
-  RADAR_ICON,
   RADAR_SPEED,
 } from "./config";
 import { depositTo, distributeDamage } from "./rules";
-import { createShipMarker, placeMarker } from "./shipMarkers";
+import type { Hull } from "./shipArt";
+import { createVesselMarker, placeMarker } from "./shipMarkers";
 import type { CargoShip, ColonistShip, CombatShip, DevelopTarget, PlanetStorage, RadarShip } from "./types";
 
 interface FleetContext {
@@ -51,7 +48,7 @@ function spawnPointNear(origin: Vector3): Vector3 {
 
 function highlight(ship: ColonistShip, selected: boolean) {
   ship.ring.isVisible = selected;
-  ship.image.scaleX = ship.image.scaleY = selected ? 1.25 : 1;
+  ship.image.scaleX = ship.image.scaleY = ship.ring.scaleX * (selected ? 1.15 : 1);
 }
 
 /** The player's ships: creation, selection, orders, movement and cargo runs. */
@@ -66,8 +63,8 @@ export function createFleet(context: FleetContext) {
   const selectedRadars = new Set<RadarShip>();
   let counter = 0;
 
-  function createShip(name: string, icon: string, color: string, origin: Vector3) {
-    const { ring, image } = createShipMarker(context.mapRoot, `${name}-${counter++}`, icon, color, 30);
+  function createShip(name: Exclude<Hull, "raider">, origin: Vector3) {
+    const { ring, image } = createVesselMarker(context.mapRoot, `${name}-${counter++}`, name);
     context.zoomIndependentControls.push(ring, image);
     context.refreshZoom();
     return { ring, image, mapPosition: spawnPointNear(origin), target: null };
@@ -143,7 +140,7 @@ export function createFleet(context: FleetContext) {
 
   // ---- Creation ----
   function spawnColonistShip(origin: Vector3 = context.homePos()): ColonistShip {
-    const ship: ColonistShip = createShip("colonist", COLONIST_ICON, "#4a90e2", origin);
+    const ship: ColonistShip = createShip("colonist", origin);
     ship.image.onPointerClickObservable.add(() => selectColonist(ship));
     placeMarker(ship);
     colonistShips.push(ship);
@@ -151,7 +148,7 @@ export function createFleet(context: FleetContext) {
   }
 
   function spawnCargoShip(origin: Vector3): CargoShip {
-    const ship: CargoShip = { ...createShip("cargo", CARGO_ICON, "#e2b24a", origin), job: null };
+    const ship: CargoShip = { ...createShip("cargo", origin), job: null };
     ship.image.onPointerClickObservable.add(() => selectCargo(ship));
     placeMarker(ship);
     cargoShips.push(ship);
@@ -159,7 +156,7 @@ export function createFleet(context: FleetContext) {
   }
 
   function spawnCombatShip(origin: Vector3): CombatShip {
-    const ship: CombatShip = { ...createShip("combat", COMBAT_ICON, "#e24a4a", origin), hp: COMBAT_SHIP_MAX_HP, queue: [] };
+    const ship: CombatShip = { ...createShip("combat", origin), hp: COMBAT_SHIP_MAX_HP, queue: [] };
     ship.image.onPointerClickObservable.add(() => toggleInGroup(selectedCombats, ship));
     placeMarker(ship);
     combatShips.push(ship);
@@ -167,7 +164,7 @@ export function createFleet(context: FleetContext) {
   }
 
   function spawnRadarShip(origin: Vector3): RadarShip {
-    const ship: RadarShip = { ...createShip("radar", RADAR_ICON, "#4ae2d0", origin), queue: [] };
+    const ship: RadarShip = { ...createShip("radar", origin), queue: [] };
     ship.image.onPointerClickObservable.add(() => toggleInGroup(selectedRadars, ship));
     placeMarker(ship);
     radarShips.push(ship);
