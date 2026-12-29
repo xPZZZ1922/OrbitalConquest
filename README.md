@@ -68,6 +68,39 @@ Dans **Base → Défenses**, construisez un satellite de défense pour renforcer
 
 **Infiltrer le réseau** rompt la trêve. Évitez les zones rouges, récupérez les données jaunes puis revenez au cercle vert. Tirer ou se faire repérer déclenche la poursuite. Une réussite surveille toutes les bases existantes pendant trois minutes. La sauvegarde conserve les surveillances actives. Une sonde encore en vol doit être relancée après chargement. En développement, essayez la mission seule avec `?mission=infiltration`.
 
+## Flotte
+
+Le **Chantier** d'une planète construit dix vaisseaux. Chacun coûte un citoyen d'équipage et se débloque avec une ère.
+
+| Vaisseau | Rôle |
+| --- | --- |
+| Transporteur | Colonise une planète |
+| Cargo | Transporte les ressources entre les planètes |
+| Chasseur | Défend les planètes et attaque les bases |
+| Éclaireur radar | Prévient dès le départ d'un raid |
+| **Frégate** | Chasseur lourd : 75 points de coque au lieu de 30, vaut trois chasseurs en défense comme en attaque, plus lente |
+| **Réparateur** | Soigne de 6 points, à chaque cycle de production, le chasseur le plus blessé dans un rayon de 2,5 |
+| **Foreuse** | Posée près d'un gisement découvert, elle rapporte 5 unités de sa ressource à la capitale à chaque cycle |
+| **Saboteur** | Atteint une base ennemie : elle perd 10 de puissance, son prochain raid est retardé de 60 secondes, et le saboteur est perdu. Rompt la trêve |
+| **Éclaireur** | Très rapide : dévoile la carte autour de lui (rayon 7) et garde en surveillance toute base ennemie à moins de 6, sans augmenter son alerte |
+| **Troupes d'assaut** | Posées à moins de 3 de la base visée au lancement d'un assaut au sol : 30 % de dégâts en moins en mission et 25 % de butin en plus |
+
+Les chasseurs et les frégates se sélectionnent avec **C**, les radars avec **R** et les vaisseaux de soutien (réparateur, foreuse, saboteur, éclaireur, troupes) avec **V**. Un clic sur une planète leur donne l'ordre d'y aller ; Maj-clic ajoute un point de passage. Les règles de ces vaisseaux sont dans `src/strategic/fleetRules.ts`.
+
+## Combats spatiaux
+
+Une sortie spatiale (chasse, escorte, assaut du vaisseau-mère, extraction) se joue en vagues. La première n'envoie que des chasseurs. Les suivantes ajoutent d'autres ennemis, reconnaissables à leur silhouette et à la forme de leur repère de cible.
+
+| Ennemi | Comportement |
+| --- | --- |
+| Chasseur, bombardier, intercepteur | Les trois ennemis de base, du plus lent et résistant au plus rapide |
+| **Faucheur** | Tireur d'élite : reste à 52-72 m. Son repère clignote en blanc, avec un signal sonore, une seconde avant un tir rapide |
+| **Drone** | Arrive par groupes de cinq (une vague sur deux) et fonce sur vous pour exploser au contact |
+| **Corvette** | Grosse coque lente qui tire en rafales de trois |
+| **Brouilleur** | Un anneau violet de 26 m ralentit votre visée et coupe l'aide au tir ; la barre d'état indique « Brouillage actif » |
+| **Poseur de mines** | Dépose des mines qui s'arment après 1,2 s et disparaissent au bout de 32 s ; un tir les détruit |
+| **Dreadnought** | En tête de la dernière vague des sorties longues. Ses deux tourelles encaissent d'abord les tirs : tant qu'elles tiennent, la coque ne subit que 25 % des dégâts |
+
 ## Commandes
 
 Appuyez sur **F3** pour afficher ou masquer le diagnostic de performances sur la carte et en mission.
@@ -78,7 +111,7 @@ Appuyez sur **F3** pour afficher ou masquer le diagnostic de performances sur la
 | Molette : zoomer | Clic : tirer, E : changer d'arme |
 | P : pause, Échap : fermer | Espace : esquiver, Échap : pause |
 | T technologies, J journal, G réglages | Sur écran tactile : manette et boutons |
-| C chasseurs, R radars | |
+| C chasseurs, R radars, V soutien | |
 
 ## Sauvegarde et installation
 
@@ -93,5 +126,15 @@ npm test           # règles du jeu (node --test)
 npm run build      # vérification des types et version de production dans dist/
 npm run balance    # rythme de progression calculé à partir des valeurs du jeu
 ```
+
+Raccourcis réservés au serveur de développement (absents de la version publiée) :
+
+| Adresse | Effet |
+| --- | --- |
+| `?mission=space` | Lance une sortie spatiale (`&goal=escort`, `mothership` ou `mining`) |
+| `?mission=space&foes=sniper,drone` | Envoie ces ennemis à chaque vague (`bomber`, `interceptor`, `corvette`, `jammer`, `minelayer`, `dreadnought`…) |
+| `?ships=frigate,repair,scout` | Démarre la carte avec ces vaisseaux à la capitale |
+| `/qa-hangar.html` | Affiche les dix coques 3D côte à côte (`?view=side` pour une vue de trois quarts) |
+| `/qa-fleet.html` | Mission de contrôle des silhouettes de la carte et du texte des bandeaux |
 
 Conçu avec Babylon.js, TypeScript et Vite. Spécification d'origine : [context.md](context.md).

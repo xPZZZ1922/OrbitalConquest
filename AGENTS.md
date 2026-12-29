@@ -6,7 +6,7 @@ This file provides guidance to Codex (claude.ai/code) when working with code in 
 
 Orbital Conquest is a browser-based (WebApp) sci-fi game combining a top-down RTS/grand-strategy galactic map phase (à la OGame/Stellaris) with a third-person on-foot action/exploration phase (TPS), Solo vs AI only (no multiplayer, no backend). Full design spec: `context.md`.
 
-This is an early scaffold — currently just a bootable Babylon.js scene (camera, light, ground, placeholder box) proving the toolchain works. None of the RTS or TPS gameplay systems exist yet.
+The game is playable: a galactic map (economy, eras, colonies, fleets, enemy raids, objectives) and on-foot missions (expeditions, incursions, base assaults). The in-game interface is in French; code and comments are in English.
 
 ## Stack
 
@@ -21,18 +21,27 @@ npm run dev           # start Vite dev server (http://localhost:5173)
 npm run build          # typecheck (tsc -b) + production build to dist/
 npm run preview         # serve the production build locally
 npm run typecheck        # tsc -b --noEmit only
+npm test                 # node --test on tests/ (Node 22.18+, no extra dependency)
+npm run balance          # pacing report from the real game values (scripts/balance.ts)
 ```
 
-There is no test runner configured yet.
+Tests cover the pure modules only (see Architecture); keep those free of Babylon imports.
 
 ## Architecture
 
-The design (`context.md`) calls for two complementary, loading-isolated gameplay loops sharing economy/progression state:
+- `src/main.ts` — render loop. The strategic scene is created once and lives as long as the page; a mission scene is created on top of it and disposed afterwards. While a mission is on screen the map is suspended (no input) but `update()` and its timers keep running, so nothing in progress is lost.
+- `src/strategic/StrategicScene.ts` — map, develop panel, save/load wiring; `fleet.ts` holds the player ships and `enemy.ts` the AI empire, both receiving what they need from the scene. The main windows each have a `*View.ts` module that only draws a snapshot the scene hands it; `ui.ts` holds the remaining dialogs, `config.ts` the constants, `core/hudTheme.ts` the shared colours, icons and layout helpers.
+- Pure modules (`rules.ts`, `fleetRules.ts`, `save.ts`, `incursions.ts`, `objectives.ts`, `profile.ts`, `diplomacy.ts`, `achievements.ts`, `campaign.ts`, `repairs.ts`, `planetFrame.ts`, `mission/spaceRules.ts`, `core/translate.ts`, `mission/missions.ts`) hold the testable game rules.
+- `src/mission/SpaceMissionScene.ts` — asteroid-field dogfight (mission kinds "space" and "incursion"; the escort, mothership and mining sorties are in `spaceGoals.ts`); `realistic.ts` gives the ground missions their photographic scenery, `loading.ts` holds the mission progress bar (load models through `loadModel`), `astronaut.ts` dresses the figures of every ground mission (not on touch screens; assets in `public/assets/realistic`).
+- Ships: the map sprites are SVG built in `strategic/shipArt.ts`; the mission hulls are lofted in `mission/shipHulls.ts` (every hull spans z = −2.1…2.1 with its nozzles at z = −1.6, and tests enforce it); `mission/spaceEffects.ts` dresses them. Foe kinds and their wave lineup live in `mission/missions.ts` (`spaceWaves`), their behaviour table (`FOES`) in `SpaceMissionScene.ts`. Map support ships (repair, drill, saboteur, scout, troop) share `SupportShip` in `fleet.ts`, with their rules in `fleetRules.ts`.
+- Dev-only URL hooks (stripped from production): `?mission=space&foes=…`, `?ships=…`, and the pages `qa-hangar.html` / `qa-fleet.html` for looking at hulls and HUD text. Keep the CSS of those pages scoped: Babylon GUI measures fonts with a `<span>`, so a global `span {}` rule pushes all text out of its box.
+- `src/mission/MissionScene.ts` — third-person phase, loaded lazily; `characters.ts` builds the articulated low-poly figures.
+- The map can be paused (P, or automatically while the tab is hidden): any new map timer must check `isPaused()`.
+- Phones: `core/fitToScreen.ts` shrinks wide windows, and missions add `mission/touchControls.ts`.
+- The game is written in French; English is applied at display time by `core/language.ts`. A new or reworded GUI text needs its entry in `core/english.ts` (`{}` stands for a value).
+- Saves live in `localStorage` (version 1). New fields must be optional with a fallback so older saves keep loading. The production queue is stored as data (`ProductionOrder`), never as callbacks.
 
-- **Phase Stratégique (RTS)** — top-down galactic map: resource management (extraction, energy, population), planetary/orbital construction, fleet movement, tech research. Triggers a mission → transitions to the TPS phase.
-- **Phase d'Action (TPS)** — shoulder-cam third-person exploration/combat on a planetary surface; objective completion returns rewards to the strategic phase's economy.
-
-Neither phase's systems are implemented yet — `src/main.ts` is currently just an engine bootstrap. When building these out, the natural seam is a scene/state manager that owns which of the two phases is active and carries resource/progression state across the transition (no `ServerTravel`/GameInstance equivalent needed since this is a single-process client — a plain global game-state object is enough).
+Import Babylon from deep paths (`@babylonjs/core/Meshes/meshBuilder`), not the package root, which would pull the whole engine into the bundle. Some features also need a side-effect import; a missing one only fails at runtime, so play the screen you changed.
 
 ## Tooling conventions for this repo
 
