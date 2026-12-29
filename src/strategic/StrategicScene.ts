@@ -1929,6 +1929,8 @@ export function createStrategicScene(engine: Engine, onLaunchMission: (context: 
   });
 
   const eraIcons: TechEra["icon"][] = ["home", "alloys", "cargo", "plane", "rocket", "flag", "sword", "crown"];
+  // The era label is only 82 px wide: past two names, give a count instead.
+  const shipList = (names: string[]) => (names.length > 2 ? `${names.length} vaisseaux` : names.join(", "));
   const eraShortNames = ["Pierre", "Bronze", "Industriel", "Aviation", "Spatial", "Coloniale", "Domination", "Empire"];
   const techTree = createTechTreePanel(
     ui,
@@ -1936,7 +1938,7 @@ export function createStrategicScene(engine: Engine, onLaunchMission: (context: 
       const ships = SHIP_DEFS.filter((d) => SHIP_UNLOCK_ERA_INDEX[d.kind] === index).map((d) => d.label);
       const era = ERAS[index - 1];
       const planets = era?.requiredOwnedPlanets ? `${era.requiredOwnedPlanets} planètes` : "";
-      const unlock = index === 0 ? "Départ" : era.discoversAlloys ? "Alliages" : ships.join(", ") || planets;
+      const unlock = index === 0 ? "Départ" : era.discoversAlloys ? "Alliages" : shipList(ships) || planets;
       return { name: eraShortNames[index], unlock, icon: eraIcons[index] };
     }),
     () => {

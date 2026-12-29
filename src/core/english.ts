@@ -6,7 +6,7 @@ export const ENGLISH: Table = {
   Minerais: "Minerals", Énergie: "Energy", Outils: "Tools", Alliages: "Alloys",
   "{} minerais": "{} minerals", "{} énergie": "{} energy", "{} outils": "{} tools", "{} alliages": "{} alloys",
   citoyens: "citizens", planètes: "planets", intégrité: "integrity", "{} citoyens": "{} citizens",
-  "{} citoyen d'équipage": "{} crew citizen", "{} planètes": "{} planets",
+  "{} citoyen d'équipage": "{} crew citizen", "{} planètes": "{} planets", "{} vaisseaux": "{} ships",
   "+{} énergie /min": "+{} energy /min",
   "+{} citoyen maximum": "+{} max citizen", "+{} citoyens maximum": "+{} max citizens",
 
