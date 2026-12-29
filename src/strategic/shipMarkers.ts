@@ -35,7 +35,7 @@ const engines = new WeakMap<Control, Image>();
 export function createVesselMarker(mapRoot: Container, name: string, role: Hull) {
   const art = shipSprites(role);
   const image = new Container(name);
-  image.widthInPixels = image.heightInPixels = role === "raider" ? 40 : 42;
+  image.widthInPixels = image.heightInPixels = role === "raider" ? 40 : role === "frigate" ? 50 : 42;
   image.isHitTestVisible = role !== "raider";
   const engine = new Image(name + "-jet", art.exhaust);
   engine.transformCenterY = 68 / 96;

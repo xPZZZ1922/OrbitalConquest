@@ -73,11 +73,19 @@ export interface CargoShip extends ColonistShip {
 
 export interface CombatShip extends ColonistShip {
   hp: number;
+  /** A heavy hull: more hull points, worth several fighters in a fight, slower. */
+  frigate?: boolean;
   /** Rally-point waypoints queued via shift-click. */
   queue: Vector3[];
 }
 
 export interface RadarShip extends ColonistShip {
+  queue: Vector3[];
+}
+
+/** A repair ship, drill ship or saboteur: they do not fight, each does its own work where it is sent. */
+export interface SupportShip extends ColonistShip {
+  role: import("./fleetRules").SupportRole;
   queue: Vector3[];
 }
 
@@ -102,7 +110,7 @@ export interface AiRaider extends ColonistShip {
   targetPlanet: DevelopTarget;
 }
 
-export type ShipKind = "transport" | "cargo" | "combat" | "radar";
+export type ShipKind = "transport" | "cargo" | "combat" | "radar" | "frigate" | "repair" | "drill" | "saboteur";
 
 export interface ShipDef {
   kind: ShipKind;
@@ -236,7 +244,8 @@ export interface SaveData {
   mineables: SavedMineableState[];
   colonistShips: SavedShip[];
   cargoShips?: Array<SavedShip & { job?: SavedCargoJob }>;
-  combatShips?: Array<SavedShip & { hp?: number; queue?: Array<{ x: number; z: number }> }>;
+  combatShips?: Array<SavedShip & { hp?: number; frigate?: boolean; queue?: Array<{ x: number; z: number }> }>;
+  supportShips?: Array<SavedShip & { role: string; queue?: Array<{ x: number; z: number }> }>;
   radarShips?: Array<SavedShip & { queue?: Array<{ x: number; z: number }> }>;
   /** Enemy raids in flight; `target` is the key of the planet they are heading for. */
   raiders?: Array<{ x: number; z: number; power: number; warned: boolean; target: string }>;

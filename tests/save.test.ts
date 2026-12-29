@@ -111,3 +111,14 @@ test("incursions and assaults override the planet's usual mission", () => {
   assert.equal(planMission({ ...base, kind: "incursion" }).objective, "eliminate");
   assert.ok(planMission({ ...base, kind: "assault" }).bossHealth > 0);
 });
+
+test("saves keep frigates and support ships, and older saves without them still load", () => {
+  const modern = { ...save(), combatShips: [{ x: 1, z: 2, hp: 70, frigate: true }], supportShips: [{ x: 3, z: 4, role: "repair", queue: [{ x: 5, z: 6 }] }] };
+  const parsed = parseSave(JSON.stringify(modern));
+  assert.equal(parsed?.combatShips?.[0].frigate, true);
+  assert.equal(parsed?.supportShips?.[0].role, "repair");
+  assert.ok(parseSave(JSON.stringify({ ...save(), combatShips: [{ x: 0, z: 0, hp: 12 }] })));
+  assert.equal(parseSave(JSON.stringify({ ...save(), supportShips: [{ x: 0, z: 0, role: "radar" }] })), null);
+  assert.equal(parseSave(JSON.stringify({ ...save(), supportShips: [{ x: 0, z: 0 }] })), null);
+  assert.equal(parseSave(JSON.stringify({ ...save(), combatShips: [{ x: 0, z: 0, frigate: "yes" }] })), null);
+});

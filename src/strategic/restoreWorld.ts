@@ -2,6 +2,7 @@ import { Vector3 } from "@babylonjs/core/Maths/math.vector.js";
 import { COMBAT_SHIP_MAX_HP, reconcileBuildings } from "./config.ts";
 import type { createEnemy } from "./enemy";
 import type { createFleet } from "./fleet";
+import { isSupportRole, maxHpOf } from "./fleetRules.ts";
 import type { ColonistShip, DevelopTarget, SaveData, SavedShip } from "./types";
 
 interface Planet {
@@ -17,7 +18,7 @@ interface RestoreWorld<P extends Planet> {
   resourceNodeClaims: ReadonlyMap<number, { claim(): void; setRemaining(value: number): void }>;
   allDevelopTargets: DevelopTarget[];
   townCenterPos: Vector3;
-  fleet: Pick<ReturnType<typeof createFleet>, "spawnColonistShip" | "spawnCargoShip" | "spawnCombatShip" | "spawnRadarShip">;
+  fleet: Pick<ReturnType<typeof createFleet>, "spawnColonistShip" | "spawnCargoShip" | "spawnCombatShip" | "spawnRadarShip" | "spawnSupportShip">;
   enemy: Pick<ReturnType<typeof createEnemy>, "baseByIndex" | "destroyBase" | "createRaider">;
   markPlanetColonized(planet: P): void;
   revealBody(index: number): void;
@@ -85,10 +86,17 @@ export function applySavedState<P extends Planet>(savedData: SaveData, world: Re
     placeMarker(ship);
   });
   (savedData.combatShips ?? []).forEach((s) => {
-    const ship = fleet.spawnCombatShip(townCenterPos);
+    const ship = fleet.spawnCombatShip(townCenterPos, s.frigate === true);
     placeShip(ship, s);
     ship.queue = (s.queue ?? []).map(({ x, z }) => new Vector3(x, 0, z));
-    ship.hp = s.hp ?? COMBAT_SHIP_MAX_HP;
+    ship.hp = s.hp ?? maxHpOf(ship, COMBAT_SHIP_MAX_HP);
+    placeMarker(ship);
+  });
+  (savedData.supportShips ?? []).forEach((s) => {
+    if (!isSupportRole(s.role)) return;
+    const ship = fleet.spawnSupportShip(s.role, townCenterPos);
+    placeShip(ship, s);
+    ship.queue = (s.queue ?? []).map(({ x, z }) => new Vector3(x, 0, z));
     placeMarker(ship);
   });
   (savedData.radarShips ?? []).forEach((s) => {

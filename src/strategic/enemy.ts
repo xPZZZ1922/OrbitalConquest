@@ -23,6 +23,7 @@ import {
   SPACE_AGE_ERA_INDEX,
 } from "./config";
 import { leaderOf, raidIntervalFactor, tickDiplomacy, type Diplomacy, type LeaderEvent } from "./diplomacy";
+import { fightingWeight, SABOTAGE_DELAY_MS, SABOTAGE_POWER_CUT } from "./fleetRules";
 import { chooseRaidTarget, delayRaid, raidDue } from "./raidStrategy";
 import type { Fleet } from "./fleet";
 import type { Difficulty, Ruler } from "./profile";
@@ -208,7 +209,7 @@ export function createEnemy(context: EnemyContext) {
       flak: buildingLevel(target.buildings, "flak"),
       satellite: buildingLevel(target.buildings, "satellite"),
       shield: buildingLevel(target.buildings, "shield"),
-      defenders: defenders.length,
+      defenders: fightingWeight(defenders),
       shipPowerFactor: context.ruler().shipPowerFactor,
     });
     return { defenders, ...outcome };
@@ -316,11 +317,23 @@ export function createEnemy(context: EnemyContext) {
         launchRaid(base);
       }
 
+      // A saboteur that reaches the base weakens it, and is lost.
+      const saboteur = fleet.supportShips.find((s) => s.role === "saboteur" && Vector3.Distance(s.mapPosition, base.pos) <= AI_CONTACT_RANGE);
+      if (saboteur) {
+        context.breakTruce();
+        context.fx.skirmish(base.pos, saboteur.mapPosition, true);
+        fleet.removeSupportShip(saboteur);
+        base.power = Math.max(0, base.power - SABOTAGE_POWER_CUT);
+        delayRaid(base, SABOTAGE_DELAY_MS);
+        notify(`Sabotage réussi : la base ennemie perd ${SABOTAGE_POWER_CUT} de puissance et son prochain raid est retardé de ${SABOTAGE_DELAY_MS / 1000} s.`);
+        playSfx("raidRepelled");
+      }
+
       const attackers = fleet.combatShips.filter((s) => Vector3.Distance(s.mapPosition, base.pos) <= AI_CONTACT_RANGE);
       if (attackers.length === 0) continue;
       context.breakTruce();
       context.fx.skirmish(base.pos, attackers[0].mapPosition, false);
-      const attackPower = attackers.length * COMBAT_SHIP_POWER * context.ruler().shipPowerFactor;
+      const attackPower = fightingWeight(attackers) * COMBAT_SHIP_POWER * context.ruler().shipPowerFactor;
       if (attackPower >= base.power) {
         destroyBase(base);
         continue;

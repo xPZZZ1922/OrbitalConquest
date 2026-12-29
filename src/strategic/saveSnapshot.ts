@@ -1,6 +1,6 @@
 import type {
   AiBase, AiRaider, CargoShip, ColonistShip, CombatShip, DevelopTarget, ProductionItem,
-  RadarShip, SaveData, SavedShip, SolarBody,
+  RadarShip, SaveData, SavedShip, SolarBody, SupportShip,
 } from "./types";
 
 type Progress = Pick<SaveData,
@@ -19,6 +19,7 @@ interface WorldState {
     cargoShips: CargoShip[];
     combatShips: CombatShip[];
     radarShips: RadarShip[];
+    supportShips: SupportShip[];
   };
   enemy: { raiders: AiRaider[]; bases: AiBase[]; reinforced(): boolean };
   productionQueue: ProductionItem[];
@@ -32,7 +33,7 @@ function savedShip(ship: ColonistShip): SavedShip {
 /** Strip scene references and runtime identifiers before writing a version 1 save. */
 export function collectSaveData(progress: Progress, world: WorldState): SaveData {
   const { solarSystem, homeTarget, decorativePlanets, resourceNodeClaims, fleet, enemy, productionQueue } = world;
-  const { colonistShips, cargoShips, combatShips, radarShips } = fleet;
+  const { colonistShips, cargoShips, combatShips, radarShips, supportShips = [] } = fleet;
   return {
     ...progress,
     version: 1,
@@ -76,7 +77,8 @@ export function collectSaveData(progress: Progress, world: WorldState): SaveData
       ...savedShip(s),
       job: s.job ? { ...s.job, from: s.job.from.key, to: s.job.to.key } : undefined,
     })),
-    combatShips: combatShips.map((s) => ({ ...savedShip(s), hp: s.hp, queue: s.queue.map(({ x, z }) => ({ x, z })) })),
+    combatShips: combatShips.map((s) => ({ ...savedShip(s), hp: s.hp, ...(s.frigate ? { frigate: true } : {}), queue: s.queue.map(({ x, z }) => ({ x, z })) })),
+    supportShips: supportShips.map((s) => ({ ...savedShip(s), role: s.role, queue: s.queue.map(({ x, z }) => ({ x, z })) })),
     radarShips: radarShips.map((s) => ({ ...savedShip(s), queue: s.queue.map(({ x, z }) => ({ x, z })) })),
     raiders: enemy.raiders.map((r) => ({
       x: r.mapPosition.x,

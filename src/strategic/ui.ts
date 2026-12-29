@@ -223,7 +223,7 @@ export function createSettingsPanel(
   body.addControl(
     createText(
       "hotkeysText",
-      "Flèches : déplacer la carte · Échap : fermer\nC : chasseurs · R : radars\nT : technologies · J : journal · G : réglages\nMaj-clic sur une planète : point de ralliement",
+      "Flèches : déplacer la carte · Échap : fermer\nC : chasseurs · R : radars · V : soutien\nT : technologies · J : journal · G : réglages\nMaj-clic sur une planète : point de ralliement",
       "#c9d6e8",
       11,
       62

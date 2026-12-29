@@ -19,6 +19,10 @@ export const CARGO_SPEED = 4.5;
 export const CARGO_TRIP_AMOUNT = 120;
 export const COMBAT_SPEED = 5;
 export const RADAR_SPEED = 3.5;
+export const FRIGATE_SPEED = 3.6;
+export const REPAIR_SPEED = 4;
+export const DRILL_SPEED = 3;
+export const SABOTEUR_SPEED = 6;
 /** Radius around a radar ship within which fog-of-war is revealed. */
 export const RADAR_SCAN_RANGE = 11;
 export const CREW_PER_SHIP = 1;
@@ -64,6 +68,10 @@ export const COLONIST_ICON = `${SPACE}/ship_A.png`;
 export const CARGO_ICON = `${SPACE}/ship_E.png`;
 export const COMBAT_ICON = `${SPACE}/ship_H.png`;
 export const RADAR_ICON = `${SPACE}/satellite_C.png`;
+export const FRIGATE_ICON = `${SPACE}/ship_J.png`;
+export const REPAIR_ICON = `${SPACE}/ship_C.png`;
+export const DRILL_ICON = `${SPACE}/ship_F.png`;
+export const SABOTEUR_ICON = `${SPACE}/ship_L.png`;
 export const AI_BASE_ICON = `${SPACE}/enemy_C.png`;
 export const AI_RAIDER_ICON = `${SPACE}/enemy_A.png`;
 export const STAR_ICONS = [`${SPACE}/star_tiny.png`, `${SPACE}/star_small.png`, `${SPACE}/star_medium.png`];
@@ -83,6 +91,10 @@ export const SHIP_DEFS: ShipDef[] = [
   { kind: "cargo", label: "Cargo", icon: CARGO_ICON, color: "#e2b24a", cost: { minerals: 70, tools: 10 }, buildMs: 7000 },
   { kind: "combat", label: "Chasseur", icon: COMBAT_ICON, color: "#e24a4a", cost: { minerals: 120, alloys: 20, tools: 20 }, buildMs: 12000 },
   { kind: "radar", label: "Éclaireur radar", icon: RADAR_ICON, color: "#4ae2d0", cost: { minerals: 100, energy: 40, tools: 15 }, buildMs: 10000 },
+  { kind: "frigate", label: "Frégate", icon: FRIGATE_ICON, color: "#4a7ae2", cost: { minerals: 260, alloys: 70, tools: 60 }, buildMs: 22000 },
+  { kind: "repair", label: "Réparateur", icon: REPAIR_ICON, color: "#7ae29a", cost: { minerals: 110, energy: 50, tools: 30 }, buildMs: 12000 },
+  { kind: "drill", label: "Foreuse", icon: DRILL_ICON, color: "#e2a04a", cost: { minerals: 140, energy: 30, tools: 40 }, buildMs: 14000 },
+  { kind: "saboteur", label: "Saboteur", icon: SABOTEUR_ICON, color: "#a04ae2", cost: { minerals: 90, energy: 60, alloys: 25 }, buildMs: 11000 },
 ];
 
 export const SPECIALIZATION_INFO: Record<PlanetSpecialization, { label: string; bonus: string }> = {
@@ -160,6 +172,10 @@ export const SHIP_UNLOCK_ERA_INDEX: Record<ShipKind, number> = {
   cargo: 2,
   combat: 3,
   radar: 3,
+  repair: 3,
+  drill: 3,
+  frigate: SPACE_AGE_ERA_INDEX,
+  saboteur: SPACE_AGE_ERA_INDEX,
   transport: SPACE_AGE_ERA_INDEX,
 };
 

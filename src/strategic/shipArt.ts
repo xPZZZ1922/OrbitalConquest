@@ -5,6 +5,10 @@ export const hullColors = {
   combat: "#479bff",
   radar: "#53f1ec",
   raider: "#ff464d",
+  frigate: "#6a82ff",
+  repair: "#f2fff6",
+  drill: "#ff9a3c",
+  saboteur: "#b266ff",
 };
 export type Hull = keyof typeof hullColors;
 
@@ -34,6 +38,28 @@ const hulls: Record<Hull, string> = {
     <path d="M5 46H24M72 46H91"/>
     <path fill="url(#glass)" d="M24 21Q48 39 72 21Q48 75 24 21Z"/>
     <path stroke="#ccffff" d="M48 11V34M41 13H55M42 56H54"/> `,
+  frigate: `
+    <path fill="url(#paint)" d="M48 3 62 22 70 44 87 56 85 77 62 70 58 85H38L34 70 11 77 9 56 26 44 34 22Z"/>
+    <path fill="url(#metal)" stroke-width="2" d="M48 10 57 34 60 62 48 71 36 62 39 34Z"/>
+    <circle cx="48" cy="30" r="5" fill="url(#glass)" stroke-width="2"/>
+    <path fill="#08162a" d="M20 58H30V66H20ZM66 58H76V66H66Z"/>
+    <path stroke="#c8d4ff" d="M16 52 28 46M80 52 68 46M48 40V60"/> `,
+  repair: `
+    <path fill="url(#metal)" d="M30 16H66L80 34V64L66 80H30L16 64V34Z"/>
+    <path fill="#19a85a" stroke-width="3" d="M41 26H55V41H70V55H55V70H41V55H26V41H41Z"/>
+    <path fill="url(#paint)" stroke-width="2" d="M6 40H18V62H6ZM78 40H90V62H78Z"/>
+    <path stroke="#7bff9d" d="M48 7V15M44 11H52"/> `,
+  drill: `
+    <path fill="url(#metal)" d="M28 36H68L75 62 62 79H34L21 62Z"/>
+    <path fill="url(#paint)" d="M34 8 48 36 62 8 66 40H30Z"/>
+    <path fill="#08162a" stroke-width="2" d="M44 8H52L48 28Z"/>
+    <path fill="url(#paint)" d="M8 48 24 44 26 60 10 62ZM88 48 72 44 70 60 86 62Z"/>
+    <path stroke="#ffe0b0" d="M40 56H56M40 66H56"/> `,
+  saboteur: `
+    <path fill="url(#paint)" d="M48 5 69 40 89 73 63 62 48 82 33 62 7 73 27 40Z"/>
+    <path fill="#1a0f2e" stroke-width="2" d="M48 19 59 46 48 58 37 46Z"/>
+    <path fill="url(#glass)" stroke-width="2" d="M48 27 53 42 48 47 43 42Z"/>
+    <path stroke="#e6c4ff" d="M29 52 39 62M67 52 57 62M48 62V74"/> `,
   raider: `
     <path fill="url(#paint)" d="M8 15 30 39 41 32 48 16 55 32 66 39 88 15 81 57 63 78 56 67H40L33 78 15 57Z"/>
     <path fill="#b1153c" stroke-width="2" d="M48 22 63 50 48 65 33 50Z"/>
@@ -53,6 +79,7 @@ function gradient(id: string, start: string, end: string) {
 const sprites = new Map<Hull, { hull: string; exhaust: string }>();
 const shadow: Record<Hull, string> = {
   colonist: "#058359", cargo: "#e77710", combat: "#1344e0", radar: "#058388", raider: "#bc093b",
+  frigate: "#2a3fd0", repair: "#7fd8a0", drill: "#d15a08", saboteur: "#5a1fb0",
 };
 export function shipSprites(role: Hull) {
   const cached = sprites.get(role);

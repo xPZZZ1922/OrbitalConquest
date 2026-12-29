@@ -10,6 +10,10 @@ const SHIP_LOOKS: Record<ShipKind, { icon: BaseCard["icon"]; role: string }> = {
   cargo: { icon: "cargo", role: "Transporte les ressources" },
   combat: { icon: "plane", role: "Combat et défense" },
   radar: { icon: "radar", role: "Alerte dès le départ d'un raid" },
+  frigate: { icon: "shield", role: "Vaut 3 chasseurs, mais lente" },
+  repair: { icon: "heart", role: "Soigne les chasseurs" },
+  drill: { icon: "tools", role: "Extrait près d'un gisement" },
+  saboteur: { icon: "sword", role: "Retarde et affaiblit une base" },
 };
 
 export const GROUND_DEFENCE_IDS = ["shield", "flak", "minefield", "missileBattery"];

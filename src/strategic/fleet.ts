@@ -8,12 +8,17 @@ import {
   COLONIZE_RANGE,
   COMBAT_SHIP_MAX_HP,
   COMBAT_SPEED,
+  DRILL_SPEED,
+  FRIGATE_SPEED,
   RADAR_SPEED,
+  REPAIR_SPEED,
+  SABOTEUR_SPEED,
 } from "./config";
+import { FRIGATE_MAX_HP, type SupportRole } from "./fleetRules";
 import { depositTo, distributeDamage } from "./rules";
 import type { Hull } from "./shipArt";
 import { createVesselMarker, placeMarker } from "./shipMarkers";
-import type { CargoShip, ColonistShip, CombatShip, DevelopTarget, PlanetStorage, RadarShip } from "./types";
+import type { CargoShip, ColonistShip, CombatShip, DevelopTarget, PlanetStorage, RadarShip, SupportShip } from "./types";
 
 interface FleetContext {
   mapRoot: Container;
@@ -57,10 +62,12 @@ export function createFleet(context: FleetContext) {
   const cargoShips: CargoShip[] = [];
   const combatShips: CombatShip[] = [];
   const radarShips: RadarShip[] = [];
+  const supportShips: SupportShip[] = [];
   /** Single selections; combats and radars can be selected in groups. */
   const selection: { colonist: ColonistShip | null; cargo: CargoShip | null } = { colonist: null, cargo: null };
   const selectedCombats = new Set<CombatShip>();
   const selectedRadars = new Set<RadarShip>();
+  const selectedSupports = new Set<SupportShip>();
   let counter = 0;
 
   function createShip(name: Exclude<Hull, "raider">, origin: Vector3) {
@@ -127,7 +134,7 @@ export function createFleet(context: FleetContext) {
   }
 
   /** Shift-click queues the destination as a rally waypoint instead of replacing the order. */
-  function orderGroup(group: Set<CombatShip> | Set<RadarShip>, destination: Vector3, append: boolean) {
+  function orderGroup(group: Set<CombatShip> | Set<RadarShip> | Set<SupportShip>, destination: Vector3, append: boolean) {
     group.forEach((ship) => {
       if (append && ship.target) {
         ship.queue.push(destination.clone());
@@ -155,8 +162,9 @@ export function createFleet(context: FleetContext) {
     return ship;
   }
 
-  function spawnCombatShip(origin: Vector3): CombatShip {
-    const ship: CombatShip = { ...createShip("combat", origin), hp: COMBAT_SHIP_MAX_HP, queue: [] };
+  function spawnCombatShip(origin: Vector3, frigate = false): CombatShip {
+    const ship: CombatShip = { ...createShip(frigate ? "frigate" : "combat", origin), hp: frigate ? FRIGATE_MAX_HP : COMBAT_SHIP_MAX_HP, queue: [] };
+    if (frigate) ship.frigate = true;
     ship.image.onPointerClickObservable.add(() => toggleInGroup(selectedCombats, ship));
     placeMarker(ship);
     combatShips.push(ship);
@@ -169,6 +177,23 @@ export function createFleet(context: FleetContext) {
     placeMarker(ship);
     radarShips.push(ship);
     return ship;
+  }
+
+  function spawnSupportShip(role: SupportRole, origin: Vector3): SupportShip {
+    const ship: SupportShip = { ...createShip(role, origin), role, queue: [] };
+    ship.image.onPointerClickObservable.add(() => toggleInGroup(selectedSupports, ship));
+    placeMarker(ship);
+    supportShips.push(ship);
+    return ship;
+  }
+
+  /** A saboteur is lost with the base it reaches. */
+  function removeSupportShip(ship: SupportShip) {
+    const index = supportShips.indexOf(ship);
+    if (index === -1) return;
+    supportShips.splice(index, 1);
+    selectedSupports.delete(ship);
+    removeMarker(ship);
   }
 
   // ---- Damage ----
@@ -243,10 +268,15 @@ export function createFleet(context: FleetContext) {
         else completeCargoDropoff(ship);
       }
     }
-    for (const [ships, speed] of [[combatShips, COMBAT_SPEED], [radarShips, RADAR_SPEED]] as const) {
+    const crews: Array<[Array<CombatShip | RadarShip | SupportShip>, (ship: never) => number]> = [
+      [combatShips, (ship: CombatShip) => (ship.frigate ? FRIGATE_SPEED : COMBAT_SPEED)],
+      [radarShips, () => RADAR_SPEED],
+      [supportShips, (ship: SupportShip) => (ship.role === "repair" ? REPAIR_SPEED : ship.role === "drill" ? DRILL_SPEED : SABOTEUR_SPEED)],
+    ];
+    for (const [ships, speedOf] of crews) {
       for (const ship of ships) {
         if (!ship.target) continue;
-        if (advance(ship.mapPosition, ship.target, speed, dt)) ship.target = ship.queue.shift() ?? null;
+        if (advance(ship.mapPosition, ship.target, (speedOf as (ship: unknown) => number)(ship), dt)) ship.target = ship.queue.shift() ?? null;
         placeMarker(ship);
       }
     }
@@ -257,24 +287,31 @@ export function createFleet(context: FleetContext) {
     cargoShips,
     combatShips,
     radarShips,
+    supportShips,
     selection,
     selectedCombats,
     selectedRadars,
+    selectedSupports,
     spawnColonistShip,
     spawnCargoShip,
     spawnCombatShip,
     spawnRadarShip,
+    spawnSupportShip,
+    removeSupportShip,
     setColonistSelected,
     clearColonist,
     clearCombats: () => clearGroup(selectedCombats),
     clearRadars: () => clearGroup(selectedRadars),
+    clearSupports: () => clearGroup(selectedSupports),
     selectAllCombats: () => selectAll(selectedCombats, combatShips),
     selectAllRadars: () => selectAll(selectedRadars, radarShips),
+    selectAllSupports: () => selectAll(selectedSupports, supportShips),
     orderColonistTo(ship: ColonistShip, destination: Vector3) {
       ship.target = destination.clone();
     },
     orderCombatTo: (destination: Vector3, append = false) => orderGroup(selectedCombats, destination, append),
     orderRadarTo: (destination: Vector3, append = false) => orderGroup(selectedRadars, destination, append),
+    orderSupportTo: (destination: Vector3, append = false) => orderGroup(selectedSupports, destination, append),
     isColonistShipAt: (pos: Vector3) => colonistShips.some((s) => Vector3.Distance(s.mapPosition, pos) <= COLONIZE_RANGE),
     applyDamageToFleet,
     dispatchCargoShip,

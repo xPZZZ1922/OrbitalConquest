@@ -1,3 +1,4 @@
+import { isSupportRole } from "./fleetRules.ts";
 import { ERA_NAMES, SHIP_DEFS, SPECIALIZATION_INFO } from "./config.ts";
 import { DIFFICULTIES, RULERS } from "./profile.ts";
 import type { SaveData } from "./types";
@@ -72,7 +73,8 @@ const checkSave = shape({
       phase: (value) => value === "toPickup" || value === "toDropoff",
     })),
   }))),
-  combatShips: optional(list(shape({ ...shipPosition, hp: optional(isNumber), queue: optional(list(shape(position))) }))),
+  combatShips: optional(list(shape({ ...shipPosition, hp: optional(isNumber), frigate: optional(isBoolean), queue: optional(list(shape(position))) }))),
+  supportShips: optional(list(shape({ ...shipPosition, role: isSupportRole, queue: optional(list(shape(position))) }))),
   radarShips: optional(list(shape({ ...shipPosition, queue: optional(list(shape(position))) }))),
   raiders: optional(list(shape({ ...position, power: isNumber, warned: isBoolean, target: isString }))),
   aiBases: optional(list(shape({

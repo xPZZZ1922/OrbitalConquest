@@ -130,6 +130,7 @@ import { biomeAt, type BiomeId } from "./biomes";
 import { createProbe } from "./probe";
 import { intelRemaining, intercept, stealthCosts } from "./intelligence";
 import { createFleet } from "./fleet";
+import { DRILL_YIELD, drilledDeposits, isSupportRole, maxHpOf, repairFleet } from "./fleetRules";
 import { createMinimap } from "./minimap";
 import { cachedPlanetSvg, capitalSurfaceSvg, DEFENCE_RANKS, FRAME_SIZE, frameLook, frameSvg } from "./planetFrame";
 import { damageBuildings, integrityRepairCost, repairCost, totalRepairCost } from "./repairs";
@@ -276,19 +277,28 @@ export function createStrategicScene(engine: Engine, onLaunchMission: (context: 
         break;
       case "c":
         fleet.clearRadars();
+        fleet.clearSupports();
         fleet.clearColonist();
         fleet.selectAllCombats();
         break;
       case "r":
         fleet.clearCombats();
+        fleet.clearSupports();
         fleet.clearColonist();
         fleet.selectAllRadars();
+        break;
+      case "v":
+        fleet.clearCombats();
+        fleet.clearRadars();
+        fleet.clearColonist();
+        fleet.selectAllSupports();
         break;
       case "escape":
         sidePanels.forEach((p) => (p.isVisible = false));
         developPanel.isVisible = false;
         fleet.clearCombats();
         fleet.clearRadars();
+        fleet.clearSupports();
         fleet.clearColonist();
         break;
       default:
@@ -405,9 +415,10 @@ export function createStrategicScene(engine: Engine, onLaunchMission: (context: 
     townCenterIcon.topInPixels = p.top;
   }
   townCenterIcon.onPointerClickObservable.add(() => {
-    if (isShiftDown && (selectedCombats.size > 0 || selectedRadars.size > 0)) {
+    if (isShiftDown && (selectedCombats.size > 0 || selectedRadars.size > 0 || selectedSupports.size > 0)) {
       if (selectedCombats.size > 0) fleet.orderCombatTo(townCenterPos);
       if (selectedRadars.size > 0) fleet.orderRadarTo(townCenterPos);
+      if (selectedSupports.size > 0) fleet.orderSupportTo(townCenterPos);
       return;
     }
     toggleDevelopmentPanel(homeTarget);
@@ -626,9 +637,10 @@ export function createStrategicScene(engine: Engine, onLaunchMission: (context: 
         if (base && base.alive) {
           // An enemy-held planet: only an attack order makes sense here, not colonization.
           if (selectedCombats.size > 0) fleet.orderCombatTo(body.pos, isShiftDown);
+          if (selectedSupports.size > 0) fleet.orderSupportTo(body.pos, isShiftDown);
           return;
         }
-        const hasFleetSelection = selection.colonist !== null || selectedCombats.size > 0 || selectedRadars.size > 0;
+        const hasFleetSelection = selection.colonist !== null || selectedCombats.size > 0 || selectedRadars.size > 0 || selectedSupports.size > 0;
         if (planetState.colonized && !(isShiftDown && hasFleetSelection)) {
           toggleDevelopmentPanel(planetState.developTarget);
         } else if (selection.colonist) {
@@ -637,6 +649,8 @@ export function createStrategicScene(engine: Engine, onLaunchMission: (context: 
           fleet.orderCombatTo(body.pos, isShiftDown);
         } else if (selectedRadars.size > 0) {
           fleet.orderRadarTo(body.pos, isShiftDown);
+        } else if (selectedSupports.size > 0) {
+          fleet.orderSupportTo(body.pos, isShiftDown);
         }
       });
       mapRoot.addControl(icon);
@@ -739,7 +753,15 @@ export function createStrategicScene(engine: Engine, onLaunchMission: (context: 
       if (developPanel.isVisible) refreshDevelopPanel();
     },
   });
-  const { combatShips, radarShips, selection, selectedCombats, selectedRadars } = fleet;
+  const { combatShips, radarShips, supportShips, selection, selectedCombats, selectedRadars, selectedSupports } = fleet;
+  // Development only: ?ships=frigate,repair,drill,saboteur,combat starts with those ships at the home planet.
+  if (import.meta.env.DEV) {
+    for (const name of (new URLSearchParams(location.search).get("ships") ?? "").split(",")) {
+      if (name === "frigate") fleet.spawnCombatShip(townCenterPos, true);
+      else if (name === "combat") fleet.spawnCombatShip(townCenterPos);
+      else if (isSupportRole(name)) fleet.spawnSupportShip(name, townCenterPos);
+    }
+  }
   const battleFx = createBattleFx(mapRoot);
   const probe = createProbe(mapRoot, zoomIndependentControls, () => applyZoomCounterScale(mapRoot.scaleX));
   const enemy = createEnemy({
@@ -1138,6 +1160,8 @@ export function createStrategicScene(engine: Engine, onLaunchMission: (context: 
     if (order.kind === "transport") fleet.spawnColonistShip(origin);
     else if (order.kind === "cargo") fleet.spawnCargoShip(origin);
     else if (order.kind === "combat") fleet.spawnCombatShip(origin);
+    else if (order.kind === "frigate") fleet.spawnCombatShip(origin, true);
+    else if (isSupportRole(order.kind)) fleet.spawnSupportShip(order.kind, origin);
     else fleet.spawnRadarShip(origin);
     if (currentDevelopTarget === target) refreshDevelopPanel();
     notify(`${SHIP_DEFS.find((def) => def.kind === order.kind)?.label} construit à ${target.getName()}.`);
@@ -1513,7 +1537,14 @@ export function createStrategicScene(engine: Engine, onLaunchMission: (context: 
     }
     // Combat ships slowly patch themselves up between engagements.
     for (const ship of combatShips) {
-      if (ship.hp < COMBAT_SHIP_MAX_HP) ship.hp = Math.min(COMBAT_SHIP_MAX_HP, ship.hp + COMBAT_SHIP_HP_REGEN_PER_TICK);
+      const full = maxHpOf(ship, COMBAT_SHIP_MAX_HP);
+      if (ship.hp < full) ship.hp = Math.min(full, ship.hp + COMBAT_SHIP_HP_REGEN_PER_TICK);
+    }
+    // Repair ships mend the wounded around them; drill ships bring home what the deposit beside them holds.
+    const supportAt = (role: string) => supportShips.filter((s) => s.role === role).map((s) => s.mapPosition);
+    repairFleet(combatShips, supportAt("repair"), COMBAT_SHIP_MAX_HP);
+    for (const deposit of drilledDeposits(supportAt("drill"), solarSystem, discovered)) {
+      depositTo(homeTarget.storage, deposit.yieldType, DRILL_YIELD, homeTarget.capacity);
     }
     refreshHud();
     if (developPanel.isVisible) refreshDevelopPanel();
