@@ -5,7 +5,8 @@ import { Mesh } from "@babylonjs/core/Meshes/mesh.js";
 import { VertexData } from "@babylonjs/core/Meshes/mesh.vertexData.js";
 import type { TransformNode } from "@babylonjs/core/Meshes/transformNode.js";
 
-type Role = "bomber" | "interceptor" | "cargo" | "mothership";
+export type HullRole = "bomber" | "interceptor" | "cargo" | "mothership" | "sniper" | "drone" | "corvette" | "jammer" | "minelayer" | "dreadnought";
+type Role = HullRole;
 type Section = [z: number, x: number, y: number, halfWidth: number, halfHeight: number];
 type Point = [number, number, number];
 
@@ -74,7 +75,10 @@ export function buildHull(ship: TransformNode, role: Role, tint: Color3, light: 
   const trim = Color3.Lerp(tint, ivory, 0.36);
   const amber = new Color3(1, 0.52, 0.06);
   const cyan = new Color3(0.16, 0.88, 1);
-  const signal = role === "cargo" ? cyan : role === "interceptor" ? new Color3(1, 0.24, 0.96) : amber;
+  const red = new Color3(1, 0.13, 0.1);
+  const violet = new Color3(0.72, 0.3, 1);
+  const signal = role === "cargo" ? cyan : role === "interceptor" ? new Color3(1, 0.24, 0.96)
+    : role === "sniper" || role === "drone" ? red : role === "jammer" ? violet : amber;
   const bevel = light ? 0 : 0.3;
   const sides = [-1, 1];
   for (const s of sides) {
@@ -137,6 +141,88 @@ export function buildHull(ship: TransformNode, role: Role, tint: Color3, light: 
       }
       hull.block(ivory, s*0.49, 0.37, -1.33, 0.55, 0.54, 0.43, bevel);
       lights.block(amber, s*0.49, 0.41, -1.56, 0.31, 0.11, 0.05);
+    }
+  } else if (role === "sniper") {
+    // Long needle with a rail gun slung under the nose, a swept V tail and a red targeting eye.
+    hull.loft(tint, [[-1.5,0,0,0.3,0.2],[-0.3,0,0,0.4,0.27],[1.2,0,0,0.2,0.16],[2.1,0,0,0.03,0.03]]);
+    hull.loft(steel, [[0.1,0,-0.3,0.13,0.1],[1.1,0,-0.31,0.09,0.08],[2.1,0,-0.3,0.045,0.045]], bevel);
+    lights.block(signal, 0, 0.17, 1.15, 0.13, 0.09, 0.2);
+    lights.block(signal, 0, -0.3, 1.9, 0.07, 0.07, 0.04);
+    for (const s of sides) {
+      hull.loft(tint, [[-2.1,s*0.62,0.72,0.045,0.05],[-1.3,s*0.5,0.34,0.07,0.34],[-0.5,s*0.4,0.08,0.09,0.08]], 0);
+      hull.loft(trim, [[-1.1,s*0.4,0,0.2,0.06],[-0.35,s*0.85,0,0.34,0.07],[0.25,s*1.02,0,0.06,0.05]], bevel);
+      if (!light) {
+        hull.block(dark, s*0.3, 0.2, 0.15, 0.06, 0.16, 0.55);
+        lights.block(signal, s*1.02, 0, 0.3, 0.05, 0.05, 0.05);
+      }
+    }
+  } else if (role === "drone") {
+    // A faceted core inside four blades, with one eye forward and a stinger either end.
+    hull.loft(tint, [[-0.95,0,0,0.5,0.5],[-0.1,0,0,0.95,0.95],[0.9,0,0,0.55,0.55]]);
+    hull.loft(steel, [[-2.1,0,0,0.045,0.045],[-1.4,0,0,0.12,0.12],[-0.8,0,0,0.3,0.3]], 0);
+    hull.loft(dark, [[0.8,0,0,0.25,0.25],[1.4,0,0,0.1,0.1],[2.1,0,0,0.03,0.03]], 0);
+    lights.block(signal, 0, 0, 0.98, 0.34, 0.34, 0.06);
+    for (const s of sides) {
+      hull.block(trim, s*1.4, 0, 0, 0.95, 0.06, 0.62, bevel);
+      hull.block(tint, 0, s*1.08, 0, 0.06, 0.95, 0.62, bevel);
+      lights.block(signal, s*1.82, 0, 0, 0.06, 0.09, 0.2);
+    }
+  } else if (role === "corvette") {
+    // Broad armoured hull, short swept sponsons and two dorsal gun turrets with long barrels.
+    hull.loft(tint, [[-1.5,0,0,0.88,0.38],[-0.3,0,0.02,1.14,0.52],[1.2,0,0,0.78,0.42],[2.1,0,-0.05,0.24,0.2]]);
+    lights.block(signal, 0, 0.1, 1.6, 0.34, 0.07, 0.04);
+    hull.loft(steel, [[-2.1,0,0,0.3,0.2],[-1.7,0,0,0.55,0.3],[-1.4,0,0,0.75,0.34]], bevel);
+    for (const s of sides) {
+      hull.loft(steel, [[-1.25,s*1.2,-0.05,0.2,0.1],[-0.3,s*1.75,-0.05,0.5,0.14],[0.45,s*1.62,-0.05,0.13,0.08]], bevel);
+      hull.block(dark, s*0.92, 0.1, 0.55, 0.2, 0.18, 0.95, bevel);
+      lights.block(signal, s*1.14, 0.05, -0.3, 0.035, 0.12, 0.6);
+    }
+    for (const z of [-0.45, 0.7]) {
+      hull.block(steel, 0, 0.58, z, 0.62, 0.3, 0.62, bevel);
+      hull.block(dark, 0, 0.62, z + 0.62, 0.11, 0.11, 0.9);
+      if (!light) hull.block(trim, 0, 0.8, z, 0.34, 0.12, 0.34, bevel);
+    }
+  } else if (role === "jammer") {
+    // Flat disc with a sensor mast, a violet dish and a forward emitter spike.
+    hull.loft(tint, [[-1.25,0,0,0.78,0.1],[-0.6,0,0,1.42,0.2],[0.6,0,0,1.42,0.2],[1.25,0,0,0.78,0.1]]);
+    hull.loft(steel, [[-2.1,0,0,0.05,0.05],[-1.5,0,0,0.28,0.14],[-1.2,0,0,0.48,0.18]], bevel);
+    hull.loft(dark, [[1.15,0,0,0.3,0.16],[1.7,0,0,0.13,0.1],[2.1,0,0,0.03,0.03]], 0);
+    hull.block(steel, 0, 0.62, 0, 0.09, 1.0, 0.09);
+    hull.block(trim, 0, 1.18, 0, 0.9, 0.06, 0.9, bevel);
+    lights.block(signal, 0, 1.23, 0, 0.5, 0.03, 0.5, bevel);
+    lights.block(signal, 0, 0.22, 0, 2.2, 0.02, 0.04);
+    lights.block(signal, 0, 0.22, 0, 0.04, 0.02, 2.0);
+    for (const s of sides) if (!light) hull.block(dark, s*0.95, 0.24, 0.35, 0.3, 0.07, 0.3, bevel);
+  } else if (role === "minelayer") {
+    // Stout hull ringed with spikes, a belly rack of mines and a long bow spike.
+    hull.loft(tint, [[-1.7,0,0,0.6,0.55],[-0.8,0,0,0.88,0.82],[0.6,0,0,0.88,0.82],[1.4,0,0,0.5,0.5]]);
+    hull.loft(dark, [[1.3,0,0,0.3,0.3],[1.8,0,0,0.12,0.12],[2.1,0,0,0.02,0.02]], 0);
+    hull.loft(steel, [[-2.1,0,0,0.04,0.04],[-1.8,0,0,0.3,0.3]], 0);
+    lights.block(signal, 0, 0.2, 1.46, 0.4, 0.12, 0.05);
+    for (const z of [-0.4, 0.4]) for (const s of sides) {
+      hull.block(trim, s*0.95, 0.5, z, 0.1, 0.55, 0.1);
+      hull.block(trim, s*0.5, 0.95, z, 0.1, 0.55, 0.1);
+    }
+    for (const s of sides) {
+      hull.block(dark, s*0.5, -0.86, 0, 0.5, 0.26, 1.6, bevel);
+      if (!light) for (const z of [-0.55, 0, 0.55]) lights.block(signal, s*0.5, -1.03, z, 0.3, 0.12, 0.3, bevel);
+    }
+  } else if (role === "dreadnought") {
+    // Hammerhead bow, tall command spine, four reactors and paired turret towers.
+    hull.loft(tint, [[-2.1,0,0,0.5,0.32],[-1.2,0,0,0.95,0.52],[0.9,0,0,0.74,0.46],[1.55,0,0,0.5,0.36]]);
+    hull.block(steel, 0, 0, 1.82, 4.4, 0.62, 0.56, bevel);
+    hull.block(dark, 0, 0, 2.06, 4.0, 0.26, 0.08, bevel);
+    lights.block(signal, 0, 0, 2.09, 3.5, 0.08, 0.02);
+    hull.block(trim, 0, 0.6, -0.4, 0.62, 0.7, 1.2, bevel);
+    hull.block(steel, 0, 1.1, -0.5, 0.4, 0.3, 0.52, bevel);
+    lights.block(signal, 0, 1.12, -0.2, 0.3, 0.07, 0.03);
+    for (const s of sides) {
+      hull.loft(steel, [[-2.1,s*1.4,0,0.28,0.28],[-1.5,s*1.4,0,0.34,0.34],[-0.2,s*1.4,0,0.26,0.26]], 0.5);
+      hull.block(trim, s*1.12, 0, -0.75, 0.7, 0.34, 1.3, bevel);
+      hull.block(steel, s*0.95, 0.52, 0.5, 0.5, 0.3, 0.55, bevel);
+      hull.block(dark, s*0.95, 0.56, 1.25, 0.1, 0.1, 0.95);
+      lights.block(signal, s*1.4, 0, -2.09, 0.28, 0.28, 0.02);
+      if (!light) hull.block(steel, s*1.55, 0.3, 0.9, 0.3, 0.22, 0.7, bevel);
     }
   } else {
     // Split dreadnought bow framing a luminous launch trench, stepped bridge and side batteries.

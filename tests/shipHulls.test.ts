@@ -6,12 +6,14 @@ import { TransformNode } from "@babylonjs/core/Meshes/transformNode.js";
 import { Scene } from "@babylonjs/core/scene.js";
 import { buildHull } from "../src/mission/shipHulls.ts";
 
-test("four distinct hulls retain the same length, nozzle anchors and two draw batches in both quality modes", () => {
+const ROLES = ["bomber", "interceptor", "cargo", "mothership", "sniper", "drone", "corvette", "jammer", "minelayer", "dreadnought"] as const;
+
+test("ten distinct hulls retain the same length, nozzle anchors and two draw batches in both quality modes", () => {
   const engine = new NullEngine();
   try {
     const scene = new Scene(engine);
     const widths = new Set<number>();
-    for (const role of ["bomber", "interceptor", "cargo", "mothership"] as const) {
+    for (const role of ROLES) {
       let detailed = 0;
       for (const light of [false, true]) {
         const ship = new TransformNode(role, scene);
@@ -52,7 +54,7 @@ test("four distinct hulls retain the same length, nozzle anchors and two draw ba
         assert.ok(parts.every(part => !scene.materials.some(m => m.name === part.name)));
       }
     }
-    assert.equal(widths.size, 4);
+    assert.equal(widths.size, ROLES.length);
   } finally {
     engine.dispose();
   }

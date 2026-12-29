@@ -401,13 +401,43 @@ export function shielded(facing: number, at: { x: number; z: number }, shooter: 
   return Math.abs(Math.atan2(Math.sin(turn), Math.cos(turn))) < (65 * Math.PI) / 180;
 }
 
-export type SpaceFoe = "fighter" | "bomber" | "interceptor";
+export type SpaceFoe = "fighter" | "bomber" | "interceptor" | "sniper" | "drone" | "corvette" | "jammer" | "minelayer" | "dreadnought";
 
 /** From the second wave on, one bomber and one interceptor replace two fighters. */
 export function spaceRoster(sizes: number[]): SpaceFoe[] {
   return sizes.flatMap((size, wave) =>
     Array.from({ length: size }, (_, i): SpaceFoe => (wave > 0 && i === 0 ? "bomber" : wave > 0 && i === 1 ? "interceptor" : "fighter"))
   );
+}
+
+const SPECIAL_PAIRS: SpaceFoe[][] = [
+  ["sniper", "jammer"],
+  ["corvette", "minelayer"],
+  ["sniper", "corvette"],
+  ["jammer", "minelayer"],
+];
+/** Swarm drones that come with every even wave, on top of its normal size. */
+export const SWARM_SIZE = 5;
+
+/**
+ * The foes of every wave. The first wave is fighters only; the next ones add the bomber and the interceptor,
+ * then in turn a sniper, a corvette, a jammer or a minelayer, a drone swarm every second wave,
+ * and a dreadnought leading the last wave of a long sortie.
+ */
+export function spaceWaves(sizes: number[]): SpaceFoe[][] {
+  const flat = spaceRoster(sizes);
+  let start = 0;
+  const waves = sizes.map((size) => flat.slice(start, (start += size)));
+  return waves.map((foes, wave) => {
+    if (wave === 0) return foes;
+    const list = foes.slice();
+    SPECIAL_PAIRS[(wave - 1) % SPECIAL_PAIRS.length].forEach((special, n) => {
+      if (list.length > 2 + n) list[2 + n] = special;
+    });
+    if (wave === waves.length - 1 && waves.length >= 3 && list.length > 0) list[0] = "dreadnought";
+    if (wave % 2 === 0) list.push(...Array.from({ length: SWARM_SIZE }, (): SpaceFoe => "drone"));
+    return list;
+  });
 }
 
 /** The time under which a mission earns its third star. */

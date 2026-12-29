@@ -80,3 +80,16 @@ test("a weapon stays locked until its level, and the shotgun only reaches ahead"
   assert.ok(!inSpread({ x: 0, z: 0 }, 0, { x: 0, z: -6 }));
   assert.ok(!inSpread({ x: 0, z: 0 }, 0, { x: 0, z: 20 }));
 });
+
+test("later waves bring the special foes, a swarm every second wave and a dreadnought at the end", async () => {
+  const { spaceWaves, SWARM_SIZE, waveSizes } = await import("../src/mission/missions.ts");
+  const waves = spaceWaves(waveSizes(10, 3));
+  assert.ok(waves[0].every((kind) => kind === "fighter"));
+  assert.ok(waves[1].includes("sniper") && waves[1].includes("bomber") && !waves[1].includes("drone"));
+  assert.equal(waves[2].filter((kind) => kind === "drone").length, SWARM_SIZE);
+  assert.equal(waves[2][0], "dreadnought");
+  assert.ok(waves[2].includes("corvette"));
+  // Short sorties keep a plain lineup and never get a dreadnought.
+  assert.ok(!spaceWaves([2, 2]).flat().includes("dreadnought"));
+  assert.deepEqual(spaceWaves([3]).flat(), ["fighter", "fighter", "fighter"]);
+});

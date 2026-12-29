@@ -1,0 +1,27 @@
+<!doctype html><meta charset="utf-8"><title>Hangar QA</title><style>body{margin:0;background:#02030a}canvas{display:block;width:100vw;height:100vh}</style><canvas id="c"></canvas>
+<script type="module">
+import {Engine} from '@babylonjs/core/Engines/engine'
+import {Scene} from '@babylonjs/core/scene'
+import {ArcRotateCamera} from '@babylonjs/core/Cameras/arcRotateCamera'
+import {HemisphericLight} from '@babylonjs/core/Lights/hemisphericLight'
+import {DirectionalLight} from '@babylonjs/core/Lights/directionalLight'
+import {Vector3} from '@babylonjs/core/Maths/math.vector'
+import {Color3,Color4} from '@babylonjs/core/Maths/math.color'
+import {TransformNode} from '@babylonjs/core/Meshes/transformNode'
+import {HDRCubeTexture} from '@babylonjs/core/Materials/Textures/hdrCubeTexture'
+import '@babylonjs/core/Materials/Textures/Loaders/envTextureLoader'
+import {buildHull} from './src/mission/shipHulls'
+const q=new URLSearchParams(location.search)
+const view=q.get('view')||'top'
+const engine=new Engine(document.getElementById('c'),true),scene=new Scene(engine)
+scene.environmentTexture=new HDRCubeTexture('assets/realistic/sky_night_2k.hdr',scene,256,false,true,false,true);scene.environmentIntensity=0.7
+scene.clearColor=new Color4(0.02,0.03,0.07,1)
+new HemisphericLight('h',new Vector3(0,1,0),scene).intensity=0.9
+const sun=new DirectionalLight('s',new Vector3(-0.5,-0.8,0.6),scene);sun.intensity=2.5
+const roles=['bomber','interceptor','cargo','mothership','sniper','drone','corvette','jammer','minelayer','dreadnought']
+const tints={bomber:[.7,.35,.02],interceptor:[.3,.05,.6],cargo:[.4,.65,.9],mothership:[.6,.1,.08],sniper:[.55,.08,.08],drone:[.6,.15,.1],corvette:[.6,.25,.05],jammer:[.35,.1,.6],minelayer:[.55,.4,.05],dreadnought:[.5,.1,.1]}
+roles.forEach((r,i)=>{const n=new TransformNode(r,scene);buildHull(n,r,new Color3(...tints[r]),false);n.position.set((i%5-2)*6.2,0,(i<5?1:-1)*3.6)})
+const cam=new ArcRotateCamera('c',view==='top'?-Math.PI/2:-Math.PI/2.6,view==='top'?0.45:1.25,view==='top'?24:26,new Vector3(0,0,0),scene)
+scene.activeCamera=cam
+let n=0;engine.runRenderLoop(()=>{scene.render();if(scene.isReady()&&++n===60){document.title='ready';engine.stopRenderLoop()}})
+</script>
