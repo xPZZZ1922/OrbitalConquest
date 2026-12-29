@@ -2,9 +2,17 @@ import type { AdvancedDynamicTexture } from "@babylonjs/gui/2D/advancedDynamicTe
 import { Control } from "@babylonjs/gui/2D/controls/control";
 import { Rectangle } from "@babylonjs/gui/2D/controls/rectangle";
 import { StackPanel } from "@babylonjs/gui/2D/controls/stackPanel";
+import { tr } from "../core/language";
 import { createIcon, label, place, THEME, type IconName } from "../core/hudTheme";
 
 const DURATION_MS = 5000;
+/** More than this many at once and the oldest goes. */
+const MAX_VISIBLE = 4;
+/** Bad news: raids, losses, sacked colonies, broken truces. */
+const BAD_NEWS = /raid|attaqu|pillée|perdu|détruit|rompu|trahi|sabotage de l'ennemi|brouillage/i;
+
+/** The text of a notification, minus a trailing repeat count. */
+export const withCount = (message: string, count: number) => (count > 1 ? `${tr(message)} (×${count})` : message);
 
 export interface Proclamation {
   quote: string;
@@ -24,15 +32,33 @@ export function createNotifications(ui: AdvancedDynamicTexture) {
   ui.addControl(stack);
 
   let counter = 0;
+  const live: Array<{ message: string; row: Rectangle; text?: ReturnType<typeof label>; count: number; timer: number }> = [];
+  const dismiss = (entry: (typeof live)[number]) => {
+    window.clearTimeout(entry.timer);
+    entry.row.dispose();
+    const at = live.indexOf(entry);
+    if (at !== -1) live.splice(at, 1);
+  };
   return (message: string, proclamation?: Proclamation) => {
+    // The same plain message again: bump its counter and its timer instead of stacking a copy.
+    const twin = !proclamation && live.find((entry) => entry.message === message && entry.text);
+    if (twin && twin.text) {
+      twin.count++;
+      twin.text.text = withCount(message, twin.count);
+      window.clearTimeout(twin.timer);
+      twin.timer = window.setTimeout(() => dismiss(twin), DURATION_MS);
+      return;
+    }
+    while (live.length >= MAX_VISIBLE) dismiss(live[0]);
     const row = new Rectangle(`notify-${counter++}`);
     row.widthInPixels = proclamation ? 400 : 340;
     row.heightInPixels = proclamation ? 62 : 36;
     row.cornerRadius = proclamation ? 12 : 6;
     row.thickness = 1;
-    row.color = proclamation ? (proclamation.grave ? THEME.danger : THEME.warning) : THEME.border;
+    row.color = proclamation ? (proclamation.grave ? THEME.danger : THEME.warning) : BAD_NEWS.test(message) ? THEME.danger : THEME.border;
     row.background = THEME.panel;
     row.isHitTestVisible = false;
+    let plain: ReturnType<typeof label> | undefined;
     if (proclamation) {
       const emblem = createIcon(proclamation.emblem, row.color, 28);
       emblem.horizontalAlignment = Control.HORIZONTAL_ALIGNMENT_LEFT;
@@ -52,8 +78,11 @@ export function createNotifications(ui: AdvancedDynamicTexture) {
       text.text = message;
       text.textWrapping = true;
       row.addControl(text);
+      plain = text;
     }
     stack.addControl(row);
-    window.setTimeout(() => row.dispose(), DURATION_MS);
+    const entry = { message, row, text: plain, count: 1, timer: 0 };
+    entry.timer = window.setTimeout(() => dismiss(entry), DURATION_MS);
+    live.push(entry);
   };
 }

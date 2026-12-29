@@ -355,6 +355,25 @@ export function createSpaceMissionScene(
     dodgeCard.rect.topInPixels = 56;
     alertCard.rect.topInPixels = 100;
   }
+  // The dodge's recharge, as a thin bar along the bottom of its card.
+  const dodgeBar = new Rectangle("spaceDodgeBar");
+  dodgeBar.heightInPixels = 4;
+  dodgeBar.thickness = 0;
+  dodgeBar.background = THEME.gain;
+  dodgeBar.horizontalAlignment = Control.HORIZONTAL_ALIGNMENT_LEFT;
+  dodgeBar.verticalAlignment = Control.VERTICAL_ALIGNMENT_BOTTOM;
+  dodgeBar.leftInPixels = 6;
+  dodgeBar.topInPixels = -3;
+  dodgeBar.isHitTestVisible = false;
+  dodgeCard.rect.addControl(dodgeBar);
+  // A red wash over the whole screen when the hull is hit, fading out.
+  const hitFlash = new Rectangle("spaceHitFlash");
+  hitFlash.thickness = 0;
+  hitFlash.background = "#ff2a2a";
+  hitFlash.alpha = 0;
+  hitFlash.isHitTestVisible = false;
+  hitFlash.zIndex = -1;
+  ui.addControl(hitFlash);
   let alertTimeout: number | undefined;
   function showAlert(message: string) {
     alertCard.text.text = `Sur la carte : ${message}`;
@@ -652,6 +671,7 @@ export function createSpaceMissionScene(
     health -= amount * (context.damageFactor ?? 1);
     damageTaken += amount * (context.damageFactor ?? 1);
     shieldMs = SHIELD_MS;
+    hitFlash.alpha = Math.min(0.45, 0.15 + amount / (maxHealth * 0.6));
     playSfx("hurt");
     if (health < maxHealth / 2) playerSmoke ??= explosions.smoke(player.node.position);
   }
@@ -1069,6 +1089,10 @@ export function createSpaceMissionScene(
     status.text.color = health < maxHealth * 0.3 ? THEME.danger : THEME.text;
     dodgeCard.text.text = dodgeCooldownMs > 0 ? "Tonneau en recharge…" : touch ? "Tonneau prêt" : "Tonneau prêt (Espace)";
     dodgeCard.text.color = dodgeCooldownMs <= 0 ? THEME.gain : THEME.muted;
+    const recharged = dodgeCooldownMs <= 0 ? 1 : 1 - dodgeCooldownMs / (DODGE_COOLDOWN_MS * commander.dashCooldownFactor);
+    dodgeBar.widthInPixels = Math.max(0, (dodgeCard.rect.widthInPixels - 12) * recharged);
+    dodgeBar.background = dodgeCooldownMs <= 0 ? THEME.gain : THEME.muted;
+    hitFlash.alpha = Math.max(0, hitFlash.alpha - dtMs / 600);
 
     const outcome = health <= 0 ? false : goal.outcome(alive.length + totalFoes - sizes.slice(0, wave + 1).reduce((sum, n) => sum + n, 0));
     if (outcome !== null) finish(outcome);
