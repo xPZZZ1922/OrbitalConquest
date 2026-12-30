@@ -53,10 +53,12 @@ export function createNotifications(ui: AdvancedDynamicTexture) {
     const row = new Rectangle(`notify-${counter++}`);
     row.widthInPixels = proclamation ? 400 : 340;
     row.heightInPixels = proclamation ? 62 : 36;
-    row.cornerRadius = proclamation ? 12 : 6;
+    row.cornerRadius = proclamation ? 20 : 18;
     row.thickness = 1;
-    row.color = proclamation ? (proclamation.grave ? THEME.danger : THEME.warning) : BAD_NEWS.test(message) ? THEME.danger : THEME.border;
-    row.background = THEME.panel;
+    row.color = proclamation ? (proclamation.grave ? THEME.danger : THEME.warning) : BAD_NEWS.test(message) ? THEME.danger : "#74e4cc";
+    row.background = row.color === THEME.danger ? "#42151cf5" : "#08252df5";
+    row.shadowColor = row.color + "55";
+    row.shadowBlur = 8;
     row.isHitTestVisible = false;
     let plain: ReturnType<typeof label> | undefined;
     if (proclamation) {

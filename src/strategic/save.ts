@@ -1,7 +1,9 @@
+import { validExploration } from "./exploration.ts";
 import { isSupportRole } from "./fleetRules.ts";
 import { ERA_NAMES, SHIP_DEFS, SPECIALIZATION_INFO } from "./config.ts";
 import { DIFFICULTIES, RULERS } from "./profile.ts";
 import type { SaveData } from "./types";
+import { CIVILIZATIONS, PROJECTS } from "./empire.ts";
 
 export const SAVE_KEY = "orbitalConquest.save.v1";
 
@@ -11,7 +13,7 @@ const isRecord = (value: unknown): value is Record<string, unknown> =>
   typeof value === "object" && value !== null && !Array.isArray(value);
 const isString = (value: unknown) => typeof value === "string";
 const isBoolean = (value: unknown) => typeof value === "boolean";
-const isNumber = (value: unknown) => typeof value === "number" && Number.isFinite(value);
+const isNumber = (value: unknown): value is number => typeof value === "number" && Number.isFinite(value);
 const isIndex = (value: unknown): value is number => typeof value === "number" && Number.isInteger(value) && value >= 0;
 const optional = (check: Check): Check => (value) => value === undefined || check(value);
 const list = (check: Check) => (value: unknown): value is unknown[] => Array.isArray(value) && value.every(check);
@@ -21,6 +23,34 @@ const shape = (fields: Record<string, Check>) => (value: unknown): value is Reco
 const resourceKeys = ["minerals", "energy", "alloys", "tools"];
 const position = { x: isNumber, z: isNumber };
 const shipPosition = { ...position, tx: optional(isNumber), tz: optional(isNumber) };
+const nonNegative = (value: unknown) => isNumber(value) && value >= 0;
+const checkEmpire = shape({
+  projects: list((value) => {
+    if (!isRecord(value) || !isString(value.kind) || !Object.hasOwn(PROJECTS, value.kind)) return false;
+    const spec = PROJECTS[value.kind as keyof typeof PROJECTS];
+    return isString(value.colony) && isIndex(value.complete) && value.complete <= spec.stages
+      && isNumber(value.remaining) && value.remaining >= 0 && value.remaining <= spec.seconds
+      && (value.complete < spec.stages || value.remaining === 0);
+  }),
+  aliens: (value) => Array.isArray(value) && value.length === Object.keys(CIVILIZATIONS).length
+    && value.every(shape({
+      id: (id) => isString(id) && Object.hasOwn(CIVILIZATIONS, id),
+      claims: list(isIndex),
+      tech: (tech) => isIndex(tech) && tech >= 1 && tech <= 6,
+      age: nonNegative,
+      pact: isBoolean,
+    })) && new Set(value.map((alien) => alien.id)).size === value.length,
+  convoys: list(shape({
+    route: isString,
+    from: shape(position),
+    to: isString,
+    resource: (value) => isString(value) && resourceKeys.includes(value),
+    amount: nonNegative,
+    travel: nonNegative,
+    duration: (value) => isNumber(value) && value > 0,
+  })),
+  elapsed: (value) => isNumber(value) && value >= 0 && value < 2,
+});
 const development = {
   buildings: list(shape({ id: isString, level: optional(isNumber), damaged: optional(isBoolean) })),
   storage: shape({ minerals: isNumber, energy: isNumber, alloys: isNumber, tools: isNumber }),
@@ -39,9 +69,14 @@ const checkOrder = (value: unknown) => {
 
 const checkSave = shape({
   version: (value) => value === 1,
+  empire: optional(checkEmpire),
   currentEraIndex: (value) => isIndex(value) && value < ERA_NAMES.length,
   alloysDiscovered: isBoolean,
   discovered: list(isBoolean),
+  exploration: optional(validExploration),
+  pins: optional(value => list(shape(position))(value) && value.length <= 12),
+  debris: optional(list(shape({ x: isNumber, y: isNumber }))),
+  surveyedSites: optional(list(v => typeof v === "number" && Number.isSafeInteger(v))),
   solarSystem: list(shape({
     ...position,
     mineable: isBoolean,

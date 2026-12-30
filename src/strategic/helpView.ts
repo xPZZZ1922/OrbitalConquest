@@ -8,12 +8,14 @@ const SECTIONS: Array<[string, string]> = [
   ["Coloniser", "À l'âge spatial, envoyez un transporteur près d'une planète et colonisez-la."],
   ["Se défendre", "Batteries, boucliers et chasseurs arrêtent les raids. Après une attaque, réparez depuis la base. La partie est perdue si l'intégrité tombe à zéro."],
   ["Gagner", "Détruisez les bases ennemies, avec des chasseurs ou par deux assauts au sol."],
+  ["Exploration", "Sélectionnez un vaisseau et cliquez dans le vide pour explorer. Portée : 4, éclaireur : 7, radar : 11."],
   ["Commandes de la carte", "Glisser : déplacer · molette : zoomer · P : pause · Échap : fermer."],
+  ["Flotte", "Maj + glisser : sélectionner. Ctrl + chiffre : enregistrer un groupe. Clic droit sur le radar : envoyer la sélection."],
   ["Commandes en mission", "ZQSD / WASD : se déplacer · clic : tirer · E : changer d'arme · Espace : esquiver."],
 ];
 
 export function createHelpPanel(ui: AdvancedDynamicTexture) {
-  const { panel, body } = createSidePanel(ui, "helpPanel", "Aide", 520);
+  const { panel, body } = createSidePanel(ui, "helpPanel", "Aide", 655);
   body.spacing = 4;
   SECTIONS.forEach(([title, text], i) => {
     for (const [name, content, color, size, height] of [

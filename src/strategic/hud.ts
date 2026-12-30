@@ -6,6 +6,13 @@ import { StackPanel } from "@babylonjs/gui/2D/controls/stackPanel";
 import { TextBlock } from "@babylonjs/gui/2D/controls/textBlock";
 import { createCard, createIcon, THEME, type IconName } from "../core/hudTheme";
 
+export function glass(panel: Rectangle) {
+  panel.background = "#071e26e8";
+  panel.color = "#67cfc3";
+  panel.shadowColor = "#34ffcf55";
+  panel.shadowBlur = 10;
+}
+
 export type StatId = "minerals" | "energy" | "tools" | "alloys" | "population" | "planet" | "shield";
 
 const STATS: Array<{ id: StatId; color: string }> = [
@@ -30,16 +37,9 @@ function line(name: string, size: number, color: string, height: number): TextBl
 
 /** Centred resource pill: each stat shows its value, with a small detail line under it. */
 export function createTopBar(ui: AdvancedDynamicTexture) {
-  // A full-width band, so planets scrolling under the bar don't peek out around it.
-  const band = new Rectangle("topBand");
-  band.heightInPixels = 62;
-  band.thickness = 0;
-  band.background = "#070b16";
-  band.isPointerBlocker = true;
-  band.verticalAlignment = Control.VERTICAL_ALIGNMENT_TOP;
-  ui.addControl(band);
-
   const bar = createCard("topBar", STATS.length * STAT_WIDTH + 24, 48, 24);
+  glass(bar);
+  bar.isPointerBlocker = true;
   bar.verticalAlignment = Control.VERTICAL_ALIGNMENT_TOP;
   bar.topInPixels = 10;
   ui.addControl(bar);
@@ -61,6 +61,7 @@ export function createTopBar(ui: AdvancedDynamicTexture) {
     column.widthInPixels = STAT_WIDTH - 28;
     const value = line(`stat-${id}-value`, 14, THEME.text, 19);
     const detail = line(`stat-${id}-detail`, 11, THEME.muted, 15);
+    value.fontWeight = "600";
     column.addControl(value);
     column.addControl(detail);
     cell.addControl(column);
@@ -90,7 +91,7 @@ function iconButton(name: string, width: number, height: number, onClick: () => 
   const button = new Button(name);
   button.widthInPixels = width;
   button.heightInPixels = height;
-  button.cornerRadius = 8;
+  button.cornerRadius = 24;
   button.thickness = 1;
   button.color = "transparent";
   button.background = "transparent";
@@ -101,7 +102,8 @@ function iconButton(name: string, width: number, height: number, onClick: () => 
 /** Bottom-centred row of icon buttons. */
 export function createDock(ui: AdvancedDynamicTexture, items: DockItem[]) {
   const itemWidth = 70;
-  const dock = createCard("dock", items.length * (itemWidth + 4) + 14, 62, 14);
+  const dock = createCard("dock", items.length * (itemWidth + 4) + 14, 62, 30);
+  glass(dock);
   dock.verticalAlignment = Control.VERTICAL_ALIGNMENT_BOTTOM;
   dock.topInPixels = -12;
   ui.addControl(dock);
@@ -116,10 +118,10 @@ export function createDock(ui: AdvancedDynamicTexture, items: DockItem[]) {
     const column = new StackPanel(`dock-${item.icon}-column`);
     column.isHitTestVisible = false;
     column.spacing = 3;
-    column.addControl(createIcon(item.icon, "#cfe0ff", 22));
+    column.addControl(createIcon(item.icon, "#acffeb", 22));
     const label = new TextBlock(`dock-${item.icon}-label`, item.label);
     label.fontSize = 11;
-    label.color = "#9fb4d4";
+    label.color = "#c0ede8";
     label.heightInPixels = 15;
     column.addControl(label);
     button.addControl(column);
@@ -130,10 +132,10 @@ export function createDock(ui: AdvancedDynamicTexture, items: DockItem[]) {
   return {
     refresh() {
       for (const { button, panel } of buttons) {
-        const background = panel.isVisible ? THEME.active : "transparent";
+        const background = panel.isVisible ? "#14504f" : "transparent";
         if (button.background === background) continue;
         button.background = background;
-        button.color = panel.isVisible ? THEME.activeBorder : "transparent";
+        button.color = panel.isVisible ? "#86ffe2" : "transparent";
       }
     },
   };
@@ -150,11 +152,55 @@ export function createZoomColumn(ui: AdvancedDynamicTexture, actions: Array<{ ic
   return actions.map((action) => {
     const button = iconButton(`zoom-${action.icon}`, 36, 36, action.onClick);
     button.cornerRadius = 18;
-    button.color = THEME.border;
-    button.background = THEME.panel;
-    const icon = createIcon(action.icon, "#cfe0ff", 18);
+    glass(button);
+
+    const icon = createIcon(action.icon, "#acffeb", 18);
     button.addControl(icon);
     column.addControl(button);
     return { button, icon };
   });
+}
+
+/** Screen-space actions stay the same size as the map zooms. */
+export function createPlanetArc<T>(ui: AdvancedDynamicTexture, actions: Array<{ icon: IconName; label: string; run: (target: T) => void }>) {
+  let current: T | undefined;
+  const buttons = actions.map(({ icon, label, run }) => {
+    const button = iconButton("arc-" + icon, 78, 50, () => {
+      if (current !== undefined) run(current);
+      hide();
+    });
+    glass(button);
+    button.hoverCursor = "pointer";
+    button.isVisible = false;
+    const symbol = createIcon(icon, "#acffeb", 20);
+    symbol.topInPixels = -8;
+    button.addControl(symbol);
+    const caption = new TextBlock("arcLabel-" + icon, label);
+    caption.fontSize = 12;
+    caption.color = "#eafffb";
+    caption.topInPixels = 12;
+    caption.isHitTestVisible = false;
+    button.addControl(caption);
+    ui.addControl(button);
+    return button;
+  });
+  function hide() {
+    current = undefined;
+    buttons.forEach(button => button.isVisible = false);
+  }
+  return {
+    hide,
+    get target() { return current; },
+    show(target: T, x: number, y: number) {
+      current = target;
+      const { width, height } = ui.getSize();
+      const direction = y + 230 > height / 2 ? -1 : 1;
+      const center = Math.max(130 - width / 2, Math.min(width / 2 - 130, x));
+      buttons.forEach((button, i) => {
+        button.leftInPixels = center + (i - 1) * 84;
+        button.topInPixels = y + direction * (i === 1 ? 116 : 76);
+        button.isVisible = true;
+      });
+    },
+  };
 }

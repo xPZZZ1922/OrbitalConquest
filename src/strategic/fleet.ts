@@ -10,6 +10,7 @@ import {
   COMBAT_SPEED,
   DRILL_SPEED,
   FRIGATE_SPEED,
+  RADAR_SCAN_RANGE,
   RADAR_SPEED,
   REPAIR_SPEED,
   SABOTEUR_SPEED,
@@ -21,12 +22,15 @@ import {
   DIPLOMAT_SPEED,
   MINELAYER_SPEED,
   BUILDER_SPEED,
+  SHIP_DEFS,
 } from "./config";
-import { combatKind, maxHpOf, MINE_CHARGES, type SupportRole } from "./fleetRules";
-import { depositTo, distributeDamage } from "./rules";
+import type { createExploration } from "./exploration";
+import { combatKind, fightingWeight, maxHpOf, MINE_CHARGES, SCOUT_SCAN_RANGE, type SupportRole } from "./fleetRules";
+import { formationPositions, isFormation, isStance, type Formation, type Stance } from "./fleetTactics";
+import { COMBAT_SHIP_POWER, depositTo, distributeDamage } from "./rules";
 import type { Hull } from "./shipArt";
 import { createVesselMarker, placeMarker } from "./shipMarkers";
-import type { CargoShip, ColonistShip, CombatShip, DevelopTarget, PlanetStorage, RadarShip, SupportShip } from "./types";
+import type { AiRaider, CargoShip, ColonistShip, CombatShip, DevelopTarget, PlanetStorage, RadarShip, ShipKind, SupportShip } from "./types";
 
 interface FleetContext {
   mapRoot: Container;
@@ -37,7 +41,29 @@ interface FleetContext {
   notify: (message: string) => void;
   /** A cargo run has moved resources in or out of a planet. */
   onStockChanged: () => void;
+  exploration?: () => ReturnType<typeof createExploration>;
+  threats?: () => readonly AiRaider[];
+  weaponFactor?: () => number;
 }
+
+type FleetShip = CombatShip | RadarShip | SupportShip;
+type ShipTactics = {
+  stance: Stance;
+  anchor?: Vector3;
+  patrol: Vector3[];
+  patrolIndex: number;
+  explore: boolean;
+};
+const FORMATION_KEY = "orbitalConquest.fleetFormation";
+const AGGRO_RANGE = 14;
+
+function deserializePoint(value: unknown) {
+  if (!value || typeof value !== "object" || !("x" in value) || !("z" in value)) return undefined;
+  if (typeof value.x !== "number" || typeof value.z !== "number" || !Number.isFinite(value.x) || !Number.isFinite(value.z)) return undefined;
+  return new Vector3(value.x, 0, value.z);
+}
+
+const serializePoint = ({ x, z }: Vector3) => ({ x, z });
 
 /** Moves `pos` towards `target`; true once there. */
 function advance(pos: Vector3, target: Vector3, speed: number, dt: number): boolean {
@@ -78,10 +104,31 @@ export function createFleet(context: FleetContext) {
   const supportShips: SupportShip[] = [];
   /** Single selections; combats and radars can be selected in groups. */
   const selection: { colonist: ColonistShip | null; cargo: CargoShip | null } = { colonist: null, cargo: null };
+  const selectedColonists = new Set<ColonistShip>();
+  const selectedCargos = new Set<CargoShip>();
   const selectedCombats = new Set<CombatShip>();
   const selectedRadars = new Set<RadarShip>();
   const selectedSupports = new Set<SupportShip>();
+  const groups = new Map<number, Set<ColonistShip>>();
+  const tactics = new WeakMap<FleetShip, ShipTactics>();
+  const animatedShips = new WeakSet<ColonistShip>();
+  const savedFormation = localStorage.getItem(FORMATION_KEY);
+  let formation: Formation = isFormation(savedFormation) ? savedFormation : "loose";
+  let explorationTimer = 0;
   let counter = 0;
+
+  function shipTactics(ship: FleetShip) {
+    let state = tactics.get(ship);
+    if (!state) {
+      state = { stance: "defensive", patrol: [], patrolIndex: 0, explore: false };
+      tactics.set(ship, state);
+    }
+    return state;
+  }
+
+  const selectedFleet = () => [...selectedCombats, ...selectedRadars, ...selectedSupports];
+  const fleetShips = () => [...combatShips, ...radarShips, ...supportShips];
+  const allShips = () => [...colonistShips, ...cargoShips, ...fleetShips()];
 
   function createShip(name: Exclude<Hull, "raider">, origin: Vector3) {
     const { ring, image } = createVesselMarker(context.mapRoot, `${name}-${counter++}`, name);
@@ -91,6 +138,7 @@ export function createFleet(context: FleetContext) {
   }
 
   function removeMarker(ship: ColonistShip) {
+    for (const group of groups.values()) group.delete(ship);
     for (const control of [ship.image, ship.ring]) {
       const index = context.zoomIndependentControls.indexOf(control);
       if (index !== -1) context.zoomIndependentControls.splice(index, 1);
@@ -104,27 +152,24 @@ export function createFleet(context: FleetContext) {
   }
 
   function selectColonist(ship: ColonistShip) {
-    if (selection.colonist && selection.colonist !== ship) highlight(selection.colonist, false);
-    selection.colonist = ship;
-    highlight(ship, true);
+    toggleInGroup(selectedColonists, ship);
+    selection.colonist = selectedColonists.has(ship) ? ship : selectedColonists.values().next().value ?? null;
   }
 
   function clearColonist() {
-    if (selection.colonist) highlight(selection.colonist, false);
+    clearGroup(selectedColonists);
     selection.colonist = null;
   }
 
   function selectCargo(ship: CargoShip) {
-    if (selection.cargo && selection.cargo !== ship) highlight(selection.cargo, false);
-    selection.cargo = ship;
-    highlight(ship, true);
+    toggleInGroup(selectedCargos, ship);
+    selection.cargo = selectedCargos.has(ship) ? ship : selectedCargos.values().next().value ?? null;
   }
 
   /** Plain click replaces the group; shift-click adds or removes one. */
   function toggleInGroup<T extends ColonistShip>(group: Set<T>, ship: T) {
     if (!context.isShiftDown()) {
-      group.forEach((s) => highlight(s, false));
-      group.clear();
+      clearSelection();
     } else if (group.has(ship)) {
       group.delete(ship);
       highlight(ship, false);
@@ -146,16 +191,89 @@ export function createFleet(context: FleetContext) {
     group.clear();
   }
 
+  function clearSelection() {
+    clearColonist();
+    clearGroup(selectedCargos);
+    selection.cargo = null;
+    clearGroup(selectedCombats);
+    clearGroup(selectedRadars);
+    clearGroup(selectedSupports);
+  }
+
+  function selectShips(matches: ReadonlySet<ColonistShip>, append: boolean) {
+    if (!append) clearSelection();
+    selectAll(selectedCombats, combatShips.filter((ship) => matches.has(ship)));
+    selectAll(selectedRadars, radarShips.filter((ship) => matches.has(ship)));
+    selectAll(selectedSupports, supportShips.filter((ship) => matches.has(ship)));
+    selectAll(selectedColonists, colonistShips.filter((ship) => matches.has(ship)));
+    selectAll(selectedCargos, cargoShips.filter((ship) => matches.has(ship)));
+    selection.colonist = selectedColonists.values().next().value ?? null;
+    selection.cargo = selectedCargos.values().next().value ?? null;
+  }
+
+  function selectedShips() {
+    return [...selectedColonists, ...selectedCargos, ...selectedSupports, ...selectedRadars, ...selectedCombats];
+  }
+
   /** Shift-click queues the destination as a rally waypoint instead of replacing the order. */
-  function orderGroup(group: Set<CombatShip> | Set<RadarShip> | Set<SupportShip>, destination: Vector3, append: boolean) {
-    group.forEach((ship) => {
+  function orderGroup(ships: ColonistShip[], destination: Vector3, append: boolean, converge = false) {
+    if (!ships.length) return;
+    const origin = ships.reduce((sum, ship) => sum.addInPlace(ship.mapPosition), Vector3.Zero()).scaleInPlace(1 / ships.length);
+    // Keep transports at the exact rendezvous so they can still colonize.
+    const slots = formationPositions(converge ? "loose" : formation, origin, destination, ships.length);
+    ships.forEach((entry, index) => {
+      const point = new Vector3(slots[index].x, 0, slots[index].z);
+      if (!("queue" in entry)) {
+        entry.target = destination.clone();
+        return;
+      }
+      const ship = entry as FleetShip;
+      const state = shipTactics(ship);
+      state.explore = false;
+      state.anchor = point;
+      if (state.stance === "patrol") {
+        if (!append || !state.patrol.length) {
+          state.patrol = [ship.mapPosition.clone(), point];
+          state.patrolIndex = 1;
+          ship.target = point;
+          ship.queue = [];
+        } else {
+          state.patrol.push(point);
+        }
+        return;
+      }
       if (append && ship.target) {
-        ship.queue.push(destination.clone());
+        ship.queue.push(point);
       } else {
-        ship.target = destination.clone();
+        ship.target = point;
         ship.queue = [];
       }
     });
+  }
+
+  function setStance(stance: Stance) {
+    for (const ship of selectedFleet()) {
+      const state = shipTactics(ship);
+      if (stance === state.stance && stance !== "hold") continue;
+      state.stance = stance;
+      state.anchor = (ship.queue.at(-1) ?? ship.target ?? ship.mapPosition).clone();
+      if (stance === "hold") {
+        state.anchor = ship.mapPosition.clone();
+        ship.target = null;
+        ship.queue = [];
+        state.explore = false;
+      }
+      state.patrol = [];
+      state.patrolIndex = 0;
+      if (stance === "patrol") {
+        state.explore = false;
+        if (ship.target) {
+          state.patrol = [ship.mapPosition.clone(), ship.target, ...ship.queue];
+          state.patrolIndex = 1;
+          ship.queue = [];
+        }
+      }
+    }
   }
 
   // ---- Creation ----
@@ -271,14 +389,98 @@ export function createFleet(context: FleetContext) {
   }
 
   // ---- Movement ----
+  function shipSpeed(ship: ColonistShip) {
+    if ("hp" in ship) {
+      const combat = ship as CombatShip;
+      return combat.carrier ? CARRIER_SPEED : combat.frigate ? FRIGATE_SPEED : COMBAT_SPEED;
+    }
+    if ("role" in ship) return SUPPORT_SPEED[(ship as SupportShip).role];
+    if ("queue" in ship) return RADAR_SPEED;
+    return "job" in ship ? CARGO_SPEED : COLONIST_SPEED;
+  }
+
+  function shipKind(ship: ColonistShip): ShipKind {
+    if ("hp" in ship) return combatKind(ship as CombatShip);
+    if ("role" in ship) return (ship as SupportShip).role;
+    if ("queue" in ship) return "radar";
+    return "job" in ship ? "cargo" : "transport";
+  }
+
+  const scoutsSelected = () => [...[...selectedSupports].filter((ship) => ship.role === "scout"), ...selectedRadars];
+
+  function toggleExploration() {
+    const scouts = scoutsSelected();
+    const enabled = scouts.some((ship) => !shipTactics(ship).explore);
+    for (const ship of scouts) {
+      const state = shipTactics(ship);
+      state.explore = enabled;
+      state.patrol = [];
+      if (state.stance === "hold" || state.stance === "patrol") state.stance = "defensive";
+      ship.target = null;
+      ship.queue = [];
+    }
+    explorationTimer = 0;
+  }
+
+  function assignExploration(dt: number) {
+    explorationTimer -= dt;
+    if (explorationTimer > 0) return;
+    explorationTimer = 0.5;
+    const survey = context.exploration?.();
+    if (!survey) return;
+    const scouts = [...supportShips.filter((ship) => ship.role === "scout"), ...radarShips].filter((ship) => tactics.get(ship)?.explore);
+    const reserved = scouts.flatMap((ship) => ship.target ? [ship.target] : []);
+    let finished = false;
+    for (const ship of scouts) {
+      if (ship.target) continue;
+      const point = survey.nearestUnknown(ship.mapPosition, "role" in ship ? SCOUT_SCAN_RANGE : RADAR_SCAN_RANGE, reserved);
+      if (point) {
+        ship.target = new Vector3(point.x, 0, point.z);
+        reserved.push(ship.target);
+      } else if (!reserved.length) {
+        shipTactics(ship).explore = false;
+        finished = true;
+      }
+    }
+    if (finished) context.notify("Exploration automatique terminée.");
+  }
+
+  function updateCombatTactics(ship: CombatShip, threats: readonly AiRaider[]) {
+    const state = tactics.get(ship);
+    if (!state?.anchor || state.stance !== "aggressive" || ship.queue.length) return;
+    let distance = AGGRO_RANGE;
+    let closest: AiRaider | undefined;
+    for (const threat of threats) {
+      const toShip = Vector3.Distance(ship.mapPosition, threat.mapPosition);
+      if (toShip < distance && Vector3.Distance(state.anchor, threat.mapPosition) <= AGGRO_RANGE) {
+        closest = threat;
+        distance = toShip;
+      }
+    }
+    if (closest) ship.target = closest.mapPosition;
+    else {
+      if (Vector3.Distance(ship.mapPosition, state.anchor) > ARRIVE_EPSILON) ship.target = state.anchor;
+      else ship.target = null;
+    }
+  }
+
   function move(dt: number) {
+    assignExploration(dt);
     for (const ship of colonistShips) {
-      if (!ship.target) continue;
+      if (!ship.target) {
+        if (animatedShips.delete(ship)) placeMarker(ship);
+        continue;
+      }
+      animatedShips.add(ship);
       if (advance(ship.mapPosition, ship.target, COLONIST_SPEED, dt)) ship.target = null;
       placeMarker(ship);
     }
     for (const ship of cargoShips) {
-      if (!ship.target) continue;
+      if (!ship.target) {
+        if (animatedShips.delete(ship)) placeMarker(ship);
+        continue;
+      }
+      animatedShips.add(ship);
       const arrived = advance(ship.mapPosition, ship.target, CARGO_SPEED, dt);
       if (arrived) ship.target = null;
       placeMarker(ship);
@@ -287,16 +489,68 @@ export function createFleet(context: FleetContext) {
         else completeCargoDropoff(ship);
       }
     }
-    const crews: Array<[Array<CombatShip | RadarShip | SupportShip>, (ship: never) => number]> = [
-      [combatShips, (ship: CombatShip) => (ship.carrier ? CARRIER_SPEED : ship.frigate ? FRIGATE_SPEED : COMBAT_SPEED)],
-      [radarShips, () => RADAR_SPEED],
-      [supportShips, (ship: SupportShip) => SUPPORT_SPEED[ship.role]],
-    ];
-    for (const [ships, speedOf] of crews) {
-      for (const ship of ships) {
-        if (!ship.target) continue;
-        if (advance(ship.mapPosition, ship.target, (speedOf as (ship: unknown) => number)(ship), dt)) ship.target = ship.queue.shift() ?? null;
-        placeMarker(ship);
+    const threats = context.threats?.() ?? [];
+    for (const ship of combatShips) updateCombatTactics(ship, threats);
+    for (const ship of fleetShips()) {
+      if (!ship.target) {
+        if (animatedShips.delete(ship)) placeMarker(ship);
+        continue;
+      }
+      animatedShips.add(ship);
+      if (advance(ship.mapPosition, ship.target, shipSpeed(ship), dt)) {
+        const state = tactics.get(ship);
+        if (state?.stance === "patrol" && state.patrol.length > 1) {
+          state.patrolIndex = (state.patrolIndex + 1) % state.patrol.length;
+          ship.target = state.patrol[state.patrolIndex];
+        } else {
+          ship.target = ship.queue.shift() ?? null;
+        }
+      }
+      placeMarker(ship);
+    }
+  }
+
+  function exportOrders() {
+    const ships = allShips();
+    return {
+      tactics: fleetShips().map((ship) => {
+        const state = tactics.get(ship);
+        return state && {
+          ...state,
+          anchor: state.anchor && serializePoint(state.anchor),
+          patrol: state.patrol.map(serializePoint),
+        };
+      }),
+      groups: Array.from(groups, ([digit, group]) => [digit, [...group].map((ship) => ships.indexOf(ship)).filter((index) => index >= 0)]),
+    };
+  }
+
+  function restoreOrders(raw: unknown) {
+    if (!raw || typeof raw !== "object") return;
+    if ("tactics" in raw && Array.isArray(raw.tactics)) {
+      const entries = raw.tactics as unknown[];
+      fleetShips().forEach((ship, index) => {
+        const entry = entries[index];
+        if (!entry || typeof entry !== "object" || !("stance" in entry) || !isStance(entry.stance)) return;
+        const state = shipTactics(ship);
+        state.stance = entry.stance;
+        state.anchor = "anchor" in entry ? deserializePoint(entry.anchor) : undefined;
+        state.explore = "explore" in entry && entry.explore === true && (radarShips.includes(ship as RadarShip) || ("role" in ship && ship.role === "scout"));
+        if ("patrol" in entry && Array.isArray(entry.patrol)) {
+          state.patrol = (entry.patrol as unknown[]).map(deserializePoint).filter((point) => point !== undefined);
+        }
+        if ("patrolIndex" in entry && Number.isInteger(entry.patrolIndex) && typeof entry.patrolIndex === "number" && entry.patrolIndex >= 0 && entry.patrolIndex < state.patrol.length) {
+          state.patrolIndex = entry.patrolIndex;
+        }
+        if (state.stance === "patrol" && state.patrol.length > 1) ship.target = state.patrol[state.patrolIndex];
+      });
+    }
+    if ("groups" in raw && Array.isArray(raw.groups)) {
+      const ships = allShips();
+      for (const entry of raw.groups as unknown[]) {
+        if (!Array.isArray(entry) || !Number.isInteger(entry[0]) || entry[0] < 0 || entry[0] > 9 || !Array.isArray(entry[1])) continue;
+        const members = (entry[1] as unknown[]).filter((index): index is number => typeof index === "number" && Number.isInteger(index) && index >= 0 && index < ships.length).map((index) => ships[index]);
+        if (members.length) groups.set(entry[0], new Set(members));
       }
     }
   }
@@ -319,6 +573,30 @@ export function createFleet(context: FleetContext) {
     removeSupportShip,
     setColonistSelected,
     clearColonist,
+    clearSelection,
+    selectRectangle(a: Vector3, b: Vector3, append = false) {
+      const minX = Math.min(a.x, b.x);
+      const maxX = Math.max(a.x, b.x);
+      const minZ = Math.min(a.z, b.z);
+      const maxZ = Math.max(a.z, b.z);
+      selectShips(new Set(allShips().filter(({ mapPosition }) =>
+        mapPosition.x >= minX && mapPosition.x <= maxX && mapPosition.z >= minZ && mapPosition.z <= maxZ
+      )), append);
+    },
+    handleGroupKey(event: KeyboardEvent) {
+      const match = /^(?:Digit|Numpad)([0-9])$/.exec(event.code) ?? (!event.code && /^([0-9])$/.exec(event.key));
+      if (!match || event.altKey || event.metaKey || event.shiftKey) return false;
+      const digit = Number(match[1]);
+      if (event.ctrlKey) {
+        const ships = selectedShips();
+        if (ships.length) groups.set(digit, new Set(ships));
+      } else {
+        const group = groups.get(digit);
+        if (!group?.size) return false;
+        selectShips(group, false);
+      }
+      return true;
+    },
     clearCombats: () => clearGroup(selectedCombats),
     clearRadars: () => clearGroup(selectedRadars),
     clearSupports: () => clearGroup(selectedSupports),
@@ -327,10 +605,7 @@ export function createFleet(context: FleetContext) {
     selectAllSupports: () => selectAll(selectedSupports, supportShips),
     /** Replaces the selection with every ship of one kind. */
     selectKind(kind: string) {
-      clearGroup(selectedCombats);
-      clearGroup(selectedRadars);
-      clearGroup(selectedSupports);
-      clearColonist();
+      clearSelection();
       if (kind === "radar") selectAll(selectedRadars, radarShips);
       else if (kind === "combat" || kind === "frigate" || kind === "carrier") selectAll(selectedCombats, combatShips.filter((ship) => combatKind(ship) === kind));
       else selectAll(selectedSupports, supportShips.filter((ship) => ship.role === kind));
@@ -338,9 +613,75 @@ export function createFleet(context: FleetContext) {
     orderColonistTo(ship: ColonistShip, destination: Vector3) {
       ship.target = destination.clone();
     },
-    orderCombatTo: (destination: Vector3, append = false) => orderGroup(selectedCombats, destination, append),
-    orderRadarTo: (destination: Vector3, append = false) => orderGroup(selectedRadars, destination, append),
-    orderSupportTo: (destination: Vector3, append = false) => orderGroup(selectedSupports, destination, append),
+    orderCombatTo: (destination: Vector3, append = false) => orderGroup([...selectedCombats], destination, append),
+    orderRadarTo: (destination: Vector3, append = false) => orderGroup([...selectedRadars], destination, append),
+    orderSupportTo: (destination: Vector3, append = false) => orderGroup([...selectedSupports], destination, append),
+    attackBase(destination: Vector3, append: boolean) {
+      // Slots wider than the contact radius would leave part of a formation unable to attack.
+      orderGroup([...selectedCombats, ...selectedSupports, ...selectedRadars], destination, append, true);
+    },
+    orderSelectedTo(destination: Vector3, append = false) {
+      orderGroup(selectedShips().filter((ship) => !("job" in ship) || !ship.job), destination, append);
+    },
+    setFormation(value: Formation) {
+      formation = value;
+      localStorage.setItem(FORMATION_KEY, value);
+    },
+    setStance,
+    canDefend: (ship: CombatShip) => tactics.get(ship)?.stance !== "passive",
+    canIntercept: (ship: CombatShip) => tactics.get(ship)?.stance === "aggressive",
+    stopSelected() {
+      setStance("hold");
+      for (const ship of selectedColonists) ship.target = null;
+      for (const ship of selectedCargos) {
+        if (!ship.job) ship.target = null;
+      }
+    },
+    toggleExploration,
+    commandState() {
+      const ships = selectedFleet();
+      const selection = selectedShips();
+      const stances = new Set(ships.map((ship) => tactics.get(ship)?.stance ?? "defensive"));
+      const scouts = scoutsSelected();
+      const combats = [...selectedCombats];
+      const kinds = new Set(selection.map(shipKind));
+      const speeds = selection.map(shipSpeed);
+      const orders = new Set(selection.map((ship) => {
+        const state = tactics.get(ship as FleetShip);
+        if (state?.explore) return "Auto-exploration";
+        if (state?.stance === "patrol" && state.patrol.length > 1) return "En patrouille";
+        if ("job" in ship && ship.job) return "Transport de ressources";
+        if (ship.target && context.threats?.().some((threat) => threat.mapPosition === ship.target)) return "Interception";
+        if (ship.target) return "En déplacement";
+        return "En attente";
+      }));
+      return {
+        total: selection.length,
+        fleet: ships.length,
+        formation,
+        stance: stances.size === 1 ? stances.values().next().value : undefined,
+        scouts: scouts.length,
+        exploring: scouts.length > 0 && scouts.every((ship) => tactics.get(ship)?.explore),
+        shipTypes: [...kinds].map((kind) => SHIP_DEFS.find((def) => def.kind === kind)?.label ?? kind),
+        hp: combats.reduce((sum, ship) => sum + ship.hp, 0),
+        maxHp: combats.reduce((sum, ship) => sum + maxHpOf(ship, COMBAT_SHIP_MAX_HP), 0),
+        weaponPower: fightingWeight(combats) * COMBAT_SHIP_POWER * (context.weaponFactor?.() ?? 1),
+        speedMin: Math.min(...speeds),
+        speedMax: Math.max(...speeds),
+        orders: [...orders],
+      };
+    },
+    shipSpeed,
+    selectedShips,
+    waypoints(ship: ColonistShip) {
+      const state = tactics.get(ship as FleetShip);
+      if (state?.stance === "patrol" && state.patrol.length > 1) {
+        return [...state.patrol.slice(state.patrolIndex + 1), ...state.patrol.slice(0, state.patrolIndex + 1)];
+      }
+      return "queue" in ship ? (ship as FleetShip).queue : [];
+    },
+    exportOrders,
+    restoreOrders,
     isColonistShipAt: (pos: Vector3) => colonistShips.some((s) => Vector3.Distance(s.mapPosition, pos) <= COLONIZE_RANGE),
     applyDamageToFleet,
     dispatchCargoShip,

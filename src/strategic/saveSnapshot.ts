@@ -5,8 +5,8 @@ import type {
 
 type Progress = Pick<SaveData,
   | "profile" | "diplomacy" | "commanderXp" | "chapter" | "playMs" | "stealthLevel" | "currentEraIndex"
-  | "alloysDiscovered" | "discovered" | "homeIntegrity" | "stats" | "journal"
-  | "missionReadyAt" | "incursion" | "objectiveIndex"
+  | "alloysDiscovered" | "pins" | "debris" | "surveyedSites" | "fleetOrders" | "exploration" | "discovered" | "homeIntegrity" | "stats" | "journal"
+  | "missionReadyAt" | "incursion" | "objectiveIndex" | "empire"
 >;
 
 interface WorldState {

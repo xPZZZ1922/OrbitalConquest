@@ -1,104 +1,219 @@
-// Short-lived shots and explosions drawn on the map where a fight happens.
+﻿// Short-lived tactical effects draw together in map space and follow its pan and zoom.
+import type { ICanvasRenderingContext } from "@babylonjs/core/Engines/ICanvas";
+import type { Vector3 } from "@babylonjs/core/Maths/math.vector";
 import type { Container } from "@babylonjs/gui/2D/controls/container";
 import { Control } from "@babylonjs/gui/2D/controls/control";
-import { Ellipse } from "@babylonjs/gui/2D/controls/ellipse";
-import { Line } from "@babylonjs/gui/2D/controls/line";
-import type { Vector3 } from "@babylonjs/core/Maths/math.vector";
 import { BASE_SCALE } from "./config";
 
-interface Effect {
-  control: Control;
-  /** Seconds before it appears, so a volley is not a single flash. */
-  delay: number;
-  age: number;
-  life: number;
-  grow: number;
+interface Point {
+  x: number;
+  y: number;
 }
 
-const SHOTS = 5;
-/** Shortest exchange of fire, in map pixels: a raid ends right on top of its target. */
+interface Effect {
+  startsAt: number;
+  duration: number;
+  paint: (ctx: ICanvasRenderingContext, t: number) => void;
+}
+
 const MIN_REACH = 90;
+const MAX_EFFECTS = 180;
+const WIN = "#73e7ff";
+const HOSTILE = "#ff7968";
 
-export function createBattleFx(mapRoot: Container) {
-  const effects: Effect[] = [];
-  let counter = 0;
+function mapPoint(pos: Vector3): Point {
+  return { x: pos.x * BASE_SCALE, y: pos.z * BASE_SCALE };
+}
 
-  function add(control: Control, delay: number, life: number, grow = 0) {
-    control.horizontalAlignment = Control.HORIZONTAL_ALIGNMENT_CENTER;
-    control.verticalAlignment = Control.VERTICAL_ALIGNMENT_CENTER;
-    control.isHitTestVisible = false;
-    control.isVisible = false;
-    mapRoot.addControl(control);
-    effects.push({ control, delay, age: 0, life, grow });
+function ring(ctx: ICanvasRenderingContext, at: Point, radius: number, start = 0, end = Math.PI * 2) {
+  ctx.beginPath();
+  ctx.arc(at.x, at.y, radius, start, end);
+}
+
+function beam(ctx: ICanvasRenderingContext, from: Point, to: Point, color: string, width: number, alpha: number) {
+  ctx.globalAlpha = alpha;
+  ctx.strokeStyle = color;
+  ctx.lineWidth = width;
+  ctx.beginPath();
+  ctx.moveTo(from.x, from.y);
+  ctx.lineTo(to.x, to.y);
+  ctx.stroke();
+}
+
+class BattleLayer extends Control {
+  private readonly effects: Effect[] = [];
+  private clock = 0;
+  readonly wrecks: Point[] = [];
+
+  leaveDebris(at: Point) {
+    // Keep an old battlefield recognizable without accumulating unlimited draw calls.
+    if (this.wrecks.some(p => Math.hypot(p.x - at.x, p.y - at.y) < 45)) return;
+    this.wrecks.push(at);
+    if (this.wrecks.length > 32) this.wrecks.shift();
   }
 
-  function blast(at: Vector3, color: string, size: number, delay: number) {
-    const ring = new Ellipse(`blast-${counter++}`);
-    ring.widthInPixels = size;
-    ring.heightInPixels = size;
-    ring.thickness = 3;
-    ring.color = color;
-    add(ring, delay, 0.45, size * 3);
-    ring.leftInPixels = at.x * BASE_SCALE;
-    ring.topInPixels = at.z * BASE_SCALE;
+  constructor() {
+    super("battleFx");
+    this.isHitTestVisible = false;
+    this.clipContent = false;
+    this.zIndex = 20;
   }
 
-  /** Both sides trade fire between the two points; `won` says which end blows up. */
+  add(delay: number, duration: number, paint: Effect["paint"]) {
+    if (this.effects.length >= MAX_EFFECTS) this.effects.shift();
+    this.effects.push({ startsAt: this.clock + delay, duration, paint });
+    this._markAsDirty();
+  }
+
+  update(dt: number) {
+    this.clock += dt;
+    if (this.effects.length === 0) return;
+    for (let i = this.effects.length - 1; i >= 0; i--) {
+      const effect = this.effects[i];
+      if (this.clock >= effect.startsAt + effect.duration) this.effects.splice(i, 1);
+    }
+    this._markAsDirty();
+  }
+
+  override _draw(ctx: ICanvasRenderingContext) {
+    ctx.translate(this.centerX, this.centerY);
+    for (const p of this.wrecks) {
+      for (let i = 0; i < 10; i++) {
+        const phase = i * 2.4 + p.x;
+        const x = p.x + Math.cos(phase) * (16 + 3 * i);
+        const y = p.y + Math.sin(phase) * (18 + i);
+        beam(ctx, { x, y }, { x: x + Math.cos(i) * 5, y: y + Math.sin(i) * 5 }, "#a8bacd", 1 + i % 2, 0.58);
+      }
+    }
+    ctx.globalAlpha = 1;
+    for (const effect of this.effects) {
+      const time = this.clock - effect.startsAt;
+      if (time >= 0) effect.paint(ctx, time / effect.duration);
+    }
+  }
+}
+
+export function createBattleFx(mapRoot: Container, saved: Point[] = []) {
+  const layer = new BattleLayer();
+  mapRoot.addControl(layer);
+  layer.wrecks.push(...saved.slice(-32));
+
+  function shield(at: Point, source: Point, color: string, delay: number) {
+    const heading = Math.atan2(source.y - at.y, source.x - at.x);
+    layer.add(delay, 0.32, (ctx, t) => {
+      const spread = 0.45 + t * 1.65;
+      ctx.globalAlpha = (1 - t) * 0.32;
+      ctx.fillStyle = color;
+      ring(ctx, at, 15 + t * 16, heading - spread, heading + spread);
+      ctx.closePath();
+      ctx.fill();
+      ctx.strokeStyle = color;
+      ctx.lineWidth = 2.5 - 1.6 * t;
+      ctx.globalAlpha = (1 - t) * 0.9;
+      ring(ctx, at, 15 + t * 16, heading - spread, heading + spread);
+      ctx.stroke();
+    });
+  }
+
+  function laser(from: Point, to: Point, color: string, delay: number) {
+    layer.add(delay, 0.18, (ctx, t) => {
+      const pulse = (1 - t) ** 1.6;
+      beam(ctx, from, to, color, 9, pulse * 0.20);
+      beam(ctx, from, to, color, 3.6, pulse * 0.80);
+      beam(ctx, from, to, "#fff9e4", 1.2, pulse);
+    });
+    shield(to, from, color, delay);
+  }
+
+  function missile(from: Point, to: Point, color: string, delay: number, bend: number) {
+    const flight = 0.47 + Math.abs(bend) / 260;
+    const heading = Math.atan2(to.y - from.y, to.x - from.x);
+    const curve = {
+      x: (from.x + to.x) / 2 - Math.sin(heading) * bend,
+      y: (from.y + to.y) / 2 + Math.cos(heading) * bend,
+    };
+    const pointAt = (t: number) => {
+      const eased = t * (0.62 + 0.38 * t);
+      const n = 1 - eased;
+      return {
+        x: n * n * from.x + 2 * n * eased * curve.x + eased * eased * to.x,
+        y: n * n * from.y + 2 * n * eased * curve.y + eased * eased * to.y,
+      };
+    };
+    layer.add(delay, flight, (ctx, t) => {
+      let next = pointAt(t);
+      for (let i = 1; i <= 8; i++) {
+        const previous = pointAt(Math.max(0, t - i * 0.024));
+        beam(ctx, next, previous, color, 5.6 - i * 0.5, 0.76 - i * 0.083);
+        next = previous;
+      }
+      const head = pointAt(t);
+      ctx.fillStyle = "#fff3c0";
+      ctx.globalAlpha = 1;
+      ring(ctx, head, 2.5);
+      ctx.fill();
+    });
+    shield(to, from, color, delay + flight);
+  }
+
+  function blast(at: Point, color: string, delay: number) {
+    layer.leaveDebris(at);
+    const fragments = Array.from({ length: 13 }, (_, i) => {
+      const angle = i * Math.PI * 2 / 13 + Math.random() * 0.43;
+      const reach = 19 + Math.random() * 58;
+      return { x: Math.cos(angle) * reach, y: Math.sin(angle) * reach, spin: (Math.random() - 0.5) * 15, size: 1 + Math.random() * 4 };
+    });
+    layer.add(delay, 0.92, (ctx, t) => {
+      const travel = 1 - (1 - t) ** 2;
+      ctx.strokeStyle = color;
+      ctx.globalAlpha = (1 - t) ** 2;
+      ctx.lineWidth = 4 - t * 3;
+      ring(ctx, at, 8 + travel * 53);
+      ctx.stroke();
+
+      ctx.fillStyle = "#fff0b1";
+      ctx.globalAlpha = (1 - t) ** 6;
+      ring(ctx, at, 6 + travel * 28);
+      ctx.fill();
+
+      for (const fragment of fragments) {
+        const center = { x: at.x + fragment.x * travel, y: at.y + fragment.y * travel };
+        const angle = fragment.spin * t;
+        const dx = Math.cos(angle) * fragment.size;
+        const dy = Math.sin(angle) * fragment.size;
+        beam(ctx, { x: center.x - dx, y: center.y - dy }, { x: center.x + dx, y: center.y + dy }, color, 2, 1 - t);
+      }
+    });
+  }
+
+  /** Both sides trade fire between the two points; won means the attacker was repelled. */
   function skirmish(attacker: Vector3, defender: Vector3, won: boolean) {
-    // Ships sitting on top of each other would give invisible, zero-length shots.
-    const scatter = () => (Math.random() - 0.5) * 36;
-    let ax = attacker.x * BASE_SCALE;
-    let ay = attacker.z * BASE_SCALE;
-    const dx = defender.x * BASE_SCALE;
-    const dy = defender.z * BASE_SCALE;
-    if (Math.hypot(ax - dx, ay - dy) < MIN_REACH) {
-      const angle = Math.random() * Math.PI * 2;
-      ax = dx + Math.cos(angle) * MIN_REACH;
-      ay = dy + Math.sin(angle) * MIN_REACH;
+    const attackerPoint = mapPoint(attacker);
+    const defenderPoint = mapPoint(defender);
+    const distance = Math.hypot(attackerPoint.x - defenderPoint.x, attackerPoint.y - defenderPoint.y);
+    if (distance < MIN_REACH) {
+      const heading = distance > 1
+        ? Math.atan2(attackerPoint.y - defenderPoint.y, attackerPoint.x - defenderPoint.x)
+        : Math.random() * Math.PI * 2;
+      attackerPoint.x = defenderPoint.x + Math.cos(heading) * MIN_REACH;
+      attackerPoint.y = defenderPoint.y + Math.sin(heading) * MIN_REACH;
     }
-    for (let i = 0; i < SHOTS * 2; i++) {
+    for (let i = 0; i < 6; i++) {
       const outgoing = i % 2 === 0;
-      const [fromX, fromY, toX, toY] = outgoing ? [ax, ay, dx, dy] : [dx, dy, ax, ay];
-      // Unlike the other controls, a line is measured from the top-left corner of its container.
-      const centreX = mapRoot.widthInPixels / 2;
-      const centreY = mapRoot.heightInPixels / 2;
-      const line = new Line(`shot-${counter++}`);
-      line.x1 = centreX + fromX + scatter();
-      line.y1 = centreY + fromY + scatter();
-      line.x2 = centreX + toX + scatter() / 2;
-      line.y2 = centreY + toY + scatter() / 2;
-      line.lineWidth = 2;
-      line.color = outgoing ? "#ff6a5a" : "#6ae2ff";
-      mapRoot.addControl(line);
-      line.isHitTestVisible = false;
-      line.isVisible = false;
-      effects.push({ control: line, delay: i * 0.07, age: 0, life: 0.12, grow: 0 });
+      const from = outgoing ? attackerPoint : defenderPoint;
+      const to = outgoing ? defenderPoint : attackerPoint;
+      const color = outgoing ? HOSTILE : WIN;
+      laser(from, { x: to.x + (Math.random() - 0.5) * 14, y: to.y + (Math.random() - 0.5) * 14 }, color, i * 0.095);
     }
-    blast(won ? attacker : defender, won ? "#ffd27a" : "#ff6a5a", 22, SHOTS * 0.14);
+    missile(attackerPoint, defenderPoint, HOSTILE, 0.12, 47);
+    missile(defenderPoint, attackerPoint, WIN, 0.26, 37);
+    blast(won ? attackerPoint : defenderPoint, won ? "#ffd27a" : HOSTILE, 0.91);
   }
 
-  function update(dt: number) {
-    for (let i = effects.length - 1; i >= 0; i--) {
-      const effect = effects[i];
-      if (effect.delay > 0) {
-        effect.delay -= dt;
-        continue;
-      }
-      effect.control.isVisible = true;
-      effect.age += dt;
-      if (effect.age >= effect.life) {
-        effect.control.dispose();
-        effects.splice(i, 1);
-        continue;
-      }
-      const progress = effect.age / effect.life;
-      effect.control.alpha = 1 - progress * 0.7;
-      if (effect.grow) {
-        effect.control.widthInPixels += (effect.grow * dt) / effect.life;
-        effect.control.heightInPixels += (effect.grow * dt) / effect.life;
-      }
-    }
-  }
-
-  return { skirmish, blast: (at: Vector3, color = "#ffd27a") => blast(at, color, 26, 0), update };
+  return {
+    debris: () => layer.wrecks.map(p => ({ ...p })),
+    skirmish,
+    blast: (at: Vector3, color = "#ffd27a") => blast(mapPoint(at), color, 0),
+    update: (dt: number) => layer.update(dt),
+  };
 }

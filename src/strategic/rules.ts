@@ -104,6 +104,7 @@ export function distributeDamage(hps: number[], damage: number): number[] {
 
 export function raidOutcome(input: {
   raiderPower: number;
+  stationPower?: number;
   minefield: number;
   flak: number;
   satellite?: number;
@@ -114,6 +115,7 @@ export function raidOutcome(input: {
 }) {
   const effectivePower = Math.max(0, input.raiderPower - input.minefield * MINEFIELD_REDUCTION_PER_LEVEL);
   const defensePower =
+    (input.stationPower ?? 0) +
     input.defenders * COMBAT_SHIP_POWER * (input.shipPowerFactor ?? 1) +
     input.flak * FLAK_POWER_PER_LEVEL +
     (input.satellite ?? 0) * SATELLITE_POWER_PER_LEVEL;

@@ -2,6 +2,7 @@ import { test } from "node:test";
 import assert from "node:assert/strict";
 
 import { parseSave, SAVE_KEY, storeImportedSave } from "../src/strategic/save.ts";
+import { createExploration, GRID } from "../src/strategic/exploration.ts";
 import { planMission } from "../src/mission/missions.ts";
 import { collectSaveData } from "../src/strategic/saveSnapshot.ts";
 import type { SaveData } from "../src/strategic/types.ts";
@@ -135,4 +136,41 @@ test("saves keep a carrier and a mine layer's charges, and reject malformed ones
   assert.equal(parsed?.supportShips?.[1].charges, undefined);
   assert.equal(parseSave(JSON.stringify({ ...save(), supportShips: [{ x: 0, z: 0, role: "minelayer", charges: "3" }] })), null);
   assert.equal(parseSave(JSON.stringify({ ...save(), combatShips: [{ x: 0, z: 0, carrier: 1 }] })), null);
+});
+
+test("surveyed empty space survives a save without discovering any bodies", () => {
+  const survey = createExploration(GRID / 2);
+  const start = survey.encode();
+  survey.scan({ x: 30, z: -20 }, 7);
+  const area = survey.encode();
+  assert.notEqual(area, start);
+  survey.scan({ x: 30, z: -20 }, 7);
+  assert.equal(survey.encode(), area);
+  const loaded = parseSave(JSON.stringify({ ...save(), exploration: area }));
+  assert.ok(loaded);
+  assert.deepEqual(loaded.discovered, []);
+  const restored = createExploration(GRID / 2, loaded.exploration);
+  assert.equal(restored.encode(), area);
+  const center = (GRID / 2 - 20) * GRID + GRID / 2 + 30;
+  assert.equal(restored.known(center), true);
+  assert.equal(restored.known(center + 7), false);
+  assert.equal(restored.known(center + 5 * GRID + 5), false);
+});
+
+test("survey clips at map edges and rejects invalid save masks", () => {
+  const survey = createExploration(GRID / 2);
+  survey.scan({ x: GRID / 2, z: 0 }, 11);
+  assert.equal(survey.known((GRID / 2 + 1) * GRID - 1), true);
+  assert.equal(survey.known((GRID / 2 + 1) * GRID), false);
+  assert.equal(parseSave(JSON.stringify({ ...save(), exploration: "!" })), null);
+  assert.equal(parseSave(JSON.stringify(save()))?.exploration, undefined);
+});
+
+test("map pins, wrecks, fleet commands and completed sites survive version 1 save parsing", () => {
+  const progress = { ...save(), surveyedSites: [1, -4], pins: [{ x: -2, z: 4 }], debris: [{ x: 1, y: 3 }],
+    fleetOrders: { groups: [[1, [0]]], tactics: [] } };
+  assert.deepEqual(parseSave(JSON.stringify(progress)), progress);
+  assert.equal(parseSave(JSON.stringify({ ...progress, pins: Array(13).fill({ x: 0, z: 0 }) })), null);
+  assert.equal(parseSave(JSON.stringify({ ...progress, surveyedSites: ["4"] })), null);
+  assert.equal(parseSave(JSON.stringify({ ...progress, debris: [{ x: 0, y: null }] })), null);
 });

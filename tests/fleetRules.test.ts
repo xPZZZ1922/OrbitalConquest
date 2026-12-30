@@ -1,6 +1,7 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import {
+  scanFromShip, STANDARD_SCAN_RANGE, SCOUT_SCAN_RANGE,
   DRILL_RANGE, FRIGATE_MAX_HP, FRIGATE_WEIGHT, REPAIR_HP_PER_TICK, REPAIR_RANGE,
   SCOUT_WATCH_RANGE, TROOP_DAMAGE_FACTOR, TROOP_LOOT_FACTOR, TROOP_RANGE,
   assaultSupport, drilledDeposits, fightingWeight, isSupportRole, maxHpOf, repairFleet, watchedBases,
@@ -142,4 +143,33 @@ test("the fleet bar counts each kind of ship and skips the empty ones", async ()
     { kind: "repair", count: 1 }, { kind: "scout", count: 2 },
   ]);
   assert.equal(combatKind({ carrier: true, frigate: true }), "carrier");
+});
+
+test("exploration depends on actual ship position and preserves earlier discoveries", () => {
+  const bodies = [{ pos: { x: 30, z: 40 } }, { pos: { x: 1, z: 0 } }];
+  const known = [false, true];
+  const reveals: number[] = [];
+  const explore = (x: number, z: number) => scanFromShip({ x, z }, STANDARD_SCAN_RANGE, bodies, known, i => {
+    known[i] = true;
+    reveals.push(i);
+  });
+  explore(0, 0);
+  explore(27, 37); // Outside the circle, though inside its bounding square.
+  assert.deepEqual(reveals, []);
+  explore(30, 36);
+  explore(30, 40);
+  explore(0, 0);
+  assert.deepEqual(reveals, [0]);
+  assert.deepEqual(known, [true, true]);
+});
+
+test("a scout sees beyond ordinary hulls but cannot chart distant bodies", () => {
+  const bodies = [4, 7, 7.01].map(z => ({ pos: { x: 0, z } }));
+  const visible = (range: number) => {
+    const found: number[] = [];
+    scanFromShip({ x: 0, z: 0 }, range, bodies, [false, false, false], i => found.push(i));
+    return found;
+  };
+  assert.deepEqual(visible(STANDARD_SCAN_RANGE), [0]);
+  assert.deepEqual(visible(SCOUT_SCAN_RANGE), [0, 1]);
 });

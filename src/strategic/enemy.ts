@@ -30,7 +30,7 @@ import type { Difficulty, Ruler } from "./profile";
 import { buildingLevel, COMBAT_SHIP_POWER, MISSILE_DAMAGE_PER_LEVEL, formatMs, raidOutcome, sackStorage } from "./rules";
 import type { createBattleFx } from "./battleFx";
 import { createVesselMarker, placeMarker } from "./shipMarkers";
-import type { AiBase, AiRaider, DevelopTarget, GameStats } from "./types";
+import type { AiBase, AiRaider, CombatShip, DevelopTarget, GameStats } from "./types";
 import { createIconBadge } from "./ui";
 
 export interface EnemyPlanet {
@@ -41,6 +41,7 @@ export interface EnemyPlanet {
 }
 
 interface EnemyContext {
+  stationPower: (key: string) => number;
   monitored: (base: AiBase) => boolean;
   mapRoot: Container;
   zoomIndependentControls: Control[];
@@ -79,6 +80,7 @@ export function createEnemy(context: EnemyContext) {
   const { mapRoot, zoomIndependentControls, fleet, diplomacy, notify } = context;
   const bases: AiBase[] = [];
   const raiders: AiRaider[] = [];
+  const interceptionParticipants = new WeakMap<AiRaider, Set<CombatShip>>();
   const baseByIndex = new Map<number, AiBase>();
   let raiderCounter = 0;
   let reinforced = context.reinforced;
@@ -162,6 +164,7 @@ export function createEnemy(context: EnemyContext) {
     zoomIndependentControls.push(ring, image);
     context.refreshZoom();
     const raider: AiRaider = { image, ring, mapPosition, target: targetPlanet.mapPosition.clone(), power, warned, targetPlanet };
+    image.isVisible = false;
     placeMarker(raider);
     raiders.push(raider);
   }
@@ -202,9 +205,10 @@ export function createEnemy(context: EnemyContext) {
 
   /** The Oracle sees current defences. Re-evaluate at impact so reinforcements still matter. */
   function evaluateRaid(target: DevelopTarget, power: number) {
-    const defenders = fleet.combatShips.filter((s) => Vector3.Distance(s.mapPosition, target.mapPosition) <= AI_DEFENSE_RANGE);
+    const defenders = fleet.combatShips.filter((s) => fleet.canDefend(s) && Vector3.Distance(s.mapPosition, target.mapPosition) <= AI_DEFENSE_RANGE);
     const outcome = raidOutcome({
       raiderPower: power,
+      stationPower: context.stationPower(target.key),
       minefield: buildingLevel(target.buildings, "minefield"),
       flak: buildingLevel(target.buildings, "flak"),
       satellite: buildingLevel(target.buildings, "satellite"),
@@ -269,6 +273,29 @@ export function createEnemy(context: EnemyContext) {
     context.onColonyChanged(target);
   }
 
+  function resolveInterception(raider: AiRaider) {
+    const engaged = interceptionParticipants.get(raider) ?? new Set<CombatShip>();
+    const defenders = fleet.combatShips.filter((ship) =>
+      fleet.canIntercept(ship) && !engaged.has(ship) && Vector3.Distance(ship.mapPosition, raider.mapPosition) <= AI_DEFENSE_RANGE
+    );
+    if (!defenders.length) return false;
+    for (const ship of defenders) engaged.add(ship);
+    interceptionParticipants.set(raider, engaged);
+
+    const power = fightingWeight(defenders) * COMBAT_SHIP_POWER * context.ruler().shipPowerFactor;
+    const repelled = power >= raider.power;
+    context.fx.skirmish(raider.mapPosition, defenders[0].mapPosition, repelled);
+    if (repelled) {
+      context.stats.raidsRepelled++;
+      notify("Raid intercepté en vol.");
+      playSfx("raidRepelled");
+      return true;
+    }
+    fleet.applyDamageToFleet(defenders, raider.power);
+    raider.power = Math.max(1, raider.power - Math.floor(power));
+    return false;
+  }
+
   /** Per frame: raiders fly, warn on approach, and strike on arrival. */
   function advance(dt: number) {
     // .slice(): raiders are removed while looping.
@@ -278,6 +305,10 @@ export function createEnemy(context: EnemyContext) {
       const toTarget = raider.target.subtract(pos);
       toTarget.y = 0;
       const distance = toTarget.length();
+      if (distance > AI_CONTACT_RANGE && resolveInterception(raider)) {
+        destroyRaider(raider);
+        continue;
+      }
       if (distance <= AI_CONTACT_RANGE) {
         pos.x = raider.target.x;
         pos.z = raider.target.z;
@@ -357,7 +388,7 @@ export function createEnemy(context: EnemyContext) {
         playSfx("raidRepelled");
       }
 
-      const attackers = fleet.combatShips.filter((s) => Vector3.Distance(s.mapPosition, base.pos) <= AI_CONTACT_RANGE);
+      const attackers = fleet.combatShips.filter((s) => fleet.canDefend(s) && Vector3.Distance(s.mapPosition, base.pos) <= AI_CONTACT_RANGE);
       if (attackers.length === 0) continue;
       context.breakTruce();
       context.fx.skirmish(base.pos, attackers[0].mapPosition, false);

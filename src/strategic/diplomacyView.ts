@@ -67,7 +67,7 @@ export function createDiplomacyPanel(ui: AdvancedDynamicTexture, actions: Diplom
   const mission = button("intelMission", "", () => {
     if (selected && !actions.cooldown()) actions.infiltrate(selected);
   });
-  const hint = createText("intelHint", "Infiltrer révèle toutes les bases pendant 3 min et rompt la trêve.", THEME.muted, 12, 44);
+  const hint = createText("intelHint", "Infiltrer surveille les bases pendant 3 min et rompt la trêve.", THEME.muted, 12, 44);
   hint.textWrapping = true;
   const vigilance = createText("intelAlert", "", THEME.warning, 12, 20);
   const upgrade = createButton("intelStealth", "", { width: 276, height: 44, fontSize: 12 }, () => {

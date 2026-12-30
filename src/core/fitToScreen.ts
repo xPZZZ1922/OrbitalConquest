@@ -19,7 +19,8 @@ export function fitToScreen(ui: AdvancedDynamicTexture, scene: Scene) {
     for (const control of ui.rootContainer.children) {
       if (!(control instanceof Rectangle) || !control.isVisible) continue;
       // Full-screen backdrops hold their dialog as a child.
-      if (control.widthInPixels >= width) control.children.forEach((child) => shrink(child, width, height));
+      if (control.name === "topBar" || control.name === "dock") shrink(control, width, height);
+      else if (control.widthInPixels >= width) control.children.forEach((child) => shrink(child, width, height));
       else if (control.widthInPixels > 150) shrink(control, width, height);
     }
   });

@@ -5,6 +5,7 @@ import type { Control } from "@babylonjs/gui/2D/controls/control";
 import type { Ellipse } from "@babylonjs/gui/2D/controls/ellipse";
 import type { ResourceCost } from "../core/GameState";
 import type { IncursionState } from "./incursions";
+import type { EmpireSave } from "./empire";
 
 export type PlanetSpecialization = "mining" | "energy" | "industrial" | "agricultural" | "balanced";
 
@@ -226,6 +227,7 @@ export interface SavedCargoJob {
 
 /** Fields added after v1 are optional so older saves keep loading. */
 export interface SaveData {
+  empire?: EmpireSave;
   profile?: Profile;
   diplomacy?: Diplomacy;
   commanderXp?: number;
@@ -238,6 +240,11 @@ export interface SaveData {
   currentEraIndex: number;
   alloysDiscovered: boolean;
   discovered: boolean[];
+  exploration?: string;
+  pins?: { x: number; z: number }[];
+  debris?: { x: number; y: number }[];
+  surveyedSites?: number[];
+  fleetOrders?: unknown;
   solarSystem: SavedBody[];
   home: {
     buildings: PlanetBuilding[];

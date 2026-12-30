@@ -63,6 +63,19 @@ export const maxHpOf = (ship: { frigate?: boolean; carrier?: boolean }, fighterH
 export const fightingWeight = (ships: Array<{ frigate?: boolean; carrier?: boolean }>) =>
   ships.reduce((sum, ship) => sum + (ship.carrier ? CARRIER_WEIGHT : ship.frigate ? FRIGATE_WEIGHT : 1), 0);
 
+export const STANDARD_SCAN_RANGE = 4;
+
+/** Only physical positions count, never waypoints or camera coordinates. */
+export function scanFromShip(position: Spot, range: number, bodies: readonly { pos: Spot }[],
+  discovered: readonly boolean[], reveal: (index: number) => void) {
+  for (let i = 0; i < bodies.length; i++) {
+    if (discovered[i]) continue;
+    const dx = bodies[i].pos.x - position.x;
+    const dz = bodies[i].pos.z - position.z;
+    if (dx * dx + dz * dz <= range * range) reveal(i);
+  }
+}
+
 const distance = (a: Spot, b: Spot) => Math.hypot(a.x - b.x, a.z - b.z);
 
 /**

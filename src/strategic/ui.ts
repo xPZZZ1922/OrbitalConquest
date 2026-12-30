@@ -1,3 +1,4 @@
+import { hasVoice, toggleVoice, voiceOn } from "./commanderVoice";
 import { isEnglish, toggleLanguage } from "../core/language";
 import { isMusicOn, setMusicOn } from "../core/music";
 import type { Engine } from "@babylonjs/core/Engines/engine";
@@ -110,7 +111,7 @@ export function createSettingsPanel(
   save: () => void
 ) {
   const { panel, body } = createSidePanel(ui, "settingsPanel", "Réglages", 650);
-  body.spacing = 8;
+  body.spacing = 5;
   const label = (text: string) => body.addControl(createText(`settings-${text}`, text, "#9fd0ff", 12, 16));
   const toggle = (name: string, text: () => string, onClick: () => void) => {
     const button = createButton(name, text(), { width: 260, height: 30, background: "#2a4a66" }, () => {
@@ -147,6 +148,8 @@ export function createSettingsPanel(
   });
   toggle("muteToggle", () => (isMuted() ? "Réactiver le son" : "Couper le son"), () => setMuted(!isMuted()));
   toggle("musicToggle", () => `Musique : ${isMusicOn() ? "oui" : "non"}`, () => setMusicOn(!isMusicOn()));
+
+  if (hasVoice()) toggle("voiceToggle", () => voiceOn() ? "Voix du commandant : oui" : "Voix du commandant : non", toggleVoice);
 
   label("Sensibilité de la souris en mission");
   const lookRow = new StackPanel("lookRow");
@@ -224,10 +227,10 @@ export function createSettingsPanel(
   body.addControl(
     createText(
       "hotkeysText",
-      "Flèches : déplacer la carte · Échap : fermer\nC : chasseurs · R : radars · V : soutien\nT : technologies · J : journal · G : réglages\nMaj-clic sur une planète : point de ralliement",
+      "Flèches : déplacer la carte · Échap : fermer\nC : chasseurs · R : radars · V : soutien\nT : technologies · J : journal · G : réglages · E : empire\nMaj-clic sur une planète : point de ralliement\nM : repère au centre",
       "#c9d6e8",
       11,
-      62
+      80
     )
   );
   return { panel };

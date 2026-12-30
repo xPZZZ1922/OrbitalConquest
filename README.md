@@ -91,7 +91,29 @@ Le chantier d'une planète construit seize vaisseaux, répartis en deux onglets 
 | **Chantier mobile** | Posé à moins de 3 d'une planète, il réduit de 40 % la durée de ses constructions de bâtiments (60 % au plus avec plusieurs) |
 | **Troupes d'assaut** | Posées à moins de 3 de la base visée au lancement d'un assaut au sol : 30 % de dégâts en moins en mission et 25 % de butin en plus |
 
-Les chasseurs et les frégates se sélectionnent avec **C**, les radars avec **R** et les vaisseaux de soutien (tous sauf les combattants) avec **V**. La **barre de flotte**, en bas à gauche au-dessus de la mini-carte, liste chaque type de vaisseau avec son nombre : un clic sélectionne tous les vaisseaux de ce type. Un clic sur une planète leur donne l'ordre d'y aller ; Maj-clic ajoute un point de passage. Les règles de ces vaisseaux sont dans `src/strategic/fleetRules.ts`.
+**Exploration.** Un éclaireur est disponible au départ. Sélectionnez-le puis cliquez dans l'espace vide pour tracer sa route (Maj-clic pour ajouter des étapes). Au-delà de la région de départ, les astres apparaissent quand un vaisseau passe à portée (4 unités, 7 pour un éclaireur, 11 pour un vaisseau radar). Sur la carte principale, le noir recouvre les secteurs inconnus et le ciel bleu étoilé indique les zones explorées. Sur le radar, les secteurs inconnus sont sombres, les zones explorées turquoise et les vaisseaux blancs. Les découvertes et les zones parcourues restent acquises après sauvegarde. Changer le zoom ou le cadrage ne découvre aucun territoire.
+
+Sur ordinateur, survolez la base ou une colonie pour afficher les raccourcis en arc (centrer, gérer, technologies). Le radar circulaire en bas à droite permet de recentrer la carte par clic.
+
+Les chasseurs et les frégates se sélectionnent avec **C**, les radars avec **R** et les vaisseaux de soutien (tous sauf les combattants) avec **V**. La **barre de flotte**, sur le bord gauche, liste chaque type de vaisseau avec son nombre : un clic sélectionne tous les vaisseaux de ce type. Un clic sur une planète leur donne l'ordre d'y aller ; Maj-clic ajoute un point de passage. Les règles de ces vaisseaux sont dans `src/strategic/fleetRules.ts`.
+
+## Commandement de la carte
+
+- **Maj + glisser** trace un rectangle de sélection. Ajoutez **Ctrl** pour conserver la sélection précédente. **Ctrl + chiffre** mémorise un groupe, le chiffre seul le rappelle.
+- La fiche de flotte affiche les types de coques, la vitesse, les armes, les ordres et les points de vie des combattants. Choisissez une formation avant de donner un ordre. Les transports rejoignent la destination exacte pour pouvoir coloniser. Les combattants convergent pour attaquer une base.
+- Les postures permettent de défendre, d'intercepter les raids à proximité, de rester passif, de tenir la position ou de patrouiller. Pour créer un circuit, choisissez **Patrouille**, cliquez sur la première destination puis ajoutez des points avec **Maj + clic**.
+- **Auto-explorer** envoie les éclaireurs et les radars vers des secteurs inconnus. Un ordre manuel reprend la main. Les cercles matérialisent les capteurs, les pointillés montrent le trajet et le premier vaisseau indique le temps estimé aux étapes.
+- Le radar affiche le cadre de la caméra. Faites glisser le bouton gauche pour le déplacer ou utilisez le clic droit pour envoyer les vaisseaux sélectionnés. **M** pose ou retire au centre de la vue un repère orange, dans la limite de 12.
+- Les secteurs cartographiés hors de portée s'assombrissent. Les raids disparaissent quand aucun capteur ne les voit. À moins de deux unités, un vaisseau analyse les anomalies. Ruines, épaves et trous noirs fournissent des ressources, les technologies anciennes donnent de l'expérience et réduisent la durée des recherches de 5 % par découverte, jusqu'à 25 %.
+- Dans **Réglages**, la voix du commandant utilise la synthèse vocale disponible dans le navigateur. Elle est désactivée par défaut.
+
+## Empire et commerce
+
+Ouvrez **Empire** avec **E**. Le premier bouton change de colonie, le deuxième alterne entre stations et mégastructures. Les constructions sont financées sur place et avancent au rythme du jeu.
+
+À l'ère spatiale, une station commerciale expédie automatiquement les surplus de sa colonie vers la capitale. Les autres stations extraient des minerais, renforcent la défense ou étendent la surveillance. Une station locale débloque les projets en trois phases selon l'ère. La sphère de Dyson fournit de l'énergie. Le chantier orbital produit des alliages et accélère la construction des vaisseaux. Deux portails terminés permettent aux vaisseaux proches d'une entrée de sauter vers une destination proche de la sortie.
+
+Le Consortium d’Hélice, le Synode de Véga et le Dominion de Khar colonisent les mondes selon leurs priorités. Découvrez leurs territoires pour négocier des pactes depuis une capitale équipée d'une station commerciale. Les convois transportent des outils, de l'énergie ou des minerais. L'empire hostile reste responsable des raids militaires.
 
 ## Combats spatiaux
 
