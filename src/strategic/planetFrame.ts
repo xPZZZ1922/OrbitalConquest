@@ -73,16 +73,12 @@ function polygon(radius: number, sides: number, turn: number): string {
 export function frameSvg(look: FrameLook, capital: boolean): string {
   const { color } = DEFENCE_RANKS[look.rank];
   const stroke = (d: string, width: number) => `<path d="${d}" fill="none" stroke="${color}" stroke-width="${width}" stroke-linejoin="round"/>`;
-  const outline = [
-    `<circle r="29" fill="none" stroke="${color}" stroke-width="2.5"/>`,
-    stroke(polygon(31, 6, -Math.PI / 2), 3),
-    stroke(polygon(30, 8, Math.PI / 8), 3) + stroke(polygon(35, 8, Math.PI / 8), 1.2),
-  ][look.tier];
+  const outline = stroke(polygon(39, 5, -Math.PI / 2), 0.75 + look.tier * 0.18);
   const notches = Array.from(
     { length: look.notches },
-    (_, i) => `<rect x="${i * 9 - (look.notches * 9 - 3) / 2}" y="36" width="6" height="5" rx="1" fill="${color}"/>`
+    (_, i) => `<rect x="${i * 9 - (look.notches * 9 - 3) / 2}" y="38" width="6" height="3" rx="1" fill="${color}"/>`
   ).join("");
-  const crown = capital ? `<path d="M-11,-34l-3,-12l8,6l6,-8l6,8l8,-6l-3,12z" fill="#ffd98a" stroke="#05050f" stroke-width="1.5"/>` : "";
+  const crown = capital ? `<path d="M-8,-38l-2,-8l6,4l4,-5l4,5l6,-4l-2,8z" fill="#ffd98a" stroke="#05050f" stroke-width="1.5"/>` : "";
   const half = FRAME_SIZE / 2;
   return (
     `<svg xmlns="http://www.w3.org/2000/svg" width="${FRAME_SIZE * 2}" height="${FRAME_SIZE * 2}" ` +
@@ -90,42 +86,23 @@ export function frameSvg(look: FrameLook, capital: boolean): string {
   );
 }
 
-/** Where each infrastructure of the capital stands on the rim (degrees from the top) and what it looks like.
- * Shapes sit on the ground at y = 0 and are `h` tall. */
-const LANDMARKS: Array<{ id: string; angle: number; color: string; shape: (h: number) => string }> = [
-  { id: "habitat", angle: 55, color: "#a5f3fc", shape: (h) => `M-5,0a5,${h} 0 0 1 10,0z` },
-  { id: "extractor", angle: 100, color: "#e2b45c", shape: (h) => `M-4,0L0,${-h}L4,0zM0,${-h}h5v2h-5z` },
-  { id: "factory", angle: 140, color: "#cbd5e1", shape: (h) => `M-5,0v-4h4v${4 - h}h3v${h - 4}h3v4z` },
-  { id: "warehouse", angle: 180, color: "#d99a6c", shape: (h) => `M-5,0v${-h * 0.7}h10v${h * 0.7}z` },
-  { id: "powerplant", angle: 220, color: "#7dd3fc", shape: (h) => `M-5,0L-3,${-h}h6L5,0z` },
-  { id: "generator", angle: 265, color: "#ffd56b", shape: (h) => `M-1,0v${-h}h2v${h}zM-3,${-h}h6v2h-6z` },
-  { id: "farm", angle: 310, color: "#7fd88a", shape: (h) => `M-6,0q3,${-h} 6,0q3,${-h} 6,0z` },
+// Source contours in the 1536 × 1024 concept sheet. The anchors are in
+// planet diameters, so these districts follow the map's continuous zoom.
+export const districts: [string, number, number, string][] = [
+  ["generator",704,235,"M666 191L720 171L733 195L723 232L672 246L671 230L677 229Z"],
+  ["satellite",836,233,"M808 171L815 162L840 176L852 172L860 165L857 188L883 201L877 211L846 196L836 221L864 235L859 246L809 232L818 218L826 216L841 184Z"],
+  ["habitat",769,228,"M721 229L725 207L729 211L738 178L744 198L752 152L758 166L768 107L778 165L785 151L791 192L799 174L805 205L816 219L813 232Z"],
+  ["extractor",939,365,"M905 365L911 311L921 316L937 321L969 301L966 320L951 340L962 364L939 376Z"],
+  ["factory",969,420,"M926 410L932 381L964 373L969 343L975 343L977 378L983 342L995 322L1004 328L991 347L996 391L1001 404L986 417Z"],
+  ["warehouse",930,456,"M904 451L914 416L923 408L936 410L953 414L970 411L980 417L987 449L951 463L914 456Z"],
+  ["powerplant",365,598,"M322 588L324 554L340 534L365 519L395 533L411 573L402 591L377 604L340 600Z"],
+  ["farm",612,451,"M536 421L540 372L560 361L564 334L580 322L598 330L613 313L618 388L629 445L611 459L555 453L551 431Z"],
+  ["flak",694,595,"M646 549L648 543L690 547L717 553L730 579L737 591L689 605L667 596L670 581L686 569L658 560L658 554Z"],
+  ["missileBattery",853,599,"M806 591L845 535L847 550L861 532L859 552L874 536L864 577L875 586L872 600L840 615L809 607Z"],
+  ["shield",768,581,"M724 576L735 548L747 534L771 527L794 535L810 562L818 566L812 582L740 585Z"],
+  ["minefield",766,638,"M732 626L737 598L746 603L751 583L759 593L769 574L780 598L792 583L811 625L770 645Z"],
 ];
-const LIGHTS = [
-  [-8, 2], [5, -4], [9, 7], [-11, -8], [2, 12], [12, -1], [-2, -12], [-14, 4],
-  [4, 3], [8, -11], [-6, 13], [0, -3], [14, 9], [-11, 11], [2, -17], [-17, -3],
-];
-const PLANET_RADIUS = 22;
 
-/** Drawn over the capital: it fills up as its infrastructures grow. Same canvas as the frame. */
-export function capitalSurfaceSvg(buildings: PlanetBuilding[]): string {
-  let lights = 0;
-  const landmarks = LANDMARKS.map(({ id, angle, color, shape }) => {
-    const building = buildings.find((b) => b.id === id);
-    if (!building || building.level <= 0) return "";
-    if (!building.damaged) lights += building.level;
-    const height = Math.min(8, 4 + building.level);
-    return (
-      `<path transform="rotate(${angle}) translate(0,${2 - PLANET_RADIUS})" d="${shape(height)}" ` +
-      `fill="${building.damaged ? "#e8706a" : color}" stroke="#05050f" stroke-width="0.8"/>`
-    );
-  }).join("");
-  const dots = LIGHTS.slice(0, lights)
-    .map(([x, y]) => `<circle cx="${x}" cy="${y}" r="1.3" fill="#ffd56b"/>`)
-    .join("");
-  const half = FRAME_SIZE / 2;
-  return (
-    `<svg xmlns="http://www.w3.org/2000/svg" width="${FRAME_SIZE * 2}" height="${FRAME_SIZE * 2}" ` +
-    `viewBox="${-half} ${-half} ${FRAME_SIZE} ${FRAME_SIZE}">${dots}${landmarks}</svg>`
-  );
-}
+export const districtScale = (level: number) => level <= 0 ? 0 : 0.48 + Math.min(level, 10) * 0.052;
+export const atlasIds = ["generator", "habitat", "satellite", "extractor", "factory", "warehouse",
+  "farm", "powerplant", "missileBattery", "shield", "flak", "minefield"];

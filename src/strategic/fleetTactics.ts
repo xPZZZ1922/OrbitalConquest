@@ -52,3 +52,8 @@ export function isFormation(value: unknown): value is Formation {
 export function isStance(value: unknown): value is Stance {
   return STANCES.some((stance) => stance === value);
 }
+
+/** Only a completed, explicit order authorizes a strike, never proximity alone. */
+export function canStrikeBase(order: number | undefined, baseIndex: number, moving: boolean, queued: number) {
+  return order === baseIndex && !moving && queued === 0;
+}

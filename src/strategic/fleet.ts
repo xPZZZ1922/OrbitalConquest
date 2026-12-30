@@ -1,3 +1,4 @@
+import {armorFactor} from "./expansion";
 import type { Container } from "@babylonjs/gui/2D/controls/container";
 import type { Control } from "@babylonjs/gui/2D/controls/control";
 import { Vector3 } from "@babylonjs/core/Maths/math.vector";
@@ -26,13 +27,14 @@ import {
 } from "./config";
 import type { createExploration } from "./exploration";
 import { combatKind, fightingWeight, maxHpOf, MINE_CHARGES, SCOUT_SCAN_RANGE, type SupportRole } from "./fleetRules";
-import { formationPositions, isFormation, isStance, type Formation, type Stance } from "./fleetTactics";
+import { canStrikeBase, formationPositions, isFormation, isStance, type Formation, type Stance } from "./fleetTactics";
 import { COMBAT_SHIP_POWER, depositTo, distributeDamage } from "./rules";
 import type { Hull } from "./shipArt";
 import { createVesselMarker, placeMarker } from "./shipMarkers";
 import type { AiRaider, CargoShip, ColonistShip, CombatShip, DevelopTarget, PlanetStorage, RadarShip, ShipKind, SupportShip } from "./types";
 
 interface FleetContext {
+  shipBonus:(ship:CombatShip)=>number;
   mapRoot: Container;
   zoomIndependentControls: Control[];
   refreshZoom: () => void;
@@ -43,6 +45,7 @@ interface FleetContext {
   onStockChanged: () => void;
   exploration?: () => ReturnType<typeof createExploration>;
   threats?: () => readonly AiRaider[];
+  speedFactor?: () => number;
   weaponFactor?: () => number;
 }
 
@@ -50,6 +53,7 @@ type FleetShip = CombatShip | RadarShip | SupportShip;
 type ShipTactics = {
   stance: Stance;
   anchor?: Vector3;
+  attackIndex?: number;
   patrol: Vector3[];
   patrolIndex: number;
   explore: boolean;
@@ -228,8 +232,10 @@ export function createFleet(context: FleetContext) {
         return;
       }
       const ship = entry as FleetShip;
+      if("hp" in ship)delete ship.escort;
       const state = shipTactics(ship);
       state.explore = false;
+      state.attackIndex = undefined;
       state.anchor = point;
       if (state.stance === "patrol") {
         if (!append || !state.patrol.length) {
@@ -255,6 +261,7 @@ export function createFleet(context: FleetContext) {
     for (const ship of selectedFleet()) {
       const state = shipTactics(ship);
       if (stance === state.stance && stance !== "hold") continue;
+      state.attackIndex = undefined;
       state.stance = stance;
       state.anchor = (ship.queue.at(-1) ?? ship.target ?? ship.mapPosition).clone();
       if (stance === "hold") {
@@ -340,7 +347,7 @@ export function createFleet(context: FleetContext) {
     const after = distributeDamage(fleet.map((ship) => ship.hp), totalDamage);
     let destroyed = 0;
     fleet.forEach((ship, i) => {
-      ship.hp = after[i];
+      ship.hp = Math.max(0,ship.hp-(ship.hp-after[i])*armorFactor(ship));
       const index = combatShips.indexOf(ship);
       if (ship.hp > 0 || index === -1) return;
       combatShips.splice(index, 1);
@@ -390,9 +397,12 @@ export function createFleet(context: FleetContext) {
 
   // ---- Movement ----
   function shipSpeed(ship: ColonistShip) {
+    return baseSpeed(ship) * (context.speedFactor?.() ?? 1);
+  }
+  function baseSpeed(ship: ColonistShip) {
     if ("hp" in ship) {
       const combat = ship as CombatShip;
-      return combat.carrier ? CARRIER_SPEED : combat.frigate ? FRIGATE_SPEED : COMBAT_SPEED;
+      return context.shipBonus(combat)*(combat.carrier ? CARRIER_SPEED : combat.frigate ? FRIGATE_SPEED : COMBAT_SPEED);
     }
     if ("role" in ship) return SUPPORT_SPEED[(ship as SupportShip).role];
     if ("queue" in ship) return RADAR_SPEED;
@@ -447,7 +457,7 @@ export function createFleet(context: FleetContext) {
 
   function updateCombatTactics(ship: CombatShip, threats: readonly AiRaider[]) {
     const state = tactics.get(ship);
-    if (!state?.anchor || state.stance !== "aggressive" || ship.queue.length) return;
+    if (ship.escort!==undefined || !state?.anchor || state.attackIndex !== undefined || state.stance !== "aggressive" || ship.queue.length) return;
     let distance = AGGRO_RANGE;
     let closest: AiRaider | undefined;
     for (const threat of threats) {
@@ -472,7 +482,7 @@ export function createFleet(context: FleetContext) {
         continue;
       }
       animatedShips.add(ship);
-      if (advance(ship.mapPosition, ship.target, COLONIST_SPEED, dt)) ship.target = null;
+      if (advance(ship.mapPosition, ship.target, shipSpeed(ship), dt)) ship.target = null;
       placeMarker(ship);
     }
     for (const ship of cargoShips) {
@@ -481,7 +491,7 @@ export function createFleet(context: FleetContext) {
         continue;
       }
       animatedShips.add(ship);
-      const arrived = advance(ship.mapPosition, ship.target, CARGO_SPEED, dt);
+      const arrived = advance(ship.mapPosition, ship.target, shipSpeed(ship), dt);
       if (arrived) ship.target = null;
       placeMarker(ship);
       if (arrived && ship.job) {
@@ -534,6 +544,9 @@ export function createFleet(context: FleetContext) {
         if (!entry || typeof entry !== "object" || !("stance" in entry) || !isStance(entry.stance)) return;
         const state = shipTactics(ship);
         state.stance = entry.stance;
+        if ("attackIndex" in entry && typeof entry.attackIndex === "number" && Number.isInteger(entry.attackIndex)) {
+          state.attackIndex = entry.attackIndex;
+        }
         state.anchor = "anchor" in entry ? deserializePoint(entry.anchor) : undefined;
         state.explore = "explore" in entry && entry.explore === true && (radarShips.includes(ship as RadarShip) || ("role" in ship && ship.role === "scout"));
         if ("patrol" in entry && Array.isArray(entry.patrol)) {
@@ -600,6 +613,7 @@ export function createFleet(context: FleetContext) {
     clearCombats: () => clearGroup(selectedCombats),
     clearRadars: () => clearGroup(selectedRadars),
     clearSupports: () => clearGroup(selectedSupports),
+    recallSquad: (id:number)=>selectShips(new Set(combatShips.filter(u=>u.squad===id)),false),
     selectAllCombats: () => selectAll(selectedCombats, combatShips),
     selectAllRadars: () => selectAll(selectedRadars, radarShips),
     selectAllSupports: () => selectAll(selectedSupports, supportShips),
@@ -616,9 +630,24 @@ export function createFleet(context: FleetContext) {
     orderCombatTo: (destination: Vector3, append = false) => orderGroup([...selectedCombats], destination, append),
     orderRadarTo: (destination: Vector3, append = false) => orderGroup([...selectedRadars], destination, append),
     orderSupportTo: (destination: Vector3, append = false) => orderGroup([...selectedSupports], destination, append),
-    attackBase(destination: Vector3, append: boolean) {
+    attackBase(destination: Vector3, append: boolean, planetIndex: number) {
+      for (const ship of selectedCombats) {
+        const state = shipTactics(ship);
+        if (state.stance !== "aggressive") state.stance = "defensive";
+        state.patrol = [];
+      }
       // Slots wider than the contact radius would leave part of a formation unable to attack.
       orderGroup([...selectedCombats, ...selectedSupports, ...selectedRadars], destination, append, true);
+      for (const ship of selectedCombats) shipTactics(ship).attackIndex = planetIndex;
+    },
+    attacking(ship: CombatShip, planetIndex: number) {
+      return canStrikeBase(tactics.get(ship)?.attackIndex, planetIndex, !!ship.target, ship.queue.length);
+    },
+    clearAttack(planetIndex: number) {
+      for (const ship of combatShips) {
+        const state = tactics.get(ship);
+        if (state?.attackIndex === planetIndex) state.attackIndex = undefined;
+      }
     },
     orderSelectedTo(destination: Vector3, append = false) {
       orderGroup(selectedShips().filter((ship) => !("job" in ship) || !ship.job), destination, append);
@@ -662,7 +691,7 @@ export function createFleet(context: FleetContext) {
         stance: stances.size === 1 ? stances.values().next().value : undefined,
         scouts: scouts.length,
         exploring: scouts.length > 0 && scouts.every((ship) => tactics.get(ship)?.explore),
-        shipTypes: [...kinds].map((kind) => SHIP_DEFS.find((def) => def.kind === kind)?.label ?? kind),
+        shipTypes: combats.length===1 && combats[0].callsign && kinds.size===1 ? [combats[0].callsign] : [...kinds].map((kind) => SHIP_DEFS.find((def) => def.kind === kind)?.label ?? kind),
         hp: combats.reduce((sum, ship) => sum + ship.hp, 0),
         maxHp: combats.reduce((sum, ship) => sum + maxHpOf(ship, COMBAT_SHIP_MAX_HP), 0),
         weaponPower: fightingWeight(combats) * COMBAT_SHIP_POWER * (context.weaponFactor?.() ?? 1),

@@ -30,7 +30,7 @@ function eraTimes(nodes: number) {
   const build = (id: string, now: number) => {
     const b = buildings.find((x) => x.id === id)!;
     if (pending.some((p) => p.key === id)) return;
-    const cost = { minerals: buildingCost(b), tools: buildingToolsCost(b) };
+    const cost = { minerals: buildingCost(b, capacity), tools: buildingToolsCost(b) };
     if (cost.minerals > capacity && id !== "warehouse") return build("warehouse", now);
     if (!spendFrom(storage, cost)) return;
     pending.push({

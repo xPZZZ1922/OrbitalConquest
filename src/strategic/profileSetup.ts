@@ -8,7 +8,7 @@ import { Image } from "@babylonjs/gui/2D/controls/image";
 import { DIFFICULTIES, EMBLEMS, readProfile, RULERS, type DifficultyId, type Profile, type RulerId } from "./profile";
 
 const WIDTH = 560;
-const HEIGHT = 520;
+const HEIGHT = 594;
 const CHOICES: RulerId[] = ["builder", "warrior", "scholar"];
 
 function choice(parent: Rectangle, name: string, x: number, y: number, width: number, height: number, onClick: () => void) {
@@ -46,6 +46,7 @@ export function showProfileSetup(ui: AdvancedDynamicTexture, onStart: (profile: 
   const content = place(panel, block("setupContent", "transparent"), 0, 0, WIDTH - 2, HEIGHT - 2);
   write(content, "setupTitle", 0, 14, WIDTH, 28, 20, THEME.warning, "Qui gouvernera ?");
 
+  let systemCount = 5;
   let ruler: RulerId = "builder";
   let emblem = EMBLEMS[0];
   let difficulty: DifficultyId = "normal";
@@ -96,15 +97,22 @@ export function showProfileSetup(ui: AdvancedDynamicTexture, onStart: (profile: 
     return { id, button };
   });
 
-  const start = choice(content, "setupStart", 180, 434, 200, 46, () => {
+  write(content, "setupGalaxyLabel", 20, 416, 520, 20, 12, THEME.muted, "Systèmes");
+  const galaxyButtons = [5, 10, 25, 50].map((count, i) => {
+    const button = choice(content, `setupGalaxy-${count}`, 20 + i * 132, 444, 124, 36, () => {systemCount = count; refresh();});
+    write(button, `setupGalaxyText-${count}`, 0, 7, 124, 22, 14, THEME.text, String(count));
+    return {count, button};
+  });
+  const start = choice(content, "setupStart", 180, 510, 200, 46, () => {
     backdrop.dispose();
-    onStart(readProfile({ name: input.text.slice(0, 28), emblem, ruler, difficulty }));
+    onStart(readProfile({ name: input.text.slice(0, 28), emblem, ruler, difficulty, systemCount }));
   });
   start.color = THEME.activeBorder;
   start.background = THEME.active;
   write(start, "setupStartText", 0, 12, 200, 22, 15, THEME.text, "Commencer");
 
   function refresh() {
+    galaxyButtons.forEach(({count, button}) => highlight(button, count === systemCount));
     rulerButtons.forEach(({ id, button }) => highlight(button, id === ruler));
     emblemButtons.forEach(({ name, button }) => highlight(button, name === emblem));
     difficultyButtons.forEach(({ id, button }) => highlight(button, id === difficulty));

@@ -1,0 +1,284 @@
+.oc-council,
+.oc-launch,
+.oc-battle,
+.oc-film {
+  font:
+    14px/1.4 system-ui,
+    sans-serif;
+  color: #edfaff;
+  --accent: #74f6db;
+}
+.oc-launch,
+.oc-council button,
+.oc-battle button,
+.oc-council input {
+  font: inherit;
+  color: #d9f5ff;
+  cursor: pointer;
+  border: 1px solid #427785;
+  border-radius: 9px;
+  background: #103042;
+  padding: 9px 13px;
+}
+.oc-launch {
+  position: fixed;
+  left: 12px;
+  top: 134px;
+  z-index: 2;
+  background: #081e29ed;
+  font: 600 13px system-ui;
+  letter-spacing: 0.05em;
+}
+.oc-council {
+  background: linear-gradient(130deg, #102938, #060e1c 70%);
+  border: 1px solid #45888c;
+  border-radius: 20px;
+  width: min(860px, 92vw);
+  max-height: 90dvh;
+  box-sizing: border-box;
+  padding: 20px;
+  box-shadow: 0 18px 100px #0009;
+}
+.oc-council[open] {
+  display: flex;
+  flex-direction: column;
+  gap: 14px;
+}
+.oc-council::backdrop {
+  background: #0008179e;
+  backdrop-filter: blur(4px);
+}
+.oc-council header,
+.oc-council nav,
+.oc-council article,
+.oc-battle {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+.oc-council header strong {
+  font-size: 21px;
+  color: var(--accent);
+  margin-right: auto;
+}
+.oc-council header span,
+.oc-council footer {
+  color: #abccdc;
+  font-variant-numeric: tabular-nums;
+  white-space: pre-wrap;
+}
+.oc-council nav {
+  padding-bottom: 12px;
+  border-bottom: 1px solid #285367;
+}
+.oc-council nav button {
+  font-size: 13px;
+  background: transparent;
+  border-color: transparent;
+  padding: 7px 9px;
+}
+.oc-council button.active,
+.oc-battle button.active,
+.oc-council button:enabled:hover,
+.oc-launch:hover,
+.oc-battle button:hover {
+  background: #194457;
+  border-color: var(--accent);
+  color: var(--accent);
+}
+.oc-council button:disabled:not(.active) {
+  opacity: 0.52;
+  cursor: default;
+}
+.oc-council main {
+  overflow: auto;
+  min-height: min(385px, 42dvh);
+  scrollbar-color: #36717c transparent;
+}
+.oc-council article {
+  border-bottom: 1px solid #203c50;
+  padding: 13px 5px;
+}
+.oc-council article div {
+  margin-right: auto;
+  flex: 1 1 170px;
+}
+.oc-council small {
+  display: block;
+  color: #aecadb;
+  font-size: 13px;
+  padding-top: 3px;
+}
+.oc-council input {
+  min-width: 0;
+  width: 145px;
+  cursor: text;
+}
+.oc-path {
+  display: grid;
+  grid-template-columns: repeat(3, 1fr);
+  gap: 22px;
+  padding: 0 3px;
+}
+.oc-path button {
+  white-space: pre-line;
+  position: relative;
+  line-height: 1.6;
+}
+.oc-path button + button:before {
+  position: absolute;
+  content: "→";
+  left: -20px;
+  top: 38%;
+  color: var(--accent);
+}
+.oc-council h3 {
+  color: var(--accent);
+  margin: 10px 3px;
+  font-size: 13px;
+  letter-spacing: 0.12em;
+  text-transform: uppercase;
+}
+.oc-battle {
+  position: fixed;
+  z-index: 10;
+  bottom: 3vh;
+  left: 50%;
+  transform: translateX(-50%);
+  justify-content: center;
+  padding: 12px;
+  background: #061422e8;
+  border: 1px solid var(--accent);
+  border-radius: 14px;
+  width: min(850px, 90vw);
+}
+.oc-film {
+  position: fixed;
+  inset: 0;
+  pointer-events: none;
+  z-index: 7;
+  display: grid;
+  place-content: end center;
+  text-align: center;
+  color: white;
+  text-shadow: 0 2px 8px #000;
+  letter-spacing: 0.16em;
+  font-size: clamp(16px, 3vw, 32px);
+  padding-bottom: 12vh;
+  box-shadow:
+    inset 0 9vh #000,
+    inset 0 -9vh #000;
+  background: linear-gradient(transparent 60%, #00111ecc);
+  animation: reveal-world 3.4s both;
+}
+@keyframes reveal-world {
+  0%,
+  100% {
+    opacity: 0;
+  }
+  20%,
+  75% {
+    opacity: 1;
+  }
+}
+@media (max-width: 650px) {
+  .oc-council {
+    padding: 12px;
+    gap: 6px;
+  }
+  .oc-council header span {
+    order: 3;
+    width: 100%;
+  }
+  .oc-council nav {
+    gap: 2px;
+  }
+  .oc-council button,
+  .oc-battle button {
+    font-size: 12px;
+    padding: 6px;
+  }
+  .oc-path button {
+    min-width: 0;
+    overflow-wrap: anywhere;
+  }
+  .oc-launch {
+    font-size: 11px;
+    left: 62px;
+  }
+  .oc-council footer {
+    font-size: 11px;
+  }
+}
+.oc-collapse {
+  position: absolute;
+  top: 46%;
+  left: 50%;
+  transform: translate(-50%, -50%);
+  width: 22vmin;
+  height: 22vmin;
+}
+.oc-collapse:before {
+  content: "";
+  position: absolute;
+  inset: 0;
+  border-radius: 50%;
+  background: radial-gradient(
+    circle at 28% 30%,
+    #fff2aa,
+    #a95230 42%,
+    #290e22 74%
+  );
+  box-shadow: 0 0 44px #fd7939;
+  animation: oc-nova 3s both;
+}
+.oc-collapse i {
+  position: absolute;
+  width: 7%;
+  height: 5%;
+  background: #ffce82;
+  box-shadow: 0 0 10px #ff6c34;
+}
+@keyframes oc-nova {
+  0% {
+    transform: scale(0.65);
+  }
+  38% {
+    transform: scale(1);
+    filter: brightness(1.6);
+  }
+  44% {
+    filter: brightness(7);
+    box-shadow: 0 0 130px 40px #ffdfab;
+  }
+  56%,
+  100% {
+    transform: scale(1.6);
+    opacity: 0;
+  }
+}
+.oc-council .oc-flag {
+  display: inline-grid;
+  place-items: center;
+  width: 44px;
+  height: 28px;
+  color: #fff;
+  background: linear-gradient(130deg,var(--accent) 28%,#11344c 29% 71%,var(--accent) 72%);
+  text-shadow: 0 1px 3px #000;
+  font-size: 17px;
+  vertical-align: middle;
+  margin-right: 6px;
+}
+.oc-council .oc-flag-1 {
+  background: linear-gradient(var(--accent) 18%,#11344c 18% 82%,var(--accent) 82%);
+}
+.oc-council .oc-flag-2 {
+  background: linear-gradient(90deg,var(--accent) 25%,#11344c 25% 75%,var(--accent) 75%);
+}
+
+.oc-council select{font:inherit;color:#e9fbff;background:#102338;border:1px solid #396173;border-radius:7px;padding:8px;max-width:175px}
+.oc-council nav{flex-wrap:wrap}
+.oc-council article{flex-wrap:wrap}
+.oc-council main{min-height:100px}
+@media(max-height:600px){.oc-council nav{flex-wrap:nowrap;overflow-x:auto;flex-shrink:0}.oc-council header{gap:4px}}

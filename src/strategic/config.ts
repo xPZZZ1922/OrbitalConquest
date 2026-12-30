@@ -65,7 +65,7 @@ export const POPULATION_GROWTH_PER_TICK = 0.15;
 
 /** Pixels-per-map-unit at zoom scale 1. */
 export const BASE_SCALE = 26;
-export const MAX_ZOOM = 2.4;
+export const MAX_ZOOM = 4;
 export const DRAG_THRESHOLD_PX = 4;
 export const JOURNAL_MAX_ENTRIES = 50;
 

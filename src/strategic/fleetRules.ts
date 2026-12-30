@@ -56,8 +56,8 @@ interface Spot {
 export const isSupportRole = (value: unknown): value is SupportRole => SUPPORT_ROLES.includes(value as SupportRole);
 
 /** The hull points a fighter or a frigate starts with, and heals back up to. */
-export const maxHpOf = (ship: { frigate?: boolean; carrier?: boolean }, fighterHp: number) =>
-  ship.carrier ? CARRIER_MAX_HP : ship.frigate ? FRIGATE_MAX_HP : fighterHp;
+export const maxHpOf = (ship: { titan?:boolean; frigate?: boolean; carrier?: boolean }, fighterHp: number) =>
+  ship.titan ? CARRIER_MAX_HP*3 : ship.carrier ? CARRIER_MAX_HP : ship.frigate ? FRIGATE_MAX_HP : fighterHp;
 
 /** How many fighters a group is worth. */
 export const fightingWeight = (ships: Array<{ frigate?: boolean; carrier?: boolean }>) =>

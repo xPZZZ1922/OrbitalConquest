@@ -1,3 +1,6 @@
+import { Image } from "@babylonjs/gui/2D/controls/image";
+import { shipSprites, shipHeading } from "./shipArt";
+import { routeEnds,type Expansion } from "./expansion";
 import type { AdvancedDynamicTexture } from "@babylonjs/gui/2D/advancedDynamicTexture";
 import type { Container } from "@babylonjs/gui/2D/controls/container";
 import { Control } from "@babylonjs/gui/2D/controls/control";
@@ -12,10 +15,13 @@ import type { Civilization, EmpireColony, EmpireSave, EmpireWorld, MapPoint, Pro
 import { createButton, createSidePanel, createText } from "./ui";
 
 interface EmpireViewOptions {
+  expansion:Expansion;
   mapRoot: Container;
   interfaceRoot: AdvancedDynamicTexture;
   home: EmpireColony;
   colonies(): readonly EmpireColony[];
+  canTrade(index:number):boolean;
+  exchange(index:number):boolean;
   worlds(): readonly EmpireWorld[];
   eraIndex(): number;
   saved?: EmpireSave;
@@ -53,7 +59,7 @@ export function createEmpireView(options: EmpireViewOptions) {
   const { panel, body } = createSidePanel(options.interfaceRoot, "empirePanel", "Empire galactique", 554);
   const borders = new Map<string, Ellipse>();
   const stations = new Map<string, Rectangle>();
-  const convoys = new Map<string, Rectangle>();
+  const convoys = new Map<string, Image>();
   const routes = new Map<string, Rectangle>();
   const hideRemoved = <T extends Control>(controls: Map<string, T>, active: ReadonlySet<string>) => {
     for (const [id, control] of controls) {
@@ -113,7 +119,7 @@ export function createEmpireView(options: EmpireViewOptions) {
   });
   const pact = createButton("empirePact", "", { width: 272, height: 34 }, () => {
     const id = knownContacts()[alienIndex];
-    if (id && canAct() && empire.signPact(id, options.worlds(), home)) options.onChange();
+    if (id && options.canTrade(alienIds.indexOf(id)) && canAct() && empire.signPact(id, options.worlds(), home)) options.onChange();
     refreshPanel();
   });
   for (const control of [selectedColony, switchProjects, ...builds.map(({ button }) => button), fleet, alienSwitch, intel, pact]) body.addControl(control);
@@ -166,7 +172,7 @@ export function createEmpireView(options: EmpireViewOptions) {
     const price = { alloys: CIVILIZATIONS[id].price };
     const ready = empire.project(home.key, "station")?.complete === 1;
     pact.disabledColor = "#182e43";
-    pact.isEnabled = canAct() && ready && !alien.pact && canAffordFrom(home.storage, price);
+    pact.isEnabled = options.canTrade(alienIds.indexOf(alien.id)) && canAct() && ready && !alien.pact && canAffordFrom(home.storage, price);
     if (pact.textBlock) pact.textBlock.text = alien.pact ? "Pacte commercial actif"
       : ready ? `${tr("Pacte commercial")} · ${formatCost(price).map(tr).join(" · ")}`
       : "Station commerciale requise à la capitale";
@@ -193,14 +199,14 @@ export function createEmpireView(options: EmpireViewOptions) {
   function draw(colonies: readonly EmpireColony[], worlds: readonly EmpireWorld[]) {
     const scale = Math.max(0.02, options.scale());
     const seenBorders = new Set<string>();
-    for (const border of empire.borders(colonies, worlds)) {
+    for (const border of options.expansion.borders ? empire.borders(colonies, worlds) : []) {
       seenBorders.add(border.id);
       let control = borders.get(border.id);
       if (!control) {
         control = new Ellipse(`influence-${border.id}`);
         control.isHitTestVisible = false;
         control.color = border.owner === "player" ? "#66ceeb" : CIVILIZATIONS[border.owner].color;
-        control.background = `${control.color}18`;
+        control.background = `${control.color}32`;
         control.alpha = 0.6;
         control.zIndex = -1;
         mapRoot.addControl(control);
@@ -224,14 +230,43 @@ export function createEmpireView(options: EmpireViewOptions) {
       const radius = 43 / (scale * BASE_SCALE);
       position(icon, { x: colony.mapPosition.x + Math.cos(angle) * radius, z: colony.mapPosition.z + Math.sin(angle) * radius });
     }
+    options.expansion.forts.forEach((point,i)=>{
+      const id="fort-"+i;
+      seenStations.add(id);
+      const control=marker(stations,id,"shield","#ffc75d",32);
+      control.scaleX=control.scaleY=1/scale;
+      position(control,point);
+    });
+    options.expansion.routes.forEach(({den},i)=>{
+      if(!den)return;
+      const id="pirate-"+i;
+      seenStations.add(id);
+      const icon=marker(stations,id,"shield","#ff6659",31);
+      icon.scaleX=icon.scaleY=1/scale;
+      position(icon,den);
+    });
     hideRemoved(stations, seenStations);
     const seenConvoys = new Set<string>();
-    for (const convoy of empire.state.convoys) {
+    const merchants=options.expansion.routes.flatMap((route,i)=>{
+      const {start,end}=routeEnds(route,colonies);
+      if(!start||!end)return [];
+      return [{route:"merchant-"+i,from:start.mapPosition,to:end.key,travel:route.progress,duration:1,
+        amount:route.amount,resource:route.goods}];
+    });
+    for (const convoy of [...empire.state.convoys,...merchants]) {
       const destination = colonies.find((colony) => colony.key === convoy.to)?.mapPosition;
       if (!destination) continue;
       seenConvoys.add(convoy.route);
       const color = CIVILIZATIONS[convoy.route as Civilization]?.color ?? "#77e4bd";
-      const icon = marker(convoys, convoy.route, "cargo", color, 17);
+      let icon=convoys.get(convoy.route);
+      if(!icon){
+        icon=new Image(convoy.route,shipSprites("cargo").hull);
+        icon.isHitTestVisible=false;
+        icon.widthInPixels=icon.heightInPixels=32;icon.zIndex=5;
+        mapRoot.addControl(icon);convoys.set(convoy.route,icon);
+      }
+      icon.rotation=shipHeading(convoy.from.x,convoy.from.z,destination)??0;
+      icon.alpha=convoy.amount?1:.58;
       icon.scaleX = icon.scaleY = 1 / scale;
       position(icon, convoyPosition(convoy, destination));
       let route = routes.get(convoy.route);
@@ -239,7 +274,7 @@ export function createEmpireView(options: EmpireViewOptions) {
         route = new Rectangle(`route-${convoy.route}`);
         route.thickness = 0;
         route.background = color;
-        route.alpha = 0.24;
+        route.alpha = 0.55;
         route.isHitTestVisible = false;
         mapRoot.addControl(route);
         routes.set(convoy.route, route);
@@ -259,7 +294,9 @@ export function createEmpireView(options: EmpireViewOptions) {
   return {
     panel,
     open: () => { panel.isVisible = true; refreshPanel(); },
+    pact:(i:number)=>options.canTrade(i)&&empire.signPact(empire.state.aliens[i].id,options.worlds(),home),
     save: empire.save,
+    state: empire.state,
     isClaimed: empire.isClaimed,
     surveillanceRange: empire.surveillanceRange,
     defensePower: empire.defensePower,
@@ -269,7 +306,7 @@ export function createEmpireView(options: EmpireViewOptions) {
       const colonies = options.colonies();
       const worlds = options.worlds();
       const completing = empire.state.projects.filter(item => item.remaining > 0 && item.remaining <= dt);
-      empire.update(dt, options.eraIndex(), home, colonies, worlds);
+      empire.update(dt, options.eraIndex(), home, colonies, worlds, options.exchange);
       for (const project of completing) {
         const colony = colonies.find(item => item.key === project.colony);
         if (colony && project.remaining === 0) options.onComplete(colony);

@@ -212,7 +212,31 @@ export function createBattleFx(mapRoot: Container, saved: Point[] = []) {
 
   return {
     debris: () => layer.wrecks.map(p => ({ ...p })),
+    salvage(at:Point){
+      const i=layer.wrecks.indexOf(at);
+      if(i>=0)layer.wrecks.splice(i,1);
+    },
+    nearby: (visible:(pos:{x:number;z:number})=>boolean) =>
+      layer.wrecks.find(w=>visible({x:w.x/BASE_SCALE,z:w.y/BASE_SCALE})),
     skirmish,
+    volley(from:Vector3,to:Vector3){
+      const a=mapPoint(from),b=mapPoint(to);
+      missile(a,b,WIN,0,38);
+      missile(a,b,WIN,.17,-38);
+      laser(a,b,WIN,.28);
+    },
+    damage(at:Vector3,severity:number){
+      const center=mapPoint(at);
+      for(let i=0;i<Math.ceil(severity*6);i++){
+        const x=center.x+Math.random()*20-10,y=center.y+Math.random()*16-8;
+        layer.add(i*.08,.58,(ctx,t)=>{
+          ctx.globalAlpha=(1-t)*.85;
+          ctx.fillStyle=t<.35?"#ffbb55":"#694f50";
+          ring(ctx,{x:x+8*t,y:y-19*t},1+4*t);
+          ctx.fill();
+        });
+      }
+    },
     blast: (at: Vector3, color = "#ffd27a") => blast(mapPoint(at), color, 0),
     update: (dt: number) => layer.update(dt),
   };

@@ -12,6 +12,7 @@ export const hullColors = {
   scout: "#ffe84a",
   interceptor: "#ff8a4a",
   carrier: "#5a8fd8",
+  titan: "#d9ae55",
   jammer: "#9aa6ff",
   diplomat: "#e8e8f0",
   minelayer: "#d0a040",
@@ -84,6 +85,16 @@ const hulls: Record<Hull, string> = {
     <path fill="url(#metal)" stroke-width="2" d="M48 9 53 38 48 62 43 38Z"/>
     <path fill="url(#glass)" stroke-width="2" d="M48 17 51 31 48 36 45 31Z"/>
     <path stroke="#ffd2b0" d="M18 66 34 50M78 66 62 50M42 70H54"/> `,
+  titan: `
+    <path fill="url(#metal)" d="M48 3 64 26 84 38 91 67 67 61 60 75H36L29 61 5 67 12 38 32 26Z"/>
+    <path fill="url(#paint)" d="M48 5 59 25 56 66H40L37 25Z"/>
+    <g stroke-width="2.4">
+    <path fill="#152842" d="M12 42 29 33V58L9 62ZM84 42 67 33V58L87 62Z"/>
+    <path stroke="#ffe5a4" d="M16 46 24 42M15 51 24 47M80 46 72 42M81 51 72 47"/>
+    <path fill="url(#metal)" d="M24 15H31V30H24ZM65 15H72V30H65Z"/>
+    <path fill="url(#glass)" d="M41 30 48 22 55 30V42L48 47 41 42Z"/>
+    <path stroke="#8bffff" d="M14 66H25M71 66H82M39 71H57"/>
+    <circle fill="#a7eaff" cx="48" cy="55" r="5"/></g>`,
   carrier: `
     <path fill="url(#metal)" d="M30 6H66L78 22V80L66 90H30L18 80V22Z"/>
     <path fill="url(#paint)" d="M6 24H26V76H6ZM70 24H90V76H70Z"/>
@@ -135,7 +146,7 @@ const sprites = new Map<Hull, { hull: string; exhaust: string }>();
 const shadow: Record<Hull, string> = {
   colonist: "#058359", cargo: "#e77710", combat: "#1344e0", radar: "#058388", raider: "#bc093b",
   frigate: "#2a3fd0", repair: "#7fd8a0", drill: "#d15a08", saboteur: "#5a1fb0", scout: "#d1a008", troop: "#5a7a1a",
-  interceptor: "#c24a08", carrier: "#2a509a", jammer: "#4a56c8", diplomat: "#9a9aae", minelayer: "#9a6e10", builder: "#7a8a20",
+  interceptor: "#c24a08", carrier: "#2a509a", titan: "#90521e", jammer: "#4a56c8", diplomat: "#9a9aae", minelayer: "#9a6e10", builder: "#7a8a20",
 };
 export function shipSprites(role: Hull) {
   const cached = sprites.get(role);

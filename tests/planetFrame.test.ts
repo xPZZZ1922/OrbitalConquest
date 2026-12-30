@@ -1,6 +1,6 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { cachedPlanetSvg, capitalSurfaceSvg, frameLook, frameSvg } from "../src/strategic/planetFrame.ts";
+import { cachedPlanetSvg, districts, districtScale, atlasIds, frameLook, frameSvg } from "../src/strategic/planetFrame.ts";
 
 const defences = (level: number) => ["shield", "flak", "minefield", "missileBattery"].map((id) => building(id, level));
 const building = (id: string, level: number, damaged = false) => ({ id, name: id, icon: "", level, damaged, baseCost: 1, costGrowth: 1 });
@@ -45,9 +45,9 @@ test("only the capital is crowned", () => {
   assert.ok(!frameSvg(look, false).includes("#ffd98a"));
 });
 
-test("the capital shows what is built, and what is damaged", () => {
-  assert.ok(!capitalSurfaceSvg([building("farm", 0)]).includes("<path"));
-  assert.ok(capitalSurfaceSvg([building("farm", 2)]).includes("<circle"));
-  const broken = capitalSurfaceSvg([building("farm", 2, true)]);
-  assert.ok(broken.includes("#e8706a") && !broken.includes("<circle"));
+test("each district has a card, an illustration and ten growth stages", () => {
+  assert.deepEqual(districts.map(([id]) => id).sort(), [...atlasIds].sort());
+  assert.equal(new Set(atlasIds).size, 12);
+  assert.equal(districtScale(0), 0);
+  assert.equal(new Set(Array.from({length:10}, (_, i) => districtScale(i + 1))).size, 10);
 });

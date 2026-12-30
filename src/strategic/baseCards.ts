@@ -32,7 +32,7 @@ export function buildingCard(target: DevelopTarget, b: PlanetBuilding, busy: boo
     const price = repairCost(b);
     return {
       id: b.id,
-      image: b.icon,
+      image: b.icon, level:b.level,
       name: buildingDisplayName(b),
       detail: `Niveau ${b.level}`,
       effect: "Endommagé : hors service",
@@ -41,14 +41,14 @@ export function buildingCard(target: DevelopTarget, b: PlanetBuilding, busy: boo
       state: target.storage.minerals >= price ? "ok" : "no",
     };
   }
-  const cost = buildingCost(b);
+  const cost = buildingCost(b, target.capacity);
   const tools = buildingToolsCost(b);
   let action = b.level === 0 ? "Construire" : "Améliorer";
   if (Math.max(cost, tools) > target.capacity) action = "Stockage insuffisant";
   if (busy) action = "En cours…";
   return {
     id: b.id,
-    image: b.icon,
+    image: b.icon, level:b.level,
     name: buildingDisplayName(b),
     detail: `Niveau ${b.level}`,
     effect: buildingEffect(target.buildings, b.id, target.specialization, alloysDiscovered, 60_000 / PASSIVE_TICK_MS, target.biome, target.samples),

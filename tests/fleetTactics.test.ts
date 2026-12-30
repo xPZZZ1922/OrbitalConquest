@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import { createExploration } from "../src/strategic/exploration.ts";
-import { formationPositions } from "../src/strategic/fleetTactics.ts";
+import { canStrikeBase, formationPositions } from "../src/strategic/fleetTactics.ts";
 
 test("line and column formation slots face the direction of travel", () => {
   const origin = { x: 0, z: 0 };
@@ -36,4 +36,13 @@ test("auto-exploration skips charted or reserved destinations and stops at the m
   assert(Math.hypot(second.x, second.z) <= 15);
   survey.scan(origin, 15);
   assert.equal(survey.nearestUnknown(origin, 5, []), undefined);
+});
+
+test("arriving at a hostile planet without a matching attack order never authorizes fire", () => {
+  assert.equal(canStrikeBase(undefined, 4, false, 0), false);
+  assert.equal(canStrikeBase(3, 4, false, 0), false);
+  assert.equal(canStrikeBase(4, 4, true, 0), false);
+  assert.equal(canStrikeBase(4, 4, false, 1), false);
+  assert.equal(canStrikeBase(4, 4, false, 0), true);
+  assert.equal(canStrikeBase(0, 0, false, 0), true);
 });

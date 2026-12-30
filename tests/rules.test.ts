@@ -76,3 +76,26 @@ test("cooldown and time formatting", () => {
   assert.equal(missionCooldownRemaining(1000, 2000), 0);
   assert.equal(formatMs(65_000), "1:05");
 });
+
+test("missiles support fleet assaults but cannot attack on their own", async () => {
+  const { baseAssaultPower } = await import("../src/strategic/rules.ts");
+  assert.equal(baseAssaultPower(0, 100), 0);
+  assert.equal(baseAssaultPower(10, 0), 10);
+  assert.equal(baseAssaultPower(10, 2), 16);
+});
+
+test("warehouse upgrades fit the current stock on moons, colonies and home", () => {
+  const warehouse = building("warehouse", 7);
+  assert.equal(buildingCost(warehouse, 1700), 1700);
+  assert.equal(buildingToolsCost(warehouse), 26);
+  assert.equal(buildingCost(warehouse, 2300), 1709);
+  assert.equal(buildingCost(building("factory", 7), 1700), 1709);
+  for (const initial of [220, 300, 900]) {
+    for (let level = 0; level < 10; level++) {
+      const capacity = initial + level * 200;
+      const b = building("warehouse", level);
+      const stock = { ...emptyStorage(), minerals: capacity, tools: capacity };
+      assert.ok(spendFrom(stock, { minerals: buildingCost(b, capacity), tools: buildingToolsCost(b) }));
+    }
+  }
+});

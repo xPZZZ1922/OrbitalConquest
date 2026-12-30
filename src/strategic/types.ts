@@ -73,6 +73,11 @@ export interface CargoShip extends ColonistShip {
 }
 
 export interface CombatShip extends ColonistShip {
+  titan?: boolean; escort?:number;
+  squad?: number; modules?: number; callsign?: string;
+  veterancy?: number;
+  specialty?: number;
+  flagship?: boolean;
   hp: number;
   /** A heavy hull: more hull points, worth several fighters in a fight, slower. */
   frigate?: boolean;
@@ -109,6 +114,7 @@ export interface AiBase {
 }
 
 export interface AiRaider extends ColonistShip {
+  invasion?: number;
   power: number;
   /** Without radar coverage of the launching base, the alert only comes once the raider is close. */
   warned: boolean;
@@ -227,6 +233,7 @@ export interface SavedCargoJob {
 
 /** Fields added after v1 are optional so older saves keep loading. */
 export interface SaveData {
+  expansion?: import('./expansion').Expansion;
   empire?: EmpireSave;
   profile?: Profile;
   diplomacy?: Diplomacy;
@@ -237,6 +244,7 @@ export interface SaveData {
   playMs?: number;
   stealthLevel?: number;
   version: 1;
+  frontiers?: import("./frontiers").Frontiers;
   currentEraIndex: number;
   alloysDiscovered: boolean;
   discovered: boolean[];
@@ -257,11 +265,11 @@ export interface SaveData {
   mineables: SavedMineableState[];
   colonistShips: SavedShip[];
   cargoShips?: Array<SavedShip & { job?: SavedCargoJob }>;
-  combatShips?: Array<SavedShip & { hp?: number; frigate?: boolean; carrier?: boolean; queue?: Array<{ x: number; z: number }> }>;
+  combatShips?: Array<SavedShip & { titan?:boolean; escort?:number; squad?: number; modules?: number; callsign?: string; veterancy?: number; specialty?: number; flagship?: boolean; hp?: number; frigate?: boolean; carrier?: boolean; queue?: Array<{ x: number; z: number }> }>;
   supportShips?: Array<SavedShip & { role: string; charges?: number; queue?: Array<{ x: number; z: number }> }>;
   radarShips?: Array<SavedShip & { queue?: Array<{ x: number; z: number }> }>;
   /** Enemy raids in flight; `target` is the key of the planet they are heading for. */
-  raiders?: Array<{ x: number; z: number; power: number; warned: boolean; target: string }>;
+  raiders?: Array<{ x: number; z: number; power: number; warned: boolean; invasion?: number; target: string }>;
   aiBases?: Array<{ planetIndex: number; alive: boolean; power: number; assaults?: number; raidCooldownMs?: number; intelUntil?: number; alertUntil?: number }>;
   homeIntegrity?: number;
   stats?: GameStats;

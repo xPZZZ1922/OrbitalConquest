@@ -1,3 +1,5 @@
+import {levelUrl} from "./levelArt";
+import { atlasIds } from "./planetFrame";
 import type { AdvancedDynamicTexture } from "@babylonjs/gui/2D/advancedDynamicTexture";
 import { Button } from "@babylonjs/gui/2D/controls/button";
 import { Control } from "@babylonjs/gui/2D/controls/control";
@@ -9,6 +11,7 @@ import { block, createCard, createIcon, iconSource, label, place, THEME, type Ic
 export type BaseTab = "buildings" | "fleet" | "ships" | "defences";
 
 export interface BaseCard {
+  level?:number;
   id: string;
   /** Either a sprite or a line icon. */
   image?: string;
@@ -190,7 +193,12 @@ export function createBasePanel(ui: AdvancedDynamicTexture, actions: BaseActions
           if (!data || !card.isVisible) return;
           id = data.id;
           const dim = data.state === "locked";
-          image.source = data.image ?? iconSource(data.icon ?? "building", dim ? "#5d6b86" : data.color ?? THEME.text);
+          const art=data.level&&data.level<10?levelUrl(id,data.level):undefined;
+          const sprite = art?-1:atlasIds.indexOf(id);
+          image.sourceLeft = sprite < 0 ? 0 : (sprite % 4) * 362;
+          image.sourceTop = sprite < 0 ? 0 : Math.floor(sprite / 4) * 362;
+          image.sourceWidth = image.sourceHeight = sprite < 0 ? 0 : 362;
+          image.source = sprite >= 0 ? "assets/infrastructure.png" : art??data.image ?? iconSource(data.icon ?? "building", dim ? "#5d6b86" : data.color ?? THEME.text);
           title.text = data.name;
           title.color = dim ? THEME.muted : THEME.text;
           detail.text = data.detail;

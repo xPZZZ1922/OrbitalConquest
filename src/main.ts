@@ -76,7 +76,7 @@ if (import.meta.env.PROD && "serviceWorker" in navigator) {
 
 engine.runRenderLoop(() => {
   if (!mission) {
-    strategic.scene.render();
+    strategic.render();
     return;
   }
   // The map keeps living while the player is on foot.

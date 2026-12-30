@@ -4,6 +4,20 @@ Jeu de science-fiction dans le navigateur : une carte galactique vue de dessus (
 colonies, flottes) et des missions à pied à la troisième personne. En solo contre l'ordinateur,
 sans serveur : la sauvegarde reste dans votre navigateur.
 
+## Conseil galactique
+
+Ouvrez le **Conseil** avec **B** ou son bouton sur la carte. La simulation continue pendant la consultation.
+
+- **Galaxie** permet de rejoindre les étoiles découvertes pour 35 unités d’énergie dès l’âge spatial. Choisissez 5, 10, 25 ou 50 systèmes au début d’une nouvelle campagne. Les anciennes parties gardent leur carte. Sélectionnez un éclaireur puis activez l’exploration automatique. Les trous noirs attirent les vaisseaux, les failles temporelles accélèrent le trajet, les champs IEM le ralentissent et les portails transportent les unités.
+- **Commerce** permet de choisir deux ports, le fret aller et retour et la capacité du marchand. Sélectionnez des chasseurs puis cliquez sur **Affecter** pour escorter le convoi. Deux combattants à moins de 7 unités peuvent détruire un repaire pirate. Les pénuries, la guerre et les pirates font monter les cours du marché.
+- **Mondes** affiche le bonheur et propose festivals, migrations et secours après une catastrophe. Depuis cet onglet, visitez une colonie ou un vaisseau et explorez une épave. Après la première récupération locale, approchez un combattant à moins de 10 unités de débris de bataille. Dans une épave, rejoignez les balises et interagissez avec **E**.
+- **Au sol**, ouvrez la construction avec **B**. Les touches **7, 8, 9, 0** placent respectivement une tourelle, un mur, un extracteur et un générateur. Les tourelles et extracteurs ont besoin d’un générateur à moins de 12 unités. Les installations durent le temps de la sortie.
+- **Flottes** permet de construire le Titan pour 800 crédits et 400 alliages à partir de l’ère coloniale. Son hangar déploie des chasseurs avec les ressources de la capitale.
+- **Recherche, Société et Marché** permettent de répartir les crédits entre technologies, recrutement et achats. Des impôts élevés risquent de déclencher une révolte. Les gouverneurs de l’onglet **Colonies** utilisent le stock local.
+- **Diplomatie** donne accès aux civilisations rencontrées. Les alliances donnent accès aux secours mutuels, aux renseignements et aux frappes conjointes. Trois combattants à moins de 8 unités imposent un blocus. En guerre, approchez les combattants à moins de six unités d’un monde ennemi, bombardez ses défenses puis faites débarquer un transport de troupes.
+- **Armée** permet de promouvoir un vaisseau amiral et de lancer un combat tactique sur alerte. Les pertes sont conservées après un retrait. **Identité** regroupe les noms, couleurs, emblèmes et cinématiques.
+- **Survie** ajoute définitivement des vagues à la partie en cours. Le classement des cinq meilleurs scores est local au navigateur.
+
 | ![La carte](docs/carte.png) | ![La base](docs/base.png) |
 | --- | --- |
 | ![L'arbre des technologies](docs/technologies.png) | ![Un assaut au sol](docs/assaut.png) |

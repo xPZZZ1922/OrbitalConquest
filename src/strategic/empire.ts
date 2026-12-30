@@ -54,6 +54,8 @@ interface Project {
   remaining: number;
 }
 interface AlienState {
+  port?:string;
+  reserve?:number; factories?:number; blocked?:number; research?:number;
   id: Civilization;
   claims: number[];
   tech: number;
@@ -165,13 +167,25 @@ export function createEmpire(saved?: EmpireSave) {
     return true;
   }
 
-  function developAliens(home: EmpireColony, worlds: readonly EmpireWorld[], playerBorders: readonly Border[]) {
+  function developAliens(home: EmpireColony, worlds: readonly EmpireWorld[], playerBorders: readonly Border[], exchange:(index:number)=>boolean) {
     const eligible = worlds.filter((world) => !world.colonized && !world.reserved);
     for (const alien of state.aliens) {
       const spec = CIVILIZATIONS[alien.id];
       alien.claims = alien.claims.filter((index) => eligible.some((world) => world.index === index));
       alien.age += SIMULATION_STEP;
-      alien.tech = Math.min(6, spec.initialTech + Math.floor(alien.age / spec.ageSeconds));
+      alien.reserve ??= 100;
+      alien.factories ??= 0;
+      alien.research ??= Math.max(0,alien.tech-spec.initialTech);
+      alien.blocked=Math.max(0,(alien.blocked??0)-SIMULATION_STEP);
+      if(alien.blocked)continue;
+      alien.reserve+=2+alien.claims.length*3+alien.factories*2;
+      if(alien.reserve>=140 && alien.factories<alien.claims.length){
+        alien.reserve-=60;alien.factories++;
+      }
+      if(alien.age>=(alien.research+1)*spec.ageSeconds && alien.reserve>=100 && alien.tech<6){
+        alien.reserve-=100;alien.research++;
+      }
+      alien.tech=Math.min(6,spec.initialTech+alien.research+Number(exchange(state.aliens.indexOf(alien))));
       const targetCount = Math.min(spec.limit, 1 + alien.tech - spec.initialTech);
       if (alien.claims.length >= targetCount) continue;
       const centers = eligible.filter((world) => alien.claims.includes(world.index));
@@ -184,7 +198,7 @@ export function createEmpire(saved?: EmpireSave) {
         return proximity - (world.specialization === spec.focus ? 22 : 0);
       };
       candidates.sort((a, b) => score(a) - score(b) || a.index - b.index);
-      if (candidates[0]) alien.claims.push(candidates[0].index);
+      if(candidates[0] && alien.reserve>=70){alien.reserve-=70;alien.claims.push(candidates[0].index);}
     }
     claimed = new Set(state.aliens.flatMap((alien) => alien.claims));
   }
@@ -208,18 +222,19 @@ export function createEmpire(saved?: EmpireSave) {
     launch(route, colony.mapPosition, home, resource, amount, 5);
   }
 
-  function launchForeign(home: EmpireColony, worlds: readonly EmpireWorld[]) {
+  function launchForeign(home: EmpireColony, worlds: readonly EmpireWorld[],colonies:readonly EmpireColony[]) {
     for (const alien of state.aliens) {
-      if (!alien.pact || state.convoys.some((convoy) => convoy.route === alien.id)) continue;
+      if (alien.blocked || !alien.pact || state.convoys.some((convoy) => convoy.route === alien.id)) continue;
       const capital = worlds.find((world) => world.visible && alien.claims.includes(world.index));
       const spec = CIVILIZATIONS[alien.id];
-      if (capital && home.storage[spec.export] < home.capacity) {
-        launch(alien.id, capital.pos, home, spec.export, 10 + alien.tech * 3, 4 + alien.tech * 0.4);
+      const port=colonies.find(p=>p.key===alien.port)??home;
+      if (capital && port.storage[spec.export] < port.capacity) {
+        launch(alien.id, capital.pos, port, spec.export, 10 + alien.tech * 3, 4 + alien.tech * 0.4);
       }
     }
   }
 
-  function update(dt: number, era: number, home: EmpireColony, colonies: readonly EmpireColony[], worlds: readonly EmpireWorld[]) {
+  function update(dt: number, era: number, home: EmpireColony, colonies: readonly EmpireColony[], worlds: readonly EmpireWorld[], exchange = (_index:number)=>false) {
     if (era < SPACE_AGE_ERA_INDEX || !Number.isFinite(dt) || dt <= 0) return;
     const byKey = new Map(colonies.map((colony) => [colony.key, colony]));
     for (const item of state.projects) {
@@ -241,7 +256,7 @@ export function createEmpire(saved?: EmpireSave) {
     state.elapsed += dt;
     if (state.elapsed < SIMULATION_STEP) return;
     state.elapsed %= SIMULATION_STEP;
-    developAliens(home, worlds, borders(colonies, [], false));
+    developAliens(home, worlds, borders(colonies, [], false), exchange);
     for (const item of state.projects) {
       const colony = byKey.get(item.colony);
       if (!colony || !item.complete) continue;
@@ -250,7 +265,7 @@ export function createEmpire(saved?: EmpireSave) {
       if (item.kind === "swarm") depositTo(colony.storage, "energy", item.complete * 6, colony.capacity);
       if (item.kind === "foundry") depositTo(colony.storage, "alloys", item.complete * 3, colony.capacity);
     }
-    launchForeign(home, worlds);
+    launchForeign(home, worlds,colonies);
   }
 
   function portalArrival(from: MapPoint, to: MapPoint, colonies: readonly EmpireColony[]): MapPoint | undefined {

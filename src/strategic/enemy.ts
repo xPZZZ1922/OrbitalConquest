@@ -23,11 +23,11 @@ import {
   SPACE_AGE_ERA_INDEX,
 } from "./config";
 import { DIPLOMAT_TRUCE_BONUS_MS, diplomatEffect, leaderOf, raidIntervalFactor, tickDiplomacy, type Diplomacy, type LeaderEvent } from "./diplomacy";
-import { coveringMines, fightingWeight, interceptFactor, jamChance, MINE_DAMAGE_FACTOR, SABOTAGE_DELAY_MS, SABOTAGE_POWER_CUT } from "./fleetRules";
+import { coveringMines, interceptFactor, jamChance, MINE_DAMAGE_FACTOR, SABOTAGE_DELAY_MS, SABOTAGE_POWER_CUT } from "./fleetRules";
 import { chooseRaidTarget, delayRaid, raidDue } from "./raidStrategy";
 import type { Fleet } from "./fleet";
 import type { Difficulty, Ruler } from "./profile";
-import { buildingLevel, COMBAT_SHIP_POWER, MISSILE_DAMAGE_PER_LEVEL, formatMs, raidOutcome, sackStorage } from "./rules";
+import { buildingLevel, COMBAT_SHIP_POWER, baseAssaultPower, formatMs, raidOutcome, sackStorage } from "./rules";
 import type { createBattleFx } from "./battleFx";
 import { createVesselMarker, placeMarker } from "./shipMarkers";
 import type { AiBase, AiRaider, CombatShip, DevelopTarget, GameStats } from "./types";
@@ -41,6 +41,10 @@ export interface EnemyPlanet {
 }
 
 interface EnemyContext {
+  occupy:(target:DevelopTarget,index:number)=>void;
+  onBaseClick: (base: AiBase) => void;
+  experience: (ships: CombatShip[]) => void;
+  strength: (ships: CombatShip[]) => number;
   stationPower: (key: string) => number;
   monitored: (base: AiBase) => boolean;
   mapRoot: Container;
@@ -63,6 +67,7 @@ interface EnemyContext {
   ruler: () => Ruler;
   difficulty: () => Difficulty;
   /** False when the game is over, paused, or the space age not reached yet. */
+  onBaseLost: (pos:Vector3)=>void;
   awake: () => boolean;
   notify: (message: string) => void;
   breakTruce: () => void;
@@ -107,6 +112,8 @@ export function createEnemy(context: EnemyContext) {
       context.registerBodyControl(planet.index, control);
     }
 
+    badge.isHitTestVisible = badge.isPointerBlocker = true;
+    badge.onPointerClickObservable.add(() => context.onBaseClick(base));
     const base: AiBase = {
       planetIndex: planet.index,
       pos: planet.pos,
@@ -147,23 +154,26 @@ export function createEnemy(context: EnemyContext) {
     notify(`Une seconde faction hostile s'installe sur ${planet.name} !`);
   }
 
-  function destroyBase(base: AiBase) {
+  function destroyBase(base: AiBase, restoring = false) {
     if (!base.alive) return;
     base.alive = false;
     base.ring.isVisible = false;
     base.badge.isVisible = false;
+    if (restoring) return;
+    fleet.clearAttack(base.planetIndex);
     context.fx.blast(base.pos, "#ff6a5a");
     notify(`Base ennemie de ${context.planets.find((p) => p.index === base.planetIndex)?.name ?? "?"} détruite !`);
+    context.onBaseLost(base.pos);
     context.stats.aiBasesDestroyed++;
     context.leaderSays("baseLost");
     if (bases.length > 0 && bases.every((b) => !b.alive)) context.onAllBasesDestroyed();
   }
 
-  function createRaider(mapPosition: Vector3, targetPlanet: DevelopTarget, power: number, warned: boolean) {
+  function createRaider(mapPosition: Vector3, targetPlanet: DevelopTarget, power: number, warned: boolean, invasion?:number) {
     const { ring, image } = createVesselMarker(mapRoot, `raider-${raiderCounter++}`, "raider");
     zoomIndependentControls.push(ring, image);
     context.refreshZoom();
-    const raider: AiRaider = { image, ring, mapPosition, target: targetPlanet.mapPosition.clone(), power, warned, targetPlanet };
+    const raider: AiRaider = { image, ring, mapPosition, target: targetPlanet.mapPosition.clone(), power, warned, invasion, targetPlanet };
     image.isVisible = false;
     placeMarker(raider);
     raiders.push(raider);
@@ -213,7 +223,7 @@ export function createEnemy(context: EnemyContext) {
       flak: buildingLevel(target.buildings, "flak"),
       satellite: buildingLevel(target.buildings, "satellite"),
       shield: buildingLevel(target.buildings, "shield"),
-      defenders: fightingWeight(defenders),
+      defenders: context.strength(defenders),
       shipPowerFactor: context.ruler().shipPowerFactor,
     });
     const interceptors = fleet.supportShips.filter((ship) => ship.role === "interceptor").map((ship) => ship.mapPosition);
@@ -238,6 +248,7 @@ export function createEnemy(context: EnemyContext) {
 
     context.fx.skirmish(raider.mapPosition, target.mapPosition, repelled);
     if (repelled) {
+      context.experience(defenders);
       notify(`Raid repoussé à ${label}.`);
       playSfx("raidRepelled");
       context.stats.raidsRepelled++;
@@ -269,6 +280,7 @@ export function createEnemy(context: EnemyContext) {
     const sacked = target.integrity <= 0;
     if (sacked) sackColony(target);
     else notify(`${label} attaquée : intégrité -${damage}.${losses}`);
+    if(sacked && raider.invasion!==undefined)context.occupy(target,raider.invasion);
     context.onColonyAttacked(target, sacked);
     context.onColonyChanged(target);
   }
@@ -282,10 +294,11 @@ export function createEnemy(context: EnemyContext) {
     for (const ship of defenders) engaged.add(ship);
     interceptionParticipants.set(raider, engaged);
 
-    const power = fightingWeight(defenders) * COMBAT_SHIP_POWER * context.ruler().shipPowerFactor;
+    const power = context.strength(defenders) * COMBAT_SHIP_POWER * context.ruler().shipPowerFactor;
     const repelled = power >= raider.power;
     context.fx.skirmish(raider.mapPosition, defenders[0].mapPosition, repelled);
     if (repelled) {
+      context.experience(defenders);
       context.stats.raidsRepelled++;
       notify("Raid intercepté en vol.");
       playSfx("raidRepelled");
@@ -327,7 +340,7 @@ export function createEnemy(context: EnemyContext) {
     }
   }
 
-  /** The living base closest to home: where assaults and missiles go. */
+  /** The living base closest to home: the default assault target. */
   function nearestBase(): AiBase | undefined {
     const home = context.homePos();
     return bases.filter((b) => b.alive).sort((a, b) => Vector3.Distance(a.pos, home) - Vector3.Distance(b.pos, home))[0];
@@ -388,11 +401,20 @@ export function createEnemy(context: EnemyContext) {
         playSfx("raidRepelled");
       }
 
-      const attackers = fleet.combatShips.filter((s) => fleet.canDefend(s) && Vector3.Distance(s.mapPosition, base.pos) <= AI_CONTACT_RANGE);
+      const attackers = fleet.combatShips.filter((s) => fleet.attacking(s, base.planetIndex) && Vector3.Distance(s.mapPosition, base.pos) <= AI_CONTACT_RANGE);
       if (attackers.length === 0) continue;
       context.breakTruce();
       context.fx.skirmish(base.pos, attackers[0].mapPosition, false);
-      const attackPower = fightingWeight(attackers) * COMBAT_SHIP_POWER * context.ruler().shipPowerFactor;
+      const batteries = targets.reduce((sum, t) => sum + buildingLevel(t.buildings, "missileBattery"), 0);
+      const attackPower = baseAssaultPower(
+        context.strength(attackers) * COMBAT_SHIP_POWER * context.ruler().shipPowerFactor,
+        batteries
+      );
+      const name = context.planets.find(p => p.index === base.planetIndex)?.name ?? "?";
+      const units = attackers.map(ship => ship.callsign ||
+        (ship.carrier ? "CV" : ship.frigate ? "FR" : "CH") + "-" + (fleet.combatShips.indexOf(ship) + 1));
+      notify(`Frappe sur ${name} · ${units.join(", ")} · ${Math.ceil(base.power)} → ${Math.ceil(Math.max(0, base.power - attackPower))} PV`);
+      context.experience(attackers);
       if (attackPower >= base.power) {
         destroyBase(base);
         continue;
@@ -405,14 +427,6 @@ export function createEnemy(context: EnemyContext) {
           ? `Assaut repoussé : ${destroyed} chasseur(s) perdu(s).`
           : "Assaut repoussé : la flotte est endommagée mais tient."
       );
-    }
-
-    // Missile batteries on every owned planet bombard the enemy base closest to home.
-    const missiles = targets.reduce((sum, t) => sum + buildingLevel(t.buildings, "missileBattery"), 0);
-    const aim = missiles > 0 && diplomacy.stance !== "truce" ? nearestBase() : undefined;
-    if (aim) {
-      aim.power = Math.max(0, aim.power - missiles * MISSILE_DAMAGE_PER_LEVEL);
-      if (aim.power <= 0) destroyBase(aim);
     }
   }
 

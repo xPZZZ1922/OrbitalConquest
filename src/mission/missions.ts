@@ -5,6 +5,7 @@ import type { SpaceGoal } from "./spaceRules";
 import type { PlayerHull } from "./playerHulls";
 
 export interface MissionContext {
+  vehicle?: number; gear?: number;
   planetName: string;
   specialization: PlanetSpecialization;
   biome?: BiomeId;
@@ -468,9 +469,9 @@ export function interactionProgress(elapsed: number, dtMs: number, near: boolean
   return sabotage ? 0 : Math.max(0, elapsed - 2 * dtMs);
 }
 
-/** Where a guard stands beside the object it watches. */
-export function guardPost(spot: readonly [number, number], index: number): [number, number] {
-  const angle = index * 2.4 + 0.8;
+/** Guards circle their objective at a fixed radius, keeping their initial spacing. */
+export function guardPost(spot: readonly [number, number], index: number, seconds = 0): [number, number] {
+  const angle = index * 2.4 + 0.8 + seconds * 0.45;
   return [spot[0] + Math.sin(angle) * 3.5, spot[1] + Math.cos(angle) * 3.5];
 }
 

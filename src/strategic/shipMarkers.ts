@@ -48,6 +48,12 @@ export function createVesselMarker(mapRoot: Container, name: string, role: Hull)
   return attachMarker(mapRoot, name, image, hullColors[role]);
 }
 
+export function equipTitan(ship:ColonistShip){
+  const hull=(ship.image as Container).children[1] as Image;
+  hull.source=shipSprites("titan").hull;
+  ship.ring.widthInPixels=ship.ring.heightInPixels=108;
+}
+
 export function placeMarker(ship: ColonistShip) {
   const { x, z } = ship.mapPosition;
   for (const control of [ship.image, ship.ring]) {

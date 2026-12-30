@@ -46,6 +46,9 @@ test("waves share out every enemy and every shooter", async () => {
   assert.ok(shooters.slice(0, 4).includes(true) && shooters.slice(8).includes(true));
   const [x, z] = guardPost([0, 9], 0);
   assert.ok(Math.abs(Math.hypot(x, z - 9) - 3.5) < 1e-9);
+  const [nextX, nextZ] = guardPost([0, 9], 0, 2);
+  assert.ok(Math.hypot(nextX - x, nextZ - z) > 2);
+  assert.ok(Math.abs(Math.hypot(nextX, nextZ - 9) - 3.5) < 1e-9);
 });
 
 test("later waves bring the special enemies, and a shield only covers the front", async () => {

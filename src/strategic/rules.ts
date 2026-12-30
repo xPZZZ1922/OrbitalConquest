@@ -9,6 +9,11 @@ export const SATELLITE_POWER_PER_LEVEL = 8;
 export const SHIELD_ABSORB_PER_LEVEL = 10;
 export const MINEFIELD_REDUCTION_PER_LEVEL = 4;
 export const MISSILE_DAMAGE_PER_LEVEL = 3;
+/** Batteries support an attacking fleet, never initiate an attack. */
+export function baseAssaultPower(fleetPower: number, batteryLevels: number): number {
+  return fleetPower > 0 ? fleetPower + batteryLevels * MISSILE_DAMAGE_PER_LEVEL : 0;
+}
+
 export const SACK_LOSS_RATIO = 0.3;
 export const MISSION_COOLDOWN_MS = 180_000;
 
@@ -49,8 +54,10 @@ export function createDefaultStats(): GameStats {
   };
 }
 
-export function buildingCost(b: PlanetBuilding): number {
-  return Math.round(b.baseCost * Math.pow(b.costGrowth, b.level));
+export function buildingCost(b: PlanetBuilding, capacity = Infinity): number {
+  const cost = Math.round(b.baseCost * Math.pow(b.costGrowth, b.level));
+  // Storage expansion must fit into the stock available before construction.
+  return b.id === "warehouse" ? Math.min(cost, capacity) : cost;
 }
 
 /** The first level only needs minerals; further levels also need Tools. */
@@ -167,7 +174,7 @@ export function buildingEffect(
     case "minefield":
       return `+${MINEFIELD_REDUCTION_PER_LEVEL} de dégâts évités`;
     case "missileBattery":
-      return `+${MISSILE_DAMAGE_PER_LEVEL} de frappe sur l'ennemi`;
+      return `+${MISSILE_DAMAGE_PER_LEVEL} en appui d’un assaut de flotte`;
   }
   const upgraded = buildings.map((b) => (b.id === id ? { ...b, level: b.level + 1 } : b));
   const before = computeProduction(buildings, specialization, alloysDiscovered, biome, samples);

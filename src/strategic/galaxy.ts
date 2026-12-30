@@ -1,3 +1,4 @@
+import { systems } from "./frontiers";
 import { Vector3 } from "@babylonjs/core/Maths/math.vector";
 import type { PlanetSpecialization, SavedBody, SolarBody } from "./types";
 
@@ -8,9 +9,6 @@ const PLANET_NAME_POOL = [
   "Irithia", "Jorvane", "Kyrion", "Lunessa", "Morvax", "Nebryx", "Orvalis", "Pyralis",
 ];
 
-const SOLAR_SYSTEM_BODY_COUNT = 50;
-const SECOND_SYSTEM_BODY_COUNT = 24;
-const SECOND_SYSTEM_GAP = 25;
 /** Keeps icons (fixed pixel size) from landing on top of each other. */
 const MIN_BODY_SEPARATION = 5.5;
 const PLACEMENT_ATTEMPTS = 30;
@@ -59,11 +57,13 @@ function generateSolarSystem(bodyCount: number, startRadius: number, nameSuffix:
   return { bodies, endRadius: radius };
 }
 
-/** Two systems laid out back-to-back on one continuous map. */
+/** Each star owns a separate set of local orbits. */
 export function generateGalaxy(): SolarBody[] {
-  const system1 = generateSolarSystem(SOLAR_SYSTEM_BODY_COUNT, 6, "");
-  const system2 = generateSolarSystem(SECOND_SYSTEM_BODY_COUNT, system1.endRadius + SECOND_SYSTEM_GAP, " II");
-  return [...system1.bodies, ...system2.bodies];
+  return systems.flatMap((sun,index)=>{
+    const {bodies}=generateSolarSystem(index ? 22 : 30,6,index ? " " + sun.name : "");
+    for(const body of bodies) {body.pos.x+=sun.x; body.pos.z+=sun.z;}
+    return bodies;
+  });
 }
 
 export function reconstructSolarSystem(saved: SavedBody[]): SolarBody[] {

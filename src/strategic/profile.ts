@@ -93,6 +93,7 @@ export interface Profile {
   emblem: IconName;
   ruler: RulerId;
   difficulty: DifficultyId;
+  systemCount?: number;
 }
 
 /** Fills the gaps of an older or damaged save. */
@@ -100,6 +101,7 @@ export function readProfile(saved?: Partial<Profile>): Profile {
   const ruler = saved?.ruler && saved.ruler in RULERS ? saved.ruler : "sovereign";
   return {
     ruler,
+    ...([5, 10, 25, 50].includes(saved?.systemCount ?? 0) ? {systemCount: saved!.systemCount} : {}),
     name: saved?.name?.trim() || RULERS[ruler].defaultName,
     emblem: saved?.emblem && EMBLEMS.includes(saved.emblem) ? saved.emblem : "crown",
     difficulty: saved?.difficulty && saved.difficulty in DIFFICULTIES ? saved.difficulty : "normal",

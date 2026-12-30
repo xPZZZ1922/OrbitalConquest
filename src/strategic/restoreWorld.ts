@@ -89,6 +89,11 @@ export function applySavedState<P extends Planet>(savedData: SaveData, world: Re
     const ship = fleet.spawnCombatShip(townCenterPos, s.frigate === true, s.carrier === true);
     placeShip(ship, s);
     ship.queue = (s.queue ?? []).map(({ x, z }) => new Vector3(x, 0, z));
+    ship.titan=s.titan;ship.escort=s.escort;ship.squad=s.squad;ship.modules=s.modules;
+    ship.callsign = s.callsign?.slice(0, 22);
+    ship.veterancy = s.veterancy ?? 0;
+    ship.specialty = s.specialty ?? 0;
+    ship.flagship = s.flagship;
     ship.hp = s.hp ?? maxHpOf(ship, COMBAT_SHIP_MAX_HP);
     placeMarker(ship);
   });
@@ -115,11 +120,11 @@ export function applySavedState<P extends Planet>(savedData: SaveData, world: Re
     base.raidCooldownMs = saved.raidCooldownMs ?? base.raidCooldownMs;
     base.intelUntil = saved.intelUntil;
     base.alertUntil = saved.alertUntil;
-    if (!saved.alive) enemy.destroyBase(base);
+    if (!saved.alive) enemy.destroyBase(base, true);
   });
   if (savedData.homeIntegrity != null) world.setHomeIntegrity(savedData.homeIntegrity);
   for (const r of savedData.raiders ?? []) {
     const target = allDevelopTargets.find((t) => t.key === r.target) ?? homeTarget;
-    enemy.createRaider(new Vector3(r.x, 0, r.z), target, r.power, r.warned);
+    enemy.createRaider(new Vector3(r.x, 0, r.z), target, r.power, r.warned, r.invasion);
   }
 }

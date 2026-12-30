@@ -1,3 +1,5 @@
+import { machine } from "./vehicles";
+import { outposts } from "./outposts";
 import type { LinesMesh } from "@babylonjs/core/Meshes/linesMesh";
 import { Engine } from "@babylonjs/core/Engines/engine";
 import { UniversalCamera } from "@babylonjs/core/Cameras/universalCamera";
@@ -68,6 +70,7 @@ interface Enemy {
   lastAttackTimeMs: number;
   /** Reinforcements and alerted guards pursue the player from anywhere. */
   alerted: boolean;
+  patrolIndex?: number;
   /** Time into a sniper's aim or a bomber's fuse; negative while idle. */
   chargeMs: number;
   healthBar: Rectangle;
@@ -147,7 +150,9 @@ export function createMissionScene(
 ): IGameScene & { showAlert(message: string): void } {
   const plan = planMission(context);
   const { conditions } = plan;
-  const walkSpeed = PLAYER_MOVE_SPEED * (conditions?.walkSpeed ?? 1);
+  const kit=context.gear??0, vehicle=context.vehicle??0;
+  const protection=(kit&1?.8:1)*[1,1,.76,.58][vehicle];
+  const walkSpeed = PLAYER_MOVE_SPEED * (conditions?.walkSpeed ?? 1)*(kit&4?1.15:1)*[1,1.65,.82,1.05][vehicle];
   const dashSpeed = DASH_SPEED * (conditions?.dashDistance ?? 1);
   const projectileSpeed = PROJECTILE_SPEED * (conditions?.projectileSpeed ?? 1);
   const level = context.commanderLevel ?? 1;
@@ -310,6 +315,7 @@ export function createMissionScene(
   const dress = light ? null : createWardrobe(scene, shadowGenerator);
   dress?.(playerBody, SUITS.player, true);
 
+  const roll=machine(scene,player,vehicle);
   let playerHealth = commander.maxHealth;
   let yaw = 0;
   let pitch = START_PITCH;
@@ -433,7 +439,9 @@ export function createMissionScene(
       return spawnEnemy(kind, i, x, z);
     }
     const [x, z] = plan.collectCount > 0 ? guardPost(pickupSpots[i % plan.collectCount], i) : enemyStartPositions[i];
-    return spawnEnemy(kind, i, x, z);
+    const guard = spawnEnemy(kind, i, x, z);
+    if (plan.collectCount > 0) guard.patrolIndex = i;
+    return guard;
   });
   let wave = 0;
   let spawned = sizes[0];
@@ -593,6 +601,7 @@ export function createMissionScene(
   let paused = true; // also true before the first click, so nothing attacks during the briefing
   let wasLocked = false;
   let survivedMs = 0;
+  let patrolSeconds = 0;
   let graceMs = GRACE_MS;
   let tracer: Mesh | null = null;
   let tracerMs = 0;
@@ -629,8 +638,8 @@ export function createMissionScene(
 
   function damagePlayer(amount: number) {
     if (dashSafeMs > 0) return;
-    playerHealth -= amount * (context.damageFactor ?? 1);
-    damageTaken += amount * (context.damageFactor ?? 1);
+    playerHealth -= amount * protection * (context.damageFactor ?? 1);
+    damageTaken += amount * protection * (context.damageFactor ?? 1);
     playSfx("hurt");
     shakeMs = SHAKE_MS;
   }
@@ -843,13 +852,14 @@ export function createMissionScene(
 
   function hurt(enemy: Enemy, amount: number, piercing = false) {
     if (enemy.health <= 0) return;
+    if (amount > 0) enemy.alerted = true;
     // A shield takes most of a rifle shot from the front; the plasma goes round it.
     if (enemy.kind === "shield" && !piercing && shielded(enemy.mesh.rotation.y, enemy.mesh.position, player.position)) {
       amount *= SHIELD_LEAK;
       if (!shieldExplained) showBanner("Bouclier : contournez-le ou utilisez le plasma.");
       shieldExplained = true;
     }
-    enemy.health -= amount * commander.damageFactor * bonuses.damageFactor();
+    enemy.health -= amount * commander.damageFactor * bonuses.damageFactor()*(kit&2?1.2:1)*(kit&8?1.1:1)*(vehicle===2?1.45:1);
     if (enemy.health <= 0) kills += 1;
     playSfx(enemy.health <= 0 ? "enemyDown" : "hit");
     enemy.healthFill.width = Math.max(0, enemy.health / enemy.maxHealth);
@@ -1191,7 +1201,8 @@ export function createMissionScene(
     if (pad) move.addInPlace(forward.scale(pad.stick.y)).addInPlace(right.scale(pad.stick.x));
     const walking = !paused && move.lengthSquared() > 0;
     if (walking) move.normalize();
-    playerBody.animate(dt, walking);
+    playerBody.animate(dt, walking && vehicle!==1 && vehicle!==2);
+    if(walking&&!paused)roll(dt*walkSpeed);
     if (!paused) {
       playerHealth = Math.min(commander.maxHealth, playerHealth + commander.regenPerSecond * dt);
       dashCooldownMs -= dtMs;
@@ -1247,6 +1258,7 @@ export function createMissionScene(
 
     // Enemy AI
     if (!paused && graceMs > 0) graceMs -= dtMs;
+    if (!paused && graceMs <= 0) patrolSeconds += dt;
     for (const enemy of enemies) {
       if (paused || graceMs > 0 || enemy.mesh.isDisposed() || enemy.health <= 0) continue;
       enemy.mesh.scaling.setAll(Scalar.Lerp(enemy.mesh.scaling.x, enemy.size, Math.min(1, dt * 12)));
@@ -1262,8 +1274,26 @@ export function createMissionScene(
         }
         raiseAlarm();
       }
-      const awake =
-        plan.objective === "survive" || enemy.alerted || enemy.kind === "boss" || dist <= (plan.collectCount > 0 ? GUARD_RADIUS : ENEMY_CHASE_RADIUS);
+      // Once engaged, keep pursuing even if the player steps outside detection range.
+      enemy.alerted ||= alarmRaised || plan.objective === "survive" || enemy.kind === "boss" ||
+        dist <= (plan.collectCount > 0 ? GUARD_RADIUS : ENEMY_CHASE_RADIUS);
+      const awake = enemy.alerted;
+      const patrol = enemy.patrolIndex;
+      if (!awake && patrol !== undefined) {
+        const [x, z] = guardPost(pickupSpots[patrol % plan.collectCount], patrol, patrolSeconds);
+        const pos = enemy.mesh.position;
+        const dx = x - pos.x, dz = z - pos.z;
+        const gap = Math.hypot(dx, dz);
+        const step = Math.min(gap, ENEMY_MOVE_SPEED * dt);
+        if (gap > 0) {
+          const next = pushOut(pos.x + dx * step / gap, pos.z + dz * step / gap, WALKER_RADIUS * enemy.size, props, step * 0.5);
+          pos.x = next.x;
+          pos.z = next.z;
+          enemy.mesh.rotation.y = Math.atan2(dx, dz);
+        }
+        enemy.body.animate(dt, step > 0);
+        continue;
+      }
       const stopAt =
         enemy.kind === "ranged" ? RANGED_DISTANCE : enemy.kind === "sniper" ? SNIPER_DISTANCE : enemy.kind === "bomber" ? BOMBER_TRIGGER * 0.7 : ENEMY_ATTACK_RADIUS;
       // A shooter behind a rock keeps moving until it has a line of fire.
@@ -1420,6 +1450,13 @@ export function createMissionScene(
     }
   });
 
+  outposts(scene,{
+    position:()=>player.position,
+    active:()=>!document.hidden && !paused && !missionEnded && playerHealth>0,
+    block:(x,z,radius)=>props.push({file:"",x,z,size:1,solid:radius}),
+    shoot:at=>{const target=enemies.find(e=>e.health>0&&Vector3.Distance(e.mesh.position,at)<14);if(target)hurt(target,15)},
+    extract:()=>{plan.reward.minerals+=2},
+  });
   return {
     scene,
     showAlert,
