@@ -79,7 +79,9 @@ export function computeProduction(
   biome?: Biome,
   samples = 0,
 ): PlanetStorage {
-  const extractor = buildingLevel(buildings, "extractor");
+  // A damaged extractor keeps half its output so repairs remain affordable.
+  const mine = buildings.find(b => b.id === "extractor");
+  const extractor = (mine?.level ?? 0) * (mine?.damaged ? 0.5 : 1);
   const miningMult = specialization === "mining" ? 1.5 : 1;
   const energyMult = specialization === "energy" ? 1.5 : 1;
   const toolsMult = specialization === "industrial" ? 1.5 : 1;

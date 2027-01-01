@@ -26,6 +26,7 @@ export interface PlanetBuilding {
   costGrowth: number;
   /** Knocked out by an invasion: no effect until repaired. */
   damaged?: boolean;
+    repairGrace?: number;
 }
 
 export interface DevelopTarget {
@@ -74,7 +75,7 @@ export interface CargoShip extends ColonistShip {
 
 export interface CombatShip extends ColonistShip {
   titan?: boolean; escort?:number;
-  squad?: number; modules?: number; callsign?: string;
+  outfit?: number; squad?: number; modules?: number; callsign?: string;
   veterancy?: number;
   specialty?: number;
   flagship?: boolean;
@@ -114,6 +115,7 @@ export interface AiBase {
 }
 
 export interface AiRaider extends ColonistShip {
+  stun?:number;
   invasion?: number;
   power: number;
   /** Without radar coverage of the launching base, the alert only comes once the raider is close. */
@@ -265,11 +267,11 @@ export interface SaveData {
   mineables: SavedMineableState[];
   colonistShips: SavedShip[];
   cargoShips?: Array<SavedShip & { job?: SavedCargoJob }>;
-  combatShips?: Array<SavedShip & { titan?:boolean; escort?:number; squad?: number; modules?: number; callsign?: string; veterancy?: number; specialty?: number; flagship?: boolean; hp?: number; frigate?: boolean; carrier?: boolean; queue?: Array<{ x: number; z: number }> }>;
+  combatShips?: Array<SavedShip & { titan?:boolean; escort?:number; outfit?:number; squad?: number; modules?: number; callsign?: string; veterancy?: number; specialty?: number; flagship?: boolean; hp?: number; frigate?: boolean; carrier?: boolean; queue?: Array<{ x: number; z: number }> }>;
   supportShips?: Array<SavedShip & { role: string; charges?: number; queue?: Array<{ x: number; z: number }> }>;
   radarShips?: Array<SavedShip & { queue?: Array<{ x: number; z: number }> }>;
   /** Enemy raids in flight; `target` is the key of the planet they are heading for. */
-  raiders?: Array<{ x: number; z: number; power: number; warned: boolean; invasion?: number; target: string }>;
+  raiders?: Array<{ x: number; z: number; power: number; warned: boolean; stun?:number; invasion?: number; target: string }>;
   aiBases?: Array<{ planetIndex: number; alive: boolean; power: number; assaults?: number; raidCooldownMs?: number; intelUntil?: number; alertUntil?: number }>;
   homeIntegrity?: number;
   stats?: GameStats;

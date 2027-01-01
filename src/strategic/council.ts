@@ -1,3 +1,11 @@
+import { bond, reputation, submitEmpire, vote } from "./assembly";
+import {
+  town,
+  staffed,
+  regionOf,
+  serviceCost,
+  buildService,
+} from "./districts";
 import { life, embark, productivity } from "./colonyLife";
 import { isEnglish } from "../core/language";
 import { historyList, rewind } from "./archives";
@@ -45,7 +53,11 @@ interface World {
   colonized: boolean;
 }
 import { marketPressure, isBlockaded, removeLine } from "./shipping";
+import { cosmosPanel, type CosmicOps } from "./cosmosView";
+import { outfitPanel } from "./armadaView";
 interface Ops {
+  firePrototype(ship: CombatShip, index: number): boolean;
+  cosmic: CosmicOps;
   wreckAvailable(): boolean;
   territory(id: number): boolean;
   commission(): boolean;
@@ -56,7 +68,7 @@ interface Ops {
   extra: Expansion;
   checkpoint(): boolean;
   goals(): [string, string][];
-  visit(c: DevelopTarget, mode?: "ship" | "wreck"): void;
+  visit(c: DevelopTarget, mode?: "ship" | "wreck" | "armory"): void;
   fort(): boolean;
   pact(i: number): boolean;
   recall(id: number): void;
@@ -115,6 +127,7 @@ export function council(o: Ops) {
     flag = 0,
     leader = 1,
     form = 1;
+  let orbitIndex = 0;
   let tab = 0,
     world = 0,
     shipIndex = 0,
@@ -401,7 +414,7 @@ export function council(o: Ops) {
             line,
             tr("Signer") + " · " + spec.price + " " + tr("Alliages"),
             () => o.pact(i),
-            ![2, 3].includes(s.relations[i]),
+            !a.embargo && ![2, 3].includes(s.relations[i]),
           );
         else {
           const dest = o.colonies.findIndex((p) => p.key === a.port);
@@ -419,6 +432,101 @@ export function council(o: Ops) {
       chooseColony();
       const text = (fr: string, en: string) => (isEnglish() ? en : fr);
       const citizen = life(ex, colony.key);
+      const district = town(ex.regions, colony);
+      const system = regionOf(colony);
+      const seat = ex.regions.seats[system];
+      const used = staffed(district);
+      const open = !ex.sectors[colony.key]?.occupied;
+      const capital = row(
+        text("Capitale régionale", "Regional capital") +
+          " · " +
+          (o.colonies.find((c) => c.key === seat)?.getName() ?? "—"),
+        text(
+          "+10 % de minerais, outils et alliages dans tout le système. Une seule capitale par étoile.",
+          "+10% minerals, tools and alloys throughout the system. One capital per star.",
+        ),
+      );
+      action(
+        capital,
+        seat === colony.key
+          ? "✓"
+          : text("Désigner · 300 CR", "Designate · 300 CR"),
+        () =>
+          spend(300, () => {
+            ex.regions.seats[system] = colony.key;
+          }),
+        open && seat !== colony.key,
+        seat === colony.key,
+      );
+      row(
+        text("Affectations", "Assignments") +
+          " · " +
+          used +
+          " / " +
+          Math.floor(colony.population),
+        text(
+          "Les départs réduisent les effectifs. Recherche plafonnée à −30 % par monde et −40 % dans l’empire.",
+          "Departures reduce staff. Research capped at −30% per world and −40% across the empire.",
+        ),
+      );
+      const jobs = [
+        text("Mineurs · +5 % de minerais", "Miners · +5% minerals"),
+        text(
+          "Ouvriers · +5 % outils et alliages",
+          "Workers · +5% tools and alloys",
+        ),
+        text(
+          "Chercheurs · −2 % durée de recherche",
+          "Scientists · −2% research time",
+        ),
+        text("Soldats · +2 défense", "Soldiers · +2 defense"),
+      ];
+      jobs.forEach((label, i) => {
+        const line = row(label + " × " + district.jobs[i]);
+        action(
+          line,
+          "−",
+          () => district.jobs[i]--,
+          open && district.jobs[i] > 0,
+        );
+        action(
+          line,
+          "+",
+          () => district.jobs[i]++,
+          open &&
+            used < Math.floor(colony.population) &&
+            district.jobs[i] <
+              (i === 3 ? 20 : i === 2 && district.services & 2 ? 10 : 15),
+        );
+      });
+      const services = [
+        text("Hôpital · croissance +40 %", "Hospital · growth +40%"),
+        text("Université · recherche −10 %", "University · research −10%"),
+        text(
+          "Centre commercial · +5 CR / 10 s",
+          "Shopping center · +5 CR / 10 s",
+        ),
+        text(
+          "Spatioport · construction navale −25 %",
+          "Spaceport · ship construction −25%",
+        ),
+        text(
+          "Maintenance · réparation gratuite d’un bâtiment / 60 s",
+          "Maintenance · one free building repair / 60 s",
+        ),
+      ];
+      services.forEach((label, i) => {
+        const built = !!(district.services & (1 << i));
+        action(
+          row(label),
+          built
+            ? "✓"
+            : text("Construire", "Build") + " · " + serviceCost[i] + " CR",
+          () => buildService(district, i, s),
+          open && !built,
+          built,
+        );
+      });
       row(
         text("Bonheur", "Happiness") +
           " " +
@@ -497,6 +605,7 @@ export function council(o: Ops) {
         },
         o.ships.length > 0,
       );
+      action(row(label("Équipement", "Equipment"), label("Armes des missions au sol", "Ground mission weapons")), tr("Armurerie"), () => { root.close(); o.visit(colony, "armory"); });
       action(
         row(
           label("Épave à explorer", "Wreck salvage mission"),
@@ -704,6 +813,7 @@ export function council(o: Ops) {
           tr("Deux modules par coque · installation 70 CR · retrait gratuit."),
         );
         action(hull, tr("Suivant"), () => shipIndex++);
+        outfitPanel(o, ship, root, row, action, spend, s.cooldown);
         const mod = ship.modules ?? 0;
         const rack = row(tr("Équipement"));
         [
@@ -763,6 +873,7 @@ export function council(o: Ops) {
               const v = Math.min(220, a.reserve ?? 0);
               a.reserve! -= v;
               s.credits += v;
+              reputation(ex.congress, i, -12);
               ex.spyTimer = 60;
             }),
           !ex.spyTimer && (a.reserve ?? 0) > 100,
@@ -773,6 +884,7 @@ export function council(o: Ops) {
           () =>
             spend(100, () => {
               a.blocked = 90;
+              reputation(ex.congress, i, -12);
               ex.spyTimer = 60;
             }),
           !ex.spyTimer,
@@ -790,6 +902,7 @@ export function council(o: Ops) {
             () =>
               spend(100, () => {
                 s.research |= 1 << tech;
+                reputation(ex.congress, i, -12);
                 ex.spyTimer = 60;
               }),
             !ex.spyTimer,
@@ -881,6 +994,15 @@ export function council(o: Ops) {
         systems.forEach((sun, i) => {
           if (!o.charted(i)) return;
           const r = row(sun.name, tr("Transit de la sélection · 35 énergie"));
+          action(
+            r,
+            isEnglish() ? "Orbits" : "Orbites",
+            () => {
+              orbitIndex = i;
+            },
+            true,
+            orbitIndex === i,
+          );
           action(r, tr("Centrer"), () => {
             o.focus(sun.x, sun.z, 0.11);
             root.close();
@@ -896,6 +1018,18 @@ export function council(o: Ops) {
             o.era() >= 4,
           );
         });
+      cosmosPanel(
+        o.cosmic,
+        ex.cosmos,
+        o.discovered,
+        orbitIndex,
+        row,
+        action,
+        (p) => {
+          o.focus(p.x, p.z, 0.85);
+          root.close();
+        },
+      );
       const stage = s.archaeology;
       const archive = row(
         tr("Archéologie") + "  " + stage + "/3",
@@ -1062,6 +1196,130 @@ export function council(o: Ops) {
         action(r, tr("Contact suivant"), () => {
           player++;
         });
+        const chamber = ex.congress;
+        const standing = chamber.reputation[i];
+        const rep = row(
+          tr("Réputation") + " · " + standing + " / 100",
+          tr(
+            "Une alliance exige une réputation positive ou neutre. Une trahison coûte 35 points.",
+          ),
+        );
+        action(
+          rep,
+          tr("Aide humanitaire") + " · 80 CR",
+          () =>
+            spend(80, () => {
+              a.reserve = (a.reserve ?? 0) + 80;
+              reputation(chamber, i, 10);
+            }),
+          rel !== 2 && standing < 100,
+        );
+        if (chamber.subjects[i]) {
+          action(
+            row(
+              tr("Vassal") +
+                " · " +
+                tr("Tributs cumulés") +
+                " " +
+                chamber.tribute +
+                " CR",
+              tr("15 % des réserves toutes les 45 s, maximum 60 CR."),
+            ),
+            tr("Affranchir"),
+            () => {
+              chamber.subjects[i] = false;
+              reputation(chamber, i, 20);
+            },
+          );
+        } else if (rel === 2) {
+          const beaten = a.claims.some(
+            (id) => o.discovered[id] && s.siege[id] === 0,
+          );
+          action(
+            row(
+              tr("Capitulation"),
+              tr(
+                "Réduisez à zéro les défenses d’un monde ennemi pour imposer un tribut.",
+              ),
+            ),
+            tr("Vassaliser"),
+            () => {
+              if (!submitEmpire(chamber, s, i, beaten)) return false;
+              for (const id of a.claims) delete s.siege[id];
+              return true;
+            },
+            beaten,
+          );
+        }
+        for (const other of known.filter((v) => v.i !== i)) {
+          const score = bond(chamber, i, other.i);
+          row(
+            tr(names[i]) + " ↔ " + tr(names[other.i]),
+            tr(
+              ["Guerre", "Rivalité", "Neutralité", "Commerce", "Alliance"][
+                score + 2
+              ],
+            ),
+          );
+        }
+        const motions = [
+          "Embargo",
+          "Gel des frontières",
+          "Intervention militaire",
+        ];
+        const ballot = row(
+          tr("Assemblée galactique"),
+          tr(
+            "Majorité stricte · 120 s. Les alliés et les rivaux de la cible soutiennent plus souvent vos propositions.",
+          ),
+        );
+        for (const [m, label] of motions.entries()) {
+          action(
+            ballot,
+            tr(label),
+            () =>
+              vote(
+                chamber,
+                s,
+                known.map((v) => v.i),
+                i,
+                m,
+              ),
+            known.length > 1 && !chamber.cooldown && (m !== 2 || rel === 2),
+          );
+        }
+        if (chamber.total && known.some((v) => v.i === chamber.target)) {
+          row(
+            tr(motions[chamber.motion]) +
+              " · " +
+              tr(names[chamber.target]) +
+              " · " +
+              chamber.yes +
+              "/" +
+              chamber.total,
+            tr(
+              chamber.yes > chamber.total / 2
+                ? "Motion adoptée"
+                : "Motion rejetée",
+            ) +
+              " · " +
+              tr("Prochain vote") +
+              " " +
+              Math.ceil(chamber.cooldown) +
+              " s",
+          );
+        }
+        if (s.crisis)
+          row(
+            tr("Invasion extragalactique"),
+            tr("Percées subies") +
+              " " +
+              chamber.breaches[i] +
+              " · " +
+              tr("Usines") +
+              " " +
+              (a.factories ?? 0),
+          );
         const ties = row(
           tr("Relations"),
           tr(
@@ -1077,15 +1335,25 @@ export function council(o: Ops) {
                 (cost ? " · " + cost + " CR" : ""),
               () =>
                 spend(cost, () => {
+                  if (k === 2) {
+                    reputation(chamber, i, [1, 4].includes(rel) ? -35 : -15);
+                    if ([1, 4].includes(rel))
+                      for (const other of known)
+                        if (other.i !== i) reputation(chamber, other.i, -10);
+                    chamber.subjects[i] = false;
+                  }
                   s.relations[i] = k;
                   if (k === 2 || k === 3) a.pact = false;
                 }),
-              rel !== k && (k !== 4 || rel === 1) && (rel !== 2 || k === 0),
+              rel !== k &&
+                (k !== 1 || standing >= 0) &&
+                (k !== 4 || rel === 1) &&
+                (rel !== 2 || k === 0),
               rel === k,
             );
           },
         );
-        if (rel !== 2 && rel !== 3) {
+        if (!a.embargo && rel !== 2 && rel !== 3) {
           const deal = row(
             tr("Négocier"),
             good(a.id === "synod" ? "minerals" : "energy") +
@@ -1104,6 +1372,7 @@ export function council(o: Ops) {
               return false;
             home.storage[give] -= 50;
             home.storage[receive] += 25;
+            reputation(chamber, i, 2);
             a.reserve! -= 25;
             return true;
           });

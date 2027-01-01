@@ -1,4 +1,5 @@
-// Choosing the two weapons before a ground mission. Plain HTML, like the pause menu.
+import { briefingRange } from "./shootingRange";
+import type { Scene } from "@babylonjs/core/scene";
 import { tr } from "../core/language";
 import { PRIMARIES, PrimaryId, SECONDARIES, SecondaryId, usable } from "./weapons";
 
@@ -14,8 +15,12 @@ export function savedLoadout(level: number): Loadout {
   return { primary: usable(primary, PRIMARIES, level, "rifle"), secondary: usable(secondary, SECONDARIES, level, "plasma") };
 }
 
-/** Changes `loadout` in place as the player picks; `start` begins the mission. */
-export function createArsenal(loadout: Loadout, level: number, briefing: string, start: () => void) {
+
+export function equipment(loadout: Loadout) {
+  return tr(PRIMARIES[loadout.primary].name) + " · " + tr(SECONDARIES[loadout.secondary].name);
+}
+
+function dialog(title: string) {
   const add = <K extends keyof HTMLElementTagNameMap>(parent: HTMLElement, tag: K, style: string, text = "") => {
     const node = document.createElement(tag);
     node.style.cssText = style;
@@ -23,16 +28,39 @@ export function createArsenal(loadout: Loadout, level: number, briefing: string,
     parent.appendChild(node);
     return node;
   };
-  const root = add(document.body, "div", "position:fixed;inset:0;z-index:10;background:rgba(0,0,0,0.55);display:flex;overflow:auto;");
+  const root = add(document.body, "div", "position:fixed;inset:0;z-index:100;background:rgba(0,0,0,0.55);display:flex;overflow:auto;");
   const panel = add(
     root,
     "div",
     "display:flex;flex-direction:column;gap:8px;width:min(420px,90vw);margin:auto;padding:18px;border-radius:12px;" +
       "border:1px solid #33415c;background:#101a2e;color:#e8eef7;font:13px sans-serif;"
   );
-  add(panel, "div", "font-size:19px;text-align:center;", "Arsenal du commandant");
-  add(panel, "div", "text-align:center;opacity:0.8;white-space:pre-line;", briefing);
+  add(panel, "div", "font-size:19px;text-align:center;", title);
+  const button = (label: string, click: () => void) => {
+    add(panel, "button", "padding:11px;border-radius:8px;border:1px solid #72ded6;background:#17414c;color:white;font-size:15px;cursor:pointer;", label).onclick = click;
+  };
+  return { add, panel, button, root, close: () => root.remove() };
+}
 
+export function createBriefing(scene: Scene, loadout: Loadout, level: number, briefing: string, start: () => void) {
+  const { add, panel, button, root, close } = dialog("Briefing de mission");
+  add(panel, "div", "text-align:center;white-space:pre-line;", briefing);
+  const summary = add(panel, "div", "text-align:center;color:#94ede1;padding:8px;", equipment(loadout));
+  let armory: ReturnType<typeof createArsenal> | undefined;
+  button("Aller à l’armurerie", () => {
+    root.style.display = "none";
+    armory = createArsenal(loadout, level, () => {
+      armory = undefined;
+      summary.textContent = equipment(loadout);
+      root.style.display = "flex";
+    }, done => briefingRange(scene, loadout.primary, done), "Retour au briefing");
+  });
+  button("Commencer", start);
+  return { close() { armory?.close(); close(); } };
+}
+
+export function createArsenal(loadout: Loadout, level: number, done: () => void, test: (back:()=>void)=>{close():void}, back = "Retour au vaisseau") {
+  const { add, panel, button, root, close } = dialog("Armurerie");
   const choices = <T extends string>(title: string, from: Record<T, (typeof PRIMARIES)[PrimaryId]>, current: () => T, pick: (id: T) => void) => {
     add(panel, "div", "color:#8fb8e8;margin-top:4px;", title);
     const buttons = new Map<T, HTMLButtonElement>();
@@ -58,10 +86,20 @@ export function createArsenal(loadout: Loadout, level: number, briefing: string,
   };
   choices("Arme principale", PRIMARIES, () => loadout.primary, (id) => (loadout.primary = id));
   choices("Arme secondaire", SECONDARIES, () => loadout.secondary, (id) => (loadout.secondary = id));
-  add(panel, "button", "margin-top:8px;padding:11px;border-radius:6px;border:1px solid #6ad89a;background:#2f6a46;color:white;font-size:15px;cursor:pointer;", "Commencer").addEventListener(
-    "click",
-    start
-  );
-
-  return { close: () => root.remove() };
+  let range: ReturnType<typeof test> | undefined;
+  function leaveRange() {
+    range = undefined;
+    root.style.display = "flex";
+  }
+  button("Tester les armes", () => {
+    root.style.display = "none";
+    range = test(leaveRange);
+  });
+  function finish() {
+    if (range) { range.close(); return leaveRange(); }
+    close();
+    done();
+  }
+  button(back, finish);
+  return { close() { range?.close(); close(); }, finish };
 }

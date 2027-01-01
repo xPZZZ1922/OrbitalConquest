@@ -41,6 +41,7 @@ export interface EnemyPlanet {
 }
 
 interface EnemyContext {
+  concealed:(p:Vector3)=>boolean;
   occupy:(target:DevelopTarget,index:number)=>void;
   onBaseClick: (base: AiBase) => void;
   experience: (ships: CombatShip[]) => void;
@@ -177,6 +178,7 @@ export function createEnemy(context: EnemyContext) {
     image.isVisible = false;
     placeMarker(raider);
     raiders.push(raider);
+    return raider;
   }
 
   function destroyRaider(raider: AiRaider) {
@@ -195,7 +197,7 @@ export function createEnemy(context: EnemyContext) {
     const escalation = Math.max(0, context.eraIndex() - SPACE_AGE_ERA_INDEX) * 3;
     const power = Math.round((AI_RAIDER_POWER + escalation) * context.difficulty().raidPowerFactor);
     const target = chooseRaidTarget(leaderOf(diplomacy).strategy, context.home(), context.targets(),
-      (candidate) => evaluateRaid(candidate, power).damage);
+      (candidate) => evaluateRaid(candidate, power,true).damage);
     createRaider(base.pos.clone(), target, power, radar);
     if (radar) {
       notify(`Radar : un raid part vers ${target.getName()} !`);
@@ -214,8 +216,8 @@ export function createEnemy(context: EnemyContext) {
   }
 
   /** The Oracle sees current defences. Re-evaluate at impact so reinforcements still matter. */
-  function evaluateRaid(target: DevelopTarget, power: number) {
-    const defenders = fleet.combatShips.filter((s) => fleet.canDefend(s) && Vector3.Distance(s.mapPosition, target.mapPosition) <= AI_DEFENSE_RANGE);
+  function evaluateRaid(target: DevelopTarget, power: number, preview=false) {
+    const defenders = fleet.combatShips.filter((s) => fleet.canDefend(s) && (!preview || !context.concealed(s.mapPosition)) && Vector3.Distance(s.mapPosition, target.mapPosition) <= AI_DEFENSE_RANGE);
     const outcome = raidOutcome({
       raiderPower: power,
       stationPower: context.stationPower(target.key),
@@ -294,7 +296,7 @@ export function createEnemy(context: EnemyContext) {
     for (const ship of defenders) engaged.add(ship);
     interceptionParticipants.set(raider, engaged);
 
-    const power = context.strength(defenders) * COMBAT_SHIP_POWER * context.ruler().shipPowerFactor;
+    const power = context.strength(defenders) * COMBAT_SHIP_POWER * context.ruler().shipPowerFactor * (defenders.every(u=>context.concealed(u.mapPosition))?1.5:1);
     const repelled = power >= raider.power;
     context.fx.skirmish(raider.mapPosition, defenders[0].mapPosition, repelled);
     if (repelled) {
@@ -304,7 +306,8 @@ export function createEnemy(context: EnemyContext) {
       playSfx("raidRepelled");
       return true;
     }
-    fleet.applyDamageToFleet(defenders, raider.power);
+    const cloaked=defenders.every(u=>context.concealed(u.mapPosition));
+    fleet.applyDamageToFleet(defenders, cloaked?Math.ceil(raider.power/2):raider.power);
     raider.power = Math.max(1, raider.power - Math.floor(power));
     return false;
   }
@@ -313,6 +316,7 @@ export function createEnemy(context: EnemyContext) {
   function advance(dt: number) {
     // .slice(): raiders are removed while looping.
     for (const raider of raiders.slice()) {
+      if((raider.stun??0)>0){raider.stun=Math.max(0,raider.stun!-dt);continue;}
       if (!raider.target) continue;
       const pos = raider.mapPosition;
       const toTarget = raider.target.subtract(pos);

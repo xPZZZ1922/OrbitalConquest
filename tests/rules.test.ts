@@ -99,3 +99,17 @@ test("warehouse upgrades fit the current stock on moons, colonies and home", () 
     }
   }
 });
+
+test("a damaged extractor keeps producing resources for its own repair", () => {
+  const mine = building("extractor", 4);
+  const healthy = computeProduction([mine], "mining", true);
+  mine.damaged = true;
+  const damaged = computeProduction([mine], "mining", true);
+  assert.ok(damaged.minerals > 0);
+  assert.equal(damaged.minerals, healthy.minerals / 2);
+  assert.ok(damaged.tools > 0);
+  assert.ok(damaged.alloys > 0);
+  mine.damaged = false;
+  assert.deepEqual(computeProduction([mine], "mining", true), healthy);
+  assert.equal(computeProduction([{...mine,level:0,damaged:true}], "mining", true).minerals,0);
+});

@@ -322,8 +322,8 @@ const TEMPLATES: Record<Theme, Template> = {
   assault: {
     objective: "eliminate",
     briefing: "Abattez le commandant et sa garde.",
-    enemyCount: 7,
-    waves: 2,
+    enemyCount: 18,
+    waves: 3,
     enemyHealth: 50,
     rangedCount: 3,
     collectCount: 0,

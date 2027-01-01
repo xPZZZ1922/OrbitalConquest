@@ -35,7 +35,7 @@ export function buildingCard(target: DevelopTarget, b: PlanetBuilding, busy: boo
       image: b.icon, level:b.level,
       name: buildingDisplayName(b),
       detail: `Niveau ${b.level}`,
-      effect: "Endommagé : hors service",
+      effect: b.id === "extractor" ? "Endommagé : production réduite à 50 %" : "Endommagé : hors service",
       cost: formatCost({ minerals: price }).join(" · "),
       action: "Réparer",
       state: target.storage.minerals >= price ? "ok" : "no",

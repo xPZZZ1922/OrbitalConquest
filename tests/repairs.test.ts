@@ -36,3 +36,10 @@ test("damage survives a save", () => {
   const loaded = reconcileBuildings([{ ...base()[0], damaged: true }]);
   assert.equal(loaded.find((b) => b.id === "extractor")?.damaged, true);
 });
+
+test("repair protection survives save reconstruction and prevents another hit",()=>{
+  const mine={...base()[0],repairGrace:180};
+  const restored=reconcileBuildings([mine]);
+  assert.equal(restored.find(b=>b.id==="extractor").repairGrace,180);
+  assert.equal(damageBuildings(restored,1,()=>0).length,0);
+});

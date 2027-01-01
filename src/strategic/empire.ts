@@ -54,6 +54,7 @@ interface Project {
   remaining: number;
 }
 interface AlienState {
+  embargo?:boolean; frozen?:boolean;
   port?:string;
   reserve?:number; factories?:number; blocked?:number; research?:number;
   id: Civilization;
@@ -161,7 +162,7 @@ export function createEmpire(saved?: EmpireSave) {
 
   function signPact(id: Civilization, worlds: readonly EmpireWorld[], home: EmpireColony) {
     const alien = contact(id, worlds);
-    if (!alien || alien.pact || project(home.key, "station")?.complete !== 1) return false;
+    if (!alien || alien.embargo || alien.pact || project(home.key, "station")?.complete !== 1) return false;
     if (!spendFrom(home.storage, { alloys: CIVILIZATIONS[id].price })) return false;
     alien.pact = true;
     return true;
@@ -187,7 +188,7 @@ export function createEmpire(saved?: EmpireSave) {
       }
       alien.tech=Math.min(6,spec.initialTech+alien.research+Number(exchange(state.aliens.indexOf(alien))));
       const targetCount = Math.min(spec.limit, 1 + alien.tech - spec.initialTech);
-      if (alien.claims.length >= targetCount) continue;
+      if (alien.frozen || alien.claims.length >= targetCount) continue;
       const centers = eligible.filter((world) => alien.claims.includes(world.index));
       const candidates = eligible.filter((world) => !state.aliens.some((other) => other.claims.includes(world.index))
         && distance(home.mapPosition, world.pos) > 26 && influenceAt(world.pos, playerBorders) !== "player");
@@ -224,7 +225,7 @@ export function createEmpire(saved?: EmpireSave) {
 
   function launchForeign(home: EmpireColony, worlds: readonly EmpireWorld[],colonies:readonly EmpireColony[]) {
     for (const alien of state.aliens) {
-      if (alien.blocked || !alien.pact || state.convoys.some((convoy) => convoy.route === alien.id)) continue;
+      if (alien.embargo || alien.blocked || !alien.pact || state.convoys.some((convoy) => convoy.route === alien.id)) continue;
       const capital = worlds.find((world) => world.visible && alien.claims.includes(world.index));
       const spec = CIVILIZATIONS[alien.id];
       const port=colonies.find(p=>p.key===alien.port)??home;

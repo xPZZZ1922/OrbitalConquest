@@ -8,7 +8,7 @@ export const MINERALS_PER_INTEGRITY = 2;
 
 /** Knocks out up to `count` working buildings, picked at random, and returns them. */
 export function damageBuildings(buildings: PlanetBuilding[], count: number, random: () => number = Math.random): PlanetBuilding[] {
-  const targets = buildings.filter((b) => BREAKABLE.includes(b.id) && b.level > 0 && !b.damaged);
+  const targets = buildings.filter((b) => BREAKABLE.includes(b.id) && b.level > 0 && !b.damaged && !(b.repairGrace && b.repairGrace > 0));
   const hit: PlanetBuilding[] = [];
   while (hit.length < count && targets.length > 0) {
     const [building] = targets.splice(Math.floor(random() * targets.length), 1);

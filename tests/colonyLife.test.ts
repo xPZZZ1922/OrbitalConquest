@@ -53,7 +53,30 @@ test("strikes reduce productivity, festivals recover happiness and disasters dam
   v.festival = 120;
   colonyTick(s, [a], 30, () => 1);
   assert.equal(v.happiness, 42);
+  v.hazardWait = 0;
   colonyTick(s, [a], 30, () => 0);
   assert.equal(v.disaster, 1);
   assert.equal(a.buildings[0].damaged, true);
+});
+
+test("full colonies stay stable and prolonged unrest does not repeatedly destroy buildings", () => {
+  const p = port("home", 40), state = {life:{},passengers:[]};
+  const mood = life(state,"home");
+  for(let n=0;n<12;n++) colonyTick(state,[p],30,()=>1);
+  assert.equal(mood.happiness,70);
+  mood.happiness=20;
+  p.buildings[0].damaged=true;
+  colonyTick(state,[p],30,()=>1);
+  p.buildings[0].damaged=false;
+  mood.happiness=10;
+  for(let n=0;n<6;n++)colonyTick(state,[p],30,()=>1);
+  assert.equal(p.buildings[0].damaged,false);
+});
+
+test("catastrophes have a quiet period and report their damage",()=>{
+  const a=port("home"),s={life:{},passengers:[]},events=[];
+  for(let i=0;i<19;i++)colonyTick(s,[a],30,()=>0,(_,cause)=>events.push(cause));
+  assert.equal(a.buildings[0].damaged,false);
+  colonyTick(s,[a],30,()=>0,(_,cause)=>events.push(cause));
+  assert.deepEqual(events,["disaster"]);
 });

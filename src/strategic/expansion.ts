@@ -1,3 +1,6 @@
+import { assembly, restoreAssembly } from "./assembly.ts";
+import { emptyRegions, readRegions } from "./districts.ts";
+import { cosmos as readCosmos } from "./cosmos.ts";
 import { productivity, type ColonyLife, type Passenger } from "./colonyLife.ts";
 import type { PlanetStorage, CombatShip } from "./types";
 import type { EmpireColony, MapPoint } from "./empire";
@@ -34,18 +37,21 @@ export interface Sector {
 }
 export function expansion() {
   return {
+    cosmos: readCosmos(),
     routes: [] as Merchant[],
     sectors: {} as Record<string, Sector>,
     forts: [] as MapPoint[],
     squads: [] as Squad[],
     revenue: 0,
     victories: 0,
+    regions: emptyRegions(),
     spyTimer: 0,
     gear: 0,
     armor: 0,
     vehicle: 0,
     life: {} as Record<string, ColonyLife>,
     passengers: [] as Passenger[],
+    congress: assembly(),
     distress: [0, 0, 0],
     borders: true,
     captured: 0,
@@ -60,6 +66,7 @@ const validKey = (k: unknown) =>
   typeof k === "string" && /^(home|planet-\d+)$/.test(k);
 export function loadExpansion(raw?: Expansion) {
   const s = expansion();
+  s.cosmos = readCosmos(raw?.cosmos);
   if (!raw || typeof raw !== "object") return s;
   const nat = (n: number, max = 1e9) =>
     Number.isFinite(n) ? Math.min(max, Math.max(0, Math.floor(n))) : 0;
@@ -72,7 +79,9 @@ export function loadExpansion(raw?: Expansion) {
     "operations",
   ] as const)
     s[key] = nat(raw[key]);
+  s.congress = restoreAssembly(raw.congress);
   s.distress = s.distress.map((_, i) => nat(raw.distress?.[i] ?? 0, 60));
+  s.regions = readRegions(raw.regions);
   s.armor = nat(raw.armor, 3);
   s.vehicle = nat(raw.vehicle, 3);
   s.borders = raw.borders !== false;
@@ -141,6 +150,7 @@ export function loadExpansion(raw?: Expansion) {
     if (validKey(key) && v)
       s.life[key] = {
         happiness: nat(v.happiness, 100),
+        hazardWait: v.hazardWait === undefined ? 600 : nat(v.hazardWait, 600),
         festival: nat(v.festival, 120),
         clock: nat(v.clock, 30),
         disaster: nat(v.disaster, 1),
@@ -244,11 +254,15 @@ export function production(
   }
   return rates;
 }
+import { shipStats } from "./armada.ts";
 export const squadLeader = (s: Expansion, u: CombatShip) =>
   s.squads[(u.squad ?? 0) - 1]?.leader;
 export const factor = (s: Expansion, u: CombatShip) =>
-  1 + ((u.modules ?? 0) & 1 ? 0.3 : 0) + (squadLeader(s, u) === 1 ? 0.12 : 0);
+  shipStats(u).damage *
+  (1 + ((u.modules ?? 0) & 1 ? 0.3 : 0) + (squadLeader(s, u) === 1 ? 0.12 : 0));
 export const armorFactor = (u: CombatShip) =>
-  1 - ((u.modules ?? 0) & 2 ? 0.2 : 0) - ((u.modules ?? 0) & 4 ? 0.15 : 0);
+  shipStats(u).received *
+  (1 - ((u.modules ?? 0) & 2 ? 0.2 : 0) - ((u.modules ?? 0) & 4 ? 0.15 : 0));
 export const speedBonus = (s: Expansion, u: CombatShip) =>
-  1 + ((u.modules ?? 0) & 8 ? 0.3 : 0) + (squadLeader(s, u) === 2 ? 0.2 : 0);
+  shipStats(u).speed *
+  (1 + ((u.modules ?? 0) & 8 ? 0.3 : 0) + (squadLeader(s, u) === 2 ? 0.2 : 0));

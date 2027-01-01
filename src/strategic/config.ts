@@ -156,7 +156,7 @@ export function buildingDisplayName(b: PlanetBuilding): string {
 export function reconcileBuildings(saved: PlanetBuilding[]): PlanetBuilding[] {
   return createDefaultBuildings().map((def) => {
     const s = saved.find((x) => x.id === def.id);
-    return s ? { ...def, level: s.level ?? def.level, damaged: s.damaged } : def;
+    return s ? { ...def, level: s.level ?? def.level, damaged: s.damaged, repairGrace: Number.isFinite(s.repairGrace) ? Math.max(0, Math.min(180, s.repairGrace!)) : 0 } : def;
   });
 }
 

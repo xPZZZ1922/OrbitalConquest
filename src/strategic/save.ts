@@ -53,7 +53,7 @@ const checkEmpire = shape({
   elapsed: (value) => isNumber(value) && value >= 0 && value < 2,
 });
 const development = {
-  buildings: list(shape({ id: isString, level: optional(isNumber), damaged: optional(isBoolean) })),
+  buildings: list(shape({ id: isString, level: optional(isNumber), damaged: optional(isBoolean), repairGrace: optional(isNumber) })),
   storage: shape({ minerals: isNumber, energy: isNumber, alloys: isNumber, tools: isNumber }),
   capacity: optional(isNumber),
   population: optional(isNumber),
@@ -109,10 +109,10 @@ const checkSave = shape({
       phase: (value) => value === "toPickup" || value === "toDropoff",
     })),
   }))),
-  combatShips: optional(list(shape({ ...shipPosition, titan:optional(isBoolean), escort:optional(isIndex), squad:optional(isIndex), modules:optional(isIndex), callsign: optional(isString), veterancy: optional(isIndex), specialty: optional(isIndex), flagship: optional(isBoolean), hp: optional(isNumber), frigate: optional(isBoolean), carrier: optional(isBoolean), queue: optional(list(shape(position))) }))),
+  combatShips: optional(list(shape({ ...shipPosition, titan:optional(isBoolean), escort:optional(isIndex), squad:optional(isIndex), outfit:optional(isIndex), modules:optional(isIndex), callsign: optional(isString), veterancy: optional(isIndex), specialty: optional(isIndex), flagship: optional(isBoolean), hp: optional(isNumber), frigate: optional(isBoolean), carrier: optional(isBoolean), queue: optional(list(shape(position))) }))),
   supportShips: optional(list(shape({ ...shipPosition, role: isSupportRole, charges: optional(isNumber), queue: optional(list(shape(position))) }))),
   radarShips: optional(list(shape({ ...shipPosition, queue: optional(list(shape(position))) }))),
-  raiders: optional(list(shape({ ...position, power: isNumber, warned: isBoolean, invasion:optional(isIndex), target: isString }))),
+  raiders: optional(list(shape({ ...position, power: isNumber, warned: isBoolean, stun:optional(isNumber), invasion:optional(isIndex), target: isString }))),
   aiBases: optional(list(shape({
     planetIndex: isIndex, alive: isBoolean, power: isNumber, assaults: optional(isNumber),
     raidCooldownMs: optional((v) => typeof v === "number" && Number.isFinite(v) && v >= 0),

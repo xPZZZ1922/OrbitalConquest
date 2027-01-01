@@ -1,5 +1,6 @@
 import type { DevelopTarget } from "./types";
 export interface ColonyLife {
+  hazardWait?: number;
   happiness: number;
   festival: number;
   clock: number;
@@ -52,10 +53,14 @@ export function colonyTick(
   ports: DevelopTarget[],
   dt: number,
   random = Math.random,
+  report?: (planet:DevelopTarget, cause:"unrest"|"disaster")=>void,
 ) {
   if (!Number.isFinite(dt) || dt <= 0) return;
   for (const p of ports) {
+    for (const b of p.buildings) b.repairGrace = Math.max(0, (b.repairGrace ?? 0) - dt);
     const v = life(s, p.key);
+    const previousHappiness = v.happiness;
+    v.hazardWait = Math.max(0, (v.hazardWait ?? 600) - dt);
     v.festival = Math.max(0, v.festival - dt);
     v.clock += dt;
     if (v.clock < 30) continue;
@@ -67,20 +72,21 @@ export function colonyTick(
       Math.min(
         100,
         v.happiness +
-          (v.festival > 0 ? 12 : !crowded && !broken ? 2 : -6) -
+          (v.festival > 0 ? 12 : broken ? -1 : crowded ? 0 : 2) -
           (v.disaster ? 8 : 0),
       ),
     );
-    if (v.happiness < 20) {
+    if (v.happiness < 20 && previousHappiness >= 20) {
       p.storage.tools *= 0.95;
-      const b = p.buildings.find((b) => b.level && !b.damaged);
-      if (b) b.damaged = true;
+      const b = p.buildings.find((b) => b.level && !b.damaged && !(b.repairGrace && b.repairGrace > 0));
+      if (b) { b.damaged = true; report?.(p,"unrest"); }
     }
-    if (!v.disaster && random() < 0.025) {
+    if (!v.disaster && v.hazardWait === 0 && random() < 0.01) {
       v.disaster = 1;
+      v.hazardWait = 600;
       v.kind = Math.floor(random() * 3);
-      const b = p.buildings.find((b) => b.level && !b.damaged);
-      if (b) b.damaged = true;
+      const b = p.buildings.find((b) => b.level && !b.damaged && !(b.repairGrace && b.repairGrace > 0));
+      if (b) { b.damaged = true; report?.(p,"disaster"); }
     }
   }
   for (let i = s.passengers.length - 1; i >= 0; i--) {

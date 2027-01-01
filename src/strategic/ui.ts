@@ -14,7 +14,7 @@ import { StackPanel } from "@babylonjs/gui/2D/controls/stackPanel";
 import { TextBlock } from "@babylonjs/gui/2D/controls/textBlock";
 import { getMasterVolume, isMuted, playSfx, setMasterVolume, setMuted } from "../core/AudioManager";
 import { isLowQuality, MAX_SENSITIVITY, MIN_SENSITIVITY, mouseSensitivity, setLowQuality, setMouseSensitivity } from "../core/settings";
-import { createIcon, THEME } from "../core/hudTheme";
+import { createIcon, styleModal, THEME } from "../core/hudTheme";
 import { HULL_STATS, isPlayerHull, PLAYER_HULLS, type PlayerHull } from "../mission/playerHulls";
 
 /** The Kenney icons are white silhouettes and GUI Image has no tint, so each sits on a colored badge. */
@@ -42,11 +42,13 @@ export function createButton(
   button.widthInPixels = options.width;
   button.heightInPixels = options.height;
   button.fontSize = options.fontSize ?? 13;
-  button.color = THEME.activeBorder;
+  button.color = THEME.buttonBorder;
   button.background = options.background ?? THEME.active;
-  button.cornerRadius = 8;
+  button.cornerRadius = 9;
   button.thickness = 1;
   if (button.textBlock) button.textBlock.color = THEME.text;
+  button.onPointerEnterObservable.add(() => { if (button.isEnabled) { button.background = THEME.hover; button.color = THEME.activeBorder; } });
+  button.onPointerOutObservable.add(() => { button.background = options.background ?? THEME.active; button.color = THEME.buttonBorder; });
   button.onPointerUpObservable.add(onClick);
   return button;
 }
@@ -66,10 +68,10 @@ export function createSidePanel(ui: AdvancedDynamicTexture, name: string, title:
   const panel = new Rectangle(name);
   panel.widthInPixels = 340;
   panel.heightInPixels = height;
-  panel.cornerRadius = 12;
+  panel.cornerRadius = THEME.panelRadius;
   panel.thickness = 1;
   panel.color = THEME.border;
-  panel.background = THEME.panel;
+  styleModal(panel);
   panel.zIndex = 12;
   panel.isPointerBlocker = true;
   panel.isVisible = false;
@@ -79,7 +81,7 @@ export function createSidePanel(ui: AdvancedDynamicTexture, name: string, title:
   stack.spacing = 8;
   panel.addControl(stack);
 
-  const titleText = createText(`${name}-title`, title, "white", 16, 22);
+  const titleText = createText(`${name}-title`, title, THEME.activeBorder, 18, 22);
   titleText.textHorizontalAlignment = Control.HORIZONTAL_ALIGNMENT_CENTER;
   stack.addControl(titleText);
 
@@ -248,7 +250,8 @@ export function chosenHull(): PlayerHull {
 export function showSortieChoice(
   ui: AdvancedDynamicTexture,
   sorties: Array<{ id: string; title: string; reward: string }>,
-  onChoose: (id: string, hull: PlayerHull) => void
+  onChoose: (id: string, hull: PlayerHull) => void,
+  onCancel?: () => void
 ) {
   const { backdrop, stack, addText } = createModal(ui, "sortieChoice", 440, 490, THEME.border);
   addText("Choisissez votre sortie", "white", 20, 1);
@@ -284,7 +287,7 @@ export function showSortieChoice(
     );
     addText(sortie.reward, THEME.muted, 12, 1);
   }
-  stack.addControl(createButton("sortieCancel", "Annuler", { width: 160, height: 32 }, () => backdrop.dispose()));
+  stack.addControl(createButton("sortieCancel", "Annuler", { width: 160, height: 32 }, () => { backdrop.dispose(); onCancel?.(); }));
 }
 
 function createModal(ui: AdvancedDynamicTexture, name: string, width: number, height: number, border: string) {
@@ -298,10 +301,10 @@ function createModal(ui: AdvancedDynamicTexture, name: string, width: number, he
   const panel = new Rectangle(name);
   panel.widthInPixels = width;
   panel.heightInPixels = height;
-  panel.cornerRadius = 10;
+  panel.cornerRadius = THEME.panelRadius;
   panel.thickness = 1;
   panel.color = border;
-  panel.background = "#0a0e18";
+  styleModal(panel);
   backdrop.addControl(panel);
 
   const stack = new StackPanel(`${name}-stack`);

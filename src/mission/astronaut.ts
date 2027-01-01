@@ -1,3 +1,4 @@
+import { barrel, weaponModel, type WeaponId } from "./weaponModel";
 // Dresses a character as a scanned-looking astronaut (Grab3D, CC0 — see public/assets/realistic/CREDITS.md).
 // The primitive figure stays underneath until the model has arrived, and if it never does.
 import type { AssetContainer } from "@babylonjs/core/assetContainer";
@@ -63,7 +64,7 @@ export function createWardrobe(scene: Scene, shadows: ShadowGenerator) {
     material.environmentIntensity = 0.6;
   }
 
-  return function dress(character: Character, suit: Suit, armed: boolean) {
+  return function dress(character: Character, suit: Suit, armed: boolean, selected?: () => WeaponId) {
     const { hitbox } = character;
     const primitives = hitbox.getChildMeshes();
     const name = `astronaut-${hitbox.name}`;
@@ -109,7 +110,9 @@ export function createWardrobe(scene: Scene, shadows: ShadowGenerator) {
         ring.parent = hitbox;
         ring.position.y = -HEIGHT / 2 + 0.04;
 
-        if (armed) {
+        if (armed && selected) {
+          equip(scene, character, holder, name, undefined, shadows, selected);
+        } else if (armed) {
           weapons ??= loadModel(BLASTER, scene);
           weapons.then((blaster) => {
             for (const surface of blaster.materials) if (surface instanceof PBRMaterial) light(surface);
@@ -122,15 +125,26 @@ export function createWardrobe(scene: Scene, shadows: ShadowGenerator) {
         const clip = (wanted: string) => copy.animationGroups.find((g) => g.name.endsWith(wanted));
         const gait = clip(suit === SUITS.player ? "run" : "walk");
         for (const group of copy.animationGroups) group.stop();
-        // Standing still is the first stride, frozen.
+        // The model has only locomotion clips. Keep its planted bind pose for idle.
+        const legs = [...bonesOf(holder, name)]
+          .filter(([key]) => /^(Hips|Spine.*|(Left|Right)(UpLeg|Leg|Foot|Toe.*))$/.test(key))
+          .map(([, bone]) => ({bone, position: bone.position.clone(), rotation: bone.rotationQuaternion?.clone()}));
+        function stand() {
+          gait?.goToFrame(gait.from);
+          gait?.pause();
+          for (const {bone, position, rotation} of legs) {
+            bone.position.copyFrom(position);
+            if (rotation) bone.rotationQuaternion?.copyFrom(rotation);
+          }
+        }
         gait?.start(true);
-        gait?.pause();
+        stand();
         let moving = false;
         character.animate = (_dt, walking) => {
           if (!gait || walking === moving) return;
           moving = walking;
           if (walking) gait.play(true);
-          else gait.pause();
+          else stand();
         };
         hitbox.onDisposeObservable.add(() => {
           for (const group of copy.animationGroups) group.dispose();
@@ -195,7 +209,7 @@ function wield(scene: Scene, character: Character, body: TransformNode, name: st
 }
 
 /** Puts the blaster in the right hand and holds both arms in a firing pose, over the walk cycle. */
-function equip(scene: Scene, character: Character, body: TransformNode, name: string, blaster: AssetContainer, shadows: ShadowGenerator) {
+function equip(scene: Scene, character: Character, body: TransformNode, name: string, blaster: AssetContainer | undefined, shadows: ShadowGenerator, selected?: () => WeaponId) {
   const { hitbox } = character;
   const bones = bonesOf(body, name);
   const hand = bones.get("RightHand");
@@ -205,71 +219,77 @@ function equip(scene: Scene, character: Character, body: TransformNode, name: st
 
   const gun = new TransformNode(`${name}-blaster`, scene);
   gun.parent = hitbox;
-  const model = new TransformNode(`${name}-blasterModel`, scene);
-  const copy = blaster.instantiateModelsToScene((node) => `${name}-gun-${node}`, false);
-  for (const node of copy.rootNodes) node.parent = model;
-  const meshes = model.getChildMeshes();
-
-  // The model's own axes are unknown: the muzzle tells where forward is, and the handle, which sticks out
-  // further from the barrel than the sights do, tells where down is.
-  const boundsOf = () => {
-    model.computeWorldMatrix(true);
-    for (const mesh of meshes) mesh.computeWorldMatrix(true);
-    return model.getHierarchyBoundingVectors(true);
-  };
-  const whole = boundsOf();
-  const centre = whole.min.add(whole.max).scale(0.5);
-  const tip = meshes.find((m) => m.name.includes("muzzle"))?.getBoundingInfo().boundingBox.centerWorld.clone() ?? centre.add(new Vector3(1, 0, 0));
-  const axes = ["x", "y", "z"] as const;
-  const towards = tip.subtract(centre);
-  const along = axes.reduce((a, b) => (Math.abs(towards[b]) > Math.abs(towards[a]) ? b : a));
-  const [first, second] = axes.filter((axis) => axis !== along);
-  const upright = whole.max[first] - whole.min[first] > whole.max[second] - whole.min[second] ? first : second;
-  const handleSide = whole.max[upright] - tip[upright] > tip[upright] - whole.min[upright] ? 1 : -1;
-  const forward = Vector3.Zero();
-  forward[along] = Math.sign(towards[along]) || 1;
-  const up = Vector3.Zero();
-  up[upright] = -handleSide;
-  // The inverse of a look rotation sends its direction to -z, hence the negation.
-  const turn = Quaternion.Inverse(Quaternion.FromLookDirectionLH(forward.scale(-1), up));
-
-  const length = Math.max(whole.max[along] - whole.min[along], 0.001);
-  const scale = BLASTER_LENGTH / length;
-  const placed = (point: Vector3) => {
-    const result = Vector3.Zero();
-    point.subtract(centre).scale(scale).rotateByQuaternionToRef(turn, result);
-    return result;
-  };
-  model.scaling.setAll(scale);
-  model.rotationQuaternion = turn;
-  const offset = Vector3.Zero();
-  centre.scale(-scale).rotateByQuaternionToRef(turn, offset);
-  model.position = offset;
-  // The handle is the lowest part: measured before parenting, while model space is the weapon's own.
-  boundsOf();
-  const points: Vector3[] = [];
-  for (const mesh of meshes) {
-    const data = mesh.getVerticesData("position") ?? [];
-    for (let i = 0; i < data.length; i += 3) {
-      points.push(Vector3.TransformCoordinates(new Vector3(data[i], data[i + 1], data[i + 2]), mesh.getWorldMatrix()));
-    }
-  }
-  const lowest = Math.min(...points.map((v) => v.y));
-  const height = Math.max(...points.map((v) => v.y)) - lowest;
-  const low = points.filter((v) => v.y < lowest + height * 0.3);
-  const handle = low.reduce((sum, v) => sum.addInPlace(v), Vector3.Zero()).scaleInPlace(1 / Math.max(1, low.length));
-  handle.y = lowest + height * 0.28;
-  model.parent = gun;
-  for (const mesh of meshes) {
-    mesh.isPickable = false;
-    mesh.alwaysSelectAsActiveMesh = true;
-    shadows.addShadowCaster(mesh);
-  }
-
+  const handle = Vector3.Zero();
+  let current: WeaponId | undefined;
+  const models = new Map<WeaponId, TransformNode>();
   const muzzle = new TransformNode(`${name}-muzzle`, scene);
   muzzle.parent = gun;
-  muzzle.position = placed(tip);
-  muzzle.position.z += 0.06;
+  if (blaster) {
+    const model = new TransformNode(`${name}-blasterModel`, scene);
+    const copy = blaster.instantiateModelsToScene((node) => `${name}-gun-${node}`, false);
+    for (const node of copy.rootNodes) node.parent = model;
+    const meshes = model.getChildMeshes();
+
+    // The model's own axes are unknown: the muzzle tells where forward is, and the handle, which sticks out
+    // further from the barrel than the sights do, tells where down is.
+    const boundsOf = () => {
+      model.computeWorldMatrix(true);
+      for (const mesh of meshes) mesh.computeWorldMatrix(true);
+      return model.getHierarchyBoundingVectors(true);
+    };
+    const whole = boundsOf();
+    const centre = whole.min.add(whole.max).scale(0.5);
+    const tip = meshes.find((m) => m.name.includes("muzzle"))?.getBoundingInfo().boundingBox.centerWorld.clone() ?? centre.add(new Vector3(1, 0, 0));
+    const axes = ["x", "y", "z"] as const;
+    const towards = tip.subtract(centre);
+    const along = axes.reduce((a, b) => (Math.abs(towards[b]) > Math.abs(towards[a]) ? b : a));
+    const [first, second] = axes.filter((axis) => axis !== along);
+    const upright = whole.max[first] - whole.min[first] > whole.max[second] - whole.min[second] ? first : second;
+    const handleSide = whole.max[upright] - tip[upright] > tip[upright] - whole.min[upright] ? 1 : -1;
+    const forward = Vector3.Zero();
+    forward[along] = Math.sign(towards[along]) || 1;
+    const up = Vector3.Zero();
+    up[upright] = -handleSide;
+    // The inverse of a look rotation sends its direction to -z, hence the negation.
+    const turn = Quaternion.Inverse(Quaternion.FromLookDirectionLH(forward.scale(-1), up));
+
+    const length = Math.max(whole.max[along] - whole.min[along], 0.001);
+    const scale = BLASTER_LENGTH / length;
+    const placed = (point: Vector3) => {
+      const result = Vector3.Zero();
+      point.subtract(centre).scale(scale).rotateByQuaternionToRef(turn, result);
+      return result;
+    };
+    model.scaling.setAll(scale);
+    model.rotationQuaternion = turn;
+    const offset = Vector3.Zero();
+    centre.scale(-scale).rotateByQuaternionToRef(turn, offset);
+    model.position = offset;
+    // The handle is the lowest part: measured before parenting, while model space is the weapon's own.
+    boundsOf();
+    const points: Vector3[] = [];
+    for (const mesh of meshes) {
+      const data = mesh.getVerticesData("position") ?? [];
+      for (let i = 0; i < data.length; i += 3) {
+        points.push(Vector3.TransformCoordinates(new Vector3(data[i], data[i + 1], data[i + 2]), mesh.getWorldMatrix()));
+      }
+    }
+    const lowest = Math.min(...points.map((v) => v.y));
+    const height = Math.max(...points.map((v) => v.y)) - lowest;
+    const low = points.filter((v) => v.y < lowest + height * 0.3);
+    const gripOffset = low.reduce((sum, v) => sum.addInPlace(v), Vector3.Zero()).scaleInPlace(1 / Math.max(1, low.length));
+    handle.copyFrom(gripOffset);
+    handle.y = lowest + height * 0.28;
+    model.parent = gun;
+    for (const mesh of meshes) {
+      mesh.isPickable = false;
+      mesh.alwaysSelectAsActiveMesh = true;
+      shadows.addShadowCaster(mesh);
+    }
+
+    muzzle.position = placed(tip);
+    muzzle.position.z += 0.06;
+  }
   const flash = MeshBuilder.CreateSphere(`${name}-flash`, { diameter: 0.3, segments: 6 }, scene);
   const flashGlow = new StandardMaterial(`${name}-flashGlow`, scene);
   flashGlow.emissiveColor = new Color3(0.55, 0.95, 1);
@@ -293,6 +313,20 @@ function equip(scene: Scene, character: Character, body: TransformNode, name: st
   const rightSide = rightSideOf(hitbox, right, left);
 
   const observer = scene.onAfterAnimationsObservable.add(() => {
+    const id = selected?.();
+    if (id && id !== current) {
+      if (current) models.get(current)?.setEnabled(false);
+      let held = models.get(id);
+      if (!held) {
+        held = weaponModel(scene, id);
+        held.parent = gun;
+        for (const mesh of held.getChildMeshes()) shadows.addShadowCaster(mesh);
+        models.set(id, held);
+      }
+      held.setEnabled(true);
+      muzzle.position.set(0, .134, barrel[id]);
+      current = id;
+    }
     const frame = hitbox.getWorldMatrix();
     for (const [boneName, childName, [x, y, z]] of AIM_POSE) {
       const bone = bones.get(boneName);

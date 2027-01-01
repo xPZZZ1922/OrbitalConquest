@@ -18,6 +18,24 @@ const canvas = document.getElementById("renderCanvas") as HTMLCanvasElement;
 const engine = new Engine(canvas, true);
 installLanguage();
 
+// Local development grant, consumed once before the campaign is loaded.
+const resourceGrant = Number(new URLSearchParams(location.search).get("resources"));
+if (import.meta.env.DEV && [99999, 999999].includes(resourceGrant)) {
+  const key = "orbitalConquest.save.v1";
+  const raw = localStorage.getItem(key);
+  if (raw) {
+    const data = JSON.parse(raw);
+    localStorage.setItem(key + ".beforeGrant", raw);
+    for (const port of [data.home, ...(data.planets ?? []).filter((p: {colonized?:boolean})=>p.colonized)]) {
+      port.storage = { minerals:resourceGrant, energy:resourceGrant, tools:resourceGrant, alloys:resourceGrant };
+      port.capacity = Math.max(port.capacity ?? 0, resourceGrant);
+    }
+    if (data.frontiers) data.frontiers.credits = resourceGrant;
+    localStorage.setItem(key, JSON.stringify(data));
+  }
+  history.replaceState(null, "", location.pathname);
+}
+
 const strategic = createStrategicScene(engine, launchMission);
 let mission: (IGameScene & { showAlert(message: string): void }) | null = null;
 /** Set while the mission's models arrive: it is not played until they are in. */

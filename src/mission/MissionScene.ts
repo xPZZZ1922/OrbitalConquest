@@ -1,4 +1,5 @@
 import { machine } from "./vehicles";
+import { invasion } from "./invasion";
 import { outposts } from "./outposts";
 import type { LinesMesh } from "@babylonjs/core/Meshes/linesMesh";
 import { Engine } from "@babylonjs/core/Engines/engine";
@@ -46,9 +47,9 @@ import { createWardrobe, SUITS } from "./astronaut";
 import { createExplosions } from "./effects";
 import { createPauseMenu } from "./pauseMenu";
 import { createBonuses } from "./bonus";
-import { createArsenal, savedLoadout } from "./arsenal";
+import { createBriefing, savedLoadout } from "./arsenal";
 import { Recap, recapLines } from "./recap";
-import { GRENADE_RADIUS, GRENADE_RANGE, inSpread, PRIMARIES, SECONDARIES, shotgunDamage } from "./weapons";
+import { PLASMA_SPLASH_DAMAGE, PLASMA_SPLASH_RADIUS, GRENADE_RADIUS, GRENADE_RANGE, inSpread, PRIMARIES, SECONDARIES, shotgunDamage } from "./weapons";
 import { createWind } from "../core/AudioManager";
 import { attachBlade, IMPACT_MS, SWING_MS } from "./blade";
 import { isLowQuality, mouseSensitivity } from "../core/settings";
@@ -107,8 +108,8 @@ const SNIPER_DAMAGE = 24;
 /** What a shield lets through. */
 const SHIELD_LEAK = 0.15;
 const SHOT_RANGE = 100;
-const PLASMA_SPLASH_DAMAGE = 20;
-const PLASMA_SPLASH_RADIUS = 4;
+
+
 const WALKER_RADIUS = 0.45;
 const MOUSE_SENSITIVITY = 0.0025;
 const TOUCH_SENSITIVITY = 0.006;
@@ -313,7 +314,9 @@ export function createMissionScene(
   shadowGenerator.addShadowCaster(player, true);
   // Astronauts in every ground mission, except in low quality.
   const dress = light ? null : createWardrobe(scene, shadowGenerator);
-  dress?.(playerBody, SUITS.player, true);
+  const loadout = savedLoadout(level);
+  let slot: "primary" | "secondary" = "primary";
+  dress?.(playerBody, SUITS.player, true, () => loadout[slot]);
 
   const roll=machine(scene,player,vehicle);
   let playerHealth = commander.maxHealth;
@@ -610,8 +613,7 @@ export function createMissionScene(
   let dashCooldownMs = 0;
   let shakeMs = 0;
   const effects = createExplosions(scene);
-  const loadout = savedLoadout(level);
-  let slot: "primary" | "secondary" = "primary";
+
   const cooldowns = { primary: 0, secondary: 0 };
   /** Grenades in the air. */
   const grenades: Array<{ mesh: Mesh; from: Vector3; to: Vector3; ageMs: number }> = [];
@@ -669,13 +671,13 @@ export function createMissionScene(
       endMission(false);
     },
   });
-  let arsenal: { close(): void } | null = createArsenal(loadout, level, `${plan.briefing}\n${plan.boss ? `${plan.boss.name} : ${plan.boss.hint}\n` : ""}${controlsHelp}`, () => {
+  let arsenal: { close(): void } | null = createBriefing(scene, loadout, level, `${plan.briefing}\n${plan.boss ? `${plan.boss.name} : ${plan.boss.hint}\n` : ""}${controlsHelp}`, () => {
     if (!touch) lockPointer();
     resume();
     if (plan.boss && !bossAnnounced) playSfx("bossIntro");
     bossAnnounced = true;
   });
-  // The arsenal carries the briefing until the mission starts.
+
   centerMsg.isVisible = false;
 
   function showEndScreen(result: MissionResult, recap: Recap) {
@@ -742,6 +744,7 @@ export function createMissionScene(
   const switchWeapon = () => (slot = slot === "primary" ? "secondary" : "primary");
 
   const onKeyDown = (e: KeyboardEvent) => {
+    if (arsenal) return;
     keys[e.code] = true;
     if (e.key === "Escape") pause();
     if (e.code === "KeyE") switchWeapon();
@@ -772,7 +775,7 @@ export function createMissionScene(
 
   // pointerdown, not click: the click that pressed "Launch Mission" would otherwise land here.
   const onCanvasPointerDown = () => {
-    if (missionEnded) return;
+    if (arsenal || missionEnded) return;
     if (!touch) lockPointer();
     if (paused) {
       resume();
@@ -1450,6 +1453,11 @@ export function createMissionScene(
     }
   });
 
+  if(context.kind==="assault")invasion(scene,enemies,
+    ()=>!paused&&!missionEnded&&graceMs<=0&&playerHealth>0,
+    (x,z,r)=>pushOut(x,z,r,props),
+    (foe,amount)=>{if(foe.kind!=="boss"||foe.health>35)hurt(foe,amount)}
+  );
   outposts(scene,{
     position:()=>player.position,
     active:()=>!document.hidden && !paused && !missionEnded && playerHealth>0,

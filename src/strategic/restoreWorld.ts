@@ -89,7 +89,7 @@ export function applySavedState<P extends Planet>(savedData: SaveData, world: Re
     const ship = fleet.spawnCombatShip(townCenterPos, s.frigate === true, s.carrier === true);
     placeShip(ship, s);
     ship.queue = (s.queue ?? []).map(({ x, z }) => new Vector3(x, 0, z));
-    ship.titan=s.titan;ship.escort=s.escort;ship.squad=s.squad;ship.modules=s.modules;
+    ship.titan=s.titan;ship.escort=s.escort;ship.squad=s.squad;ship.modules=s.modules;ship.outfit=s.outfit && s.outfit<=81?s.outfit:undefined;
     ship.callsign = s.callsign?.slice(0, 22);
     ship.veterancy = s.veterancy ?? 0;
     ship.specialty = s.specialty ?? 0;
@@ -125,6 +125,7 @@ export function applySavedState<P extends Planet>(savedData: SaveData, world: Re
   if (savedData.homeIntegrity != null) world.setHomeIntegrity(savedData.homeIntegrity);
   for (const r of savedData.raiders ?? []) {
     const target = allDevelopTargets.find((t) => t.key === r.target) ?? homeTarget;
-    enemy.createRaider(new Vector3(r.x, 0, r.z), target, r.power, r.warned, r.invasion);
+    const restoredRaid=enemy.createRaider(new Vector3(r.x, 0, r.z), target, r.power, r.warned, r.invasion);
+    if(restoredRaid && r.stun)restoredRaid.stun=Math.max(0,Math.min(15,r.stun));
   }
 }

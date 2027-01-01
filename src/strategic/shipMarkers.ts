@@ -48,6 +48,14 @@ export function createVesselMarker(mapRoot: Container, name: string, role: Hull)
   return attachMarker(mapRoot, name, image, hullColors[role]);
 }
 
+import {customHull} from "./armada";
+const fitted=new WeakMap<Control,number>();
+export function equipOutfit(ship:ColonistShip,code:number){
+  if(fitted.get(ship.image)===code)return;
+  const hull=(ship.image as Container).children[1] as Image;
+  hull.source=customHull(code);fitted.set(ship.image,code);
+}
+
 export function equipTitan(ship:ColonistShip){
   const hull=(ship.image as Container).children[1] as Image;
   hull.source=shipSprites("titan").hull;

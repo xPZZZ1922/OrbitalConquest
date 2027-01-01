@@ -1,3 +1,19 @@
+import { FreeCamera } from "@babylonjs/core/Cameras/freeCamera";
+import { AdvancedDynamicTexture } from "@babylonjs/gui/2D/advancedDynamicTexture";
+import { formatMs } from "../strategic/rules";
+import { orbitalView } from "./shipExterior";
+import { buildRange } from "./shootingRange";
+import { createArsenal, equipment, savedLoadout } from "./arsenal";
+import { weaponModel } from "./weaponModel";
+import { Mesh } from "@babylonjs/core/Meshes/mesh";
+import { DirectionalLight } from "@babylonjs/core/Lights/directionalLight";
+import { ShadowGenerator } from "@babylonjs/core/Lights/Shadows/shadowGenerator";
+import "@babylonjs/core/Lights/Shadows/shadowGeneratorSceneComponent";
+import "@babylonjs/loaders/glTF/2.0";
+import { DynamicTexture } from "@babylonjs/core/Materials/Textures/dynamicTexture";
+import { TransformNode } from "@babylonjs/core/Meshes/transformNode";
+import { createWardrobe, SUITS } from "./astronaut";
+import { loadModel } from "./loading";
 import type { Engine } from "@babylonjs/core/Engines/engine";
 import { Scene } from "@babylonjs/core/scene";
 import { ArcRotateCamera } from "@babylonjs/core/Cameras/arcRotateCamera";
@@ -14,8 +30,14 @@ import type { DevelopTarget } from "../strategic/types";
 export function interior(
   engine: Engine,
   world: DevelopTarget,
-  mode: "ship" | "wreck",
+  mode: "ship" | "wreck" | "armory",
   exit: (completed: boolean) => void,
+  level: number,
+  pilot: {
+    available(): boolean;
+    remaining(): number;
+    choose(display: AdvancedDynamicTexture, depart: () => void, cancel: () => void): void;
+  },
 ) {
   const scene = new Scene(engine),
     wreck = mode === "wreck";
@@ -26,15 +48,15 @@ export function interior(
   const cam = new ArcRotateCamera(
     "deckCamera",
     -Math.PI / 2,
-    1.05,
-    7,
+    1.30,
+    6.2,
     new Vector3(0, 1, 0),
     scene,
   );
   cam.attachControl(engine.getRenderingCanvas(), true);
   cam.lowerRadiusLimit = 3;
   cam.upperRadiusLimit = 10;
-  cam.upperBetaLimit = 1.45;
+  cam.upperBetaLimit = 1.48;cam.lowerBetaLimit=1.02;cam.minZ=.08;
   cam.panningSensibility = 0;
   cam.keysDown = [];
   cam.keysUp = [];
@@ -67,16 +89,245 @@ export function interior(
     b.material = m;
     return b;
   };
-  box(0, -0.2, 0, 18, 0.4, 46, steel);
-  for (const x of [-9, 9]) box(x, 1.5, 0, 0.3, 3, 46);
-  for (const z of [-23, 23]) box(0, 1.5, z, 18, 3, 0.3);
-  for (const z of [-12, 0, 12])
-    for (const x of [-5.5, 5.5]) {
-      box(x, 1.5, z, 7, 3, 0.2);
-      box(x, 2.9, z, 7, 0.1, 0.3, light);
+  const key = new DirectionalLight("bay", new Vector3(.42,-1,.35),scene);
+  key.position.set(-5,12,-20);
+  key.intensity=1.1;
+  const shadows=new ShadowGenerator(1024,key);
+  shadows.usePercentageCloserFiltering=true;
+  const dress=createWardrobe(scene,shadows);
+  const graphite=material("#101d2b"), ivory=material("#a6b7be"), gold=material("#f39835"), white=material("#e5ffff",true);
+  const deck=box(0,-.2,0,18,.4,46,steel);
+  deck.receiveShadows=true;
+  const tiles=new DynamicTexture("titanium",512,scene,true);
+  const c=tiles.getContext();
+  c.fillStyle="#172330";c.fillRect(0,0,512,512);
+  for(let x=0;x<512;x+=256)for(let y=0;y<512;y+=256){
+    c.fillStyle="#435366";c.fillRect(x+2,y+2,252,252);
+    c.fillStyle="#344456";c.fillRect(x+4,y+4,250,250);
+    for(const u of [16,236])for(const v of [16,236]){
+      c.fillStyle="#192532";c.fillRect(x+u,y+v,6,6);
     }
-  for (let z = -21; z <= 21; z += 3)
-    for (const x of [-8.7, 8.7]) box(x, 0.3, z, 0.12, 0.12, 1.5, light);
+    for(let n=0;n<9;n++)c.fillRect(x+84+n*10,y+221,5,13);
+  }
+  tiles.update();tiles.uScale=4;tiles.vScale=10;
+  const floor=material("#cedae3");floor.diffuseTexture=tiles;floor.specularColor=new Color3(.16,.22,.26);deck.material=floor;
+  for(let j=0;j<23;j++){
+    const z=-22+j*2;
+    box(0,.004,z,3.05,.006,1.96,j%2?wall:steel);
+    for(const side of [-1,1]){
+      box(side*1.35,.012,z,.04,.01,1.92,graphite);
+      box(side*1.12,.012,z+.77,.25,.01,.05,ivory);
+      for(let n=0;n<5;n++)box(side*1.13,.012,z-.8+.095*n,.27,.01,.044,graphite);
+    }
+  }
+  const solids:ReturnType<typeof box>[]=[];
+  function plate(x:number,y:number,z:number,w:number,h:number,d:number,m=wall){
+    const b=box(x,y,z,w,h,d,m);solids.push(b);return b;
+  }
+  for(const side of [-1,1]){
+    if(side===1 && !wreck){
+      plate(9,3,-10.75,.28,6,24.5,graphite);
+      plate(9,3,16.75,.28,6,12.5,graphite);
+    }else plate(side*9,3,0,.28,6,46,graphite);
+    for(let z=-21;z<=21;z+=3){
+      if(side===1 && !wreck && z>=3 && z<=9)continue;
+      plate(side*8.8,2.7,z,.22,5.2,2.86,wall);
+      plate(side*8.58,2.6,z,.25,5.2,.18,steel);
+      plate(side*8.55,1,z+.8,.18,.1,1.2,light);
+      plate(side*8.5,4.5,z,.4,.12,2.6,white);
+      box(side*1.65,.008,z,.085,.012,2.85,gold);
+      box(side*1.83,.009,z,.035,.012,2.85,ivory);
+      box(side*2.4,.012,z,.22,.015,1.25,graphite);
+      box(side*2.4,.022,z,.08,.01,.9,light);
+    }
+  }
+  // Aft launch aperture aligned with the interceptor.
+  plate(3.75,3,-23,10.5,6,.3,steel);
+  plate(-8.84,3,-23,.32,6,.3,steel);
+  plate(-5.1,5.71,-23,7.2,.58,.4,graphite);
+  plate(-5.1,.12,-23,7.2,.24,.4,steel);
+  const ion=material("#2db8ff",true);
+  const field=material("#219fff",true);
+  field.alpha=.13;
+  const veil=plate(-5.1,2.8,-23,7.2,5.2,.022,field);
+  for(const x of [-8.49,-1.71]){
+    plate(x,2.8,-22.88,.4,5.4,.54,graphite);
+    plate(x,2.8,-22.58,.072,5.25,.05,ion);
+    for(let i=0;i<10;i++){
+      const y=.48+i*.52;
+      plate(x,y,-22.85,.54,.32,.48,wall);
+      plate(x,y,-22.59,.28,.09,.05,white);
+    }
+  }
+  for(let i=0;i<10;i++){
+    const y=.48+i*.52;
+    plate(-5.1,y,-22.85,6.45,.022,.03,white);
+    for(const h of [.075,.17]){
+      const aura=plate(-5.1,y,-22.85,6.45,h,h,field);
+      aura.isPickable=false;
+    }
+  }
+  for(const x of [-8.12,-2.08]){
+    box(x,.016,-21.95,.16,.025,1.8,gold);
+    for(let i=0;i<4;i++)box(x,.036,-22.6+i*.43,.19,.018,.13,graphite);
+  }
+  const sweep=plate(-5.1,.3,-22.83,6.45,.04,.045,ion);
+  scene.onBeforeRenderObservable.add(()=>{
+    const t=performance.now()*.002;
+    sweep.position.y=2.8+2.47*Math.sin(t);
+    field.alpha=.12+.025*Math.sin(t*4);
+    veil.visibility=.76;
+  });
+  for(const [i,z] of [-12,0,12].entries()){
+    for(const side of [-1,1]){
+      plate(side*5.5,3,z,7,6,.4,graphite);
+      for(let j=0;j<4;j++){
+        const x=side*(3.1+j*1.6);
+        plate(x,2.9,z,1.52,5.35,.52,j===1?steel:wall);
+        plate(x,.55,z,1.49,.85,.62,graphite);
+        plate(x,3.95,z,1.49,.12,.63,gold);
+      }
+      plate(side*2,1.85,z,.44,3.7,.86,ivory);
+      plate(side*2,1.85,z,.48,3.6,.92,graphite);
+      plate(side*2,1.9,z,.09,2.9,.97,light);
+      plate(side*2.5,1.44,z,.43,.72,.74,steel);
+      plate(side*2.5,1.53,z,.28,.26,.76,light);
+      for(let n=0;n<6;n++)plate(side*(3+n*.48),1.85,z,.24,.64,.61,graphite).rotation.z=.4;
+    }
+    plate(0,4.72,z,4.3,2.56,.75,graphite);
+    plate(0,3.52,z,3.52,.11,.83,white);
+    const sign=new DynamicTexture("sign",{width:1024,height:192},scene,true);
+    const ctx=sign.getContext();ctx.fillStyle="#101c2a";ctx.fillRect(0,0,1024,192);
+    ctx.font="bold 86px sans-serif";ctx.fillStyle="#ffb250";ctx.fillText("0"+(i+2),42,126);
+    ctx.fillStyle="#c2faff";ctx.fillText([text("ÉQUIPAGE","CREW"),text("ARMURERIE","ARMORY"),"COCKPIT"][i],240,126);
+    sign.update();const face=material("#ffffff");face.emissiveTexture=sign;face.diffuseTexture=sign;
+    const label=MeshBuilder.CreatePlane("sign",{width:3.8,height:.71},scene);
+    label.position.set(0,4.18,z-.39);label.material=face;solids.push(label);
+  }
+  const ceiling=plate(0,6,0,18,.2,46,graphite);
+  for(let z=-21;z<23;z+=3){
+    plate(0,5.86,z,18,.2,.24,steel);
+    for(const x of [-3,3])plate(x,5.72,z,3.8,.06,.21,white);
+  }
+  scene.onBeforeRenderObservable.add(()=>{
+    for(const b of solids){
+      const v=b.position.subtract(cam.target), eye=cam.position.subtract(cam.target);
+      b.isVisible=b===ceiling?cam.position.y<5.9:
+        !(Math.abs(b.position.x)>8.4?cam.position.x*b.position.x>72:
+          b.position.y<5.8 && v.z*eye.z>0 && Math.abs(v.z)<Math.abs(eye.z)+.32);
+    }
+  });
+  void loadModel("assets/realistic/ships/spaceship.glb",scene).then(asset=>{
+    if(scene.isDisposed)return;
+    const frame=new TransformNode("interceptor",scene);
+    asset.addAllToScene();
+    for(const node of asset.rootNodes)node.parent=frame;
+    frame.rotation.y=Math.PI/2;
+    frame.computeWorldMatrix(true);
+    const {min,max}=frame.getHierarchyBoundingVectors();
+    const k=6/Math.max(...max.subtract(min).asArray());
+    frame.scaling.setAll(k);frame.position.set(-5.3-(min.x+max.x)*k/2,.32-min.y*k,-17.7-(min.z+max.z)*k/2);
+    frame.getChildMeshes().forEach(m=>shadows.addShadowCaster(m));
+  }).catch(console.warn);
+  for(const x of [-6.9,-3.7])box(x,.09,-17.7,.18,.16,6.5,gold);
+  const obstacles:{x:number;z:number;w:number;d:number}[]=[];
+  const block=(x:number,z:number,w:number,d:number)=>obstacles.push({x,z,w,d});
+  block(-5.3,-17.7,6.1,6.5);
+  const fabric=material("#21677a"), leather=material("#182539");
+  function cushion(x:number,y:number,z:number,w:number,h:number,d:number,m:StandardMaterial){
+    const pad=MeshBuilder.CreateCapsule("padding",{radius:h/2,height:w,tessellation:16},scene);
+    pad.rotation.z=Math.PI/2;pad.scaling.z=d/h;pad.position.set(x,y,z);pad.material=m;
+  }
+  for(const z of [-9,-6,-3]){
+    block(-5.85,z,3.7,1.65);
+    for(const x of [-7.45,-4.25])for(const side of [-.68,.68])
+      box(x,.29,z+side,.15,.58,.15,graphite);
+    box(-5.85,.42,z,3.65,.23,1.62,steel);
+    box(-7.62,.81,z,.16,1.23,1.62,ivory);
+    box(-5.85,.67,z,3.44,.31,1.49,ivory);
+    box(-5.34,.85,z,2.43,.14,1.51,fabric);
+    for(const side of [-.76,.76])box(-5.34,.69,z+side,2.43,.4,.045,fabric);
+    box(-6.43,.93,z,.28,.09,1.52,white);
+    for(const x of [-4.55,-4.7])box(x,.928,z,.063,.02,1.52,gold);
+    cushion(-7.04,.92,z,.8,.29,1.23,ivory);
+    box(-7.51,1.29,z,.09,.055,1.08,light);
+  }
+  const positions=[[-2.86,-9.45,.52],[-2.5,-5.1,-2.5],[2.55,-4.65,1.94]];
+  positions.forEach(([x,z,yaw],j)=>{
+    const crew=createCharacter(scene,"crew"+j,createLook(scene,"crew"+j,Color3.Gray(),Color3.Teal()),false);
+    crew.hitbox.position.set(x,1,z);crew.hitbox.rotation.y=yaw;
+    dress(crew,{tint:[new Color3(.38,.7,.93),new Color3(.8,.55,.34),new Color3(.48,.8,.72)][j],ring:Color3.Teal()},false);
+    block(x,z,1,1);
+  });
+  const racks = [[3.2, "rifle", "plasma"], [6, "shotgun", "grenade"], [8.8, "marksman"]] as const;
+  for(const [z,...weapons] of racks){
+    block(-5.5,z,1.18,2.75);
+    box(-5.8,1.46,z,.22,2.92,2.7,steel);
+    box(-5.58,2.84,z,.32,.08,2.45,light);
+    box(-5.5,.28,z,1.14,.56,2.7,graphite);
+    weapons.forEach((id,index)=>{
+      const model=weaponModel(scene,id);
+      model.position.set(-5.35,weapons.length===1?1.55:1.1+index*.96,z-.26);
+      model.scaling.setAll(1.55);
+    });
+  }
+  // Flight deck with panoramic orbital view.
+  orbitalView(scene);
+  // Raked laminated windshield with dark seals and reflected instrument lighting.
+  const glass=material("#467996");glass.alpha=.09;
+  glass.specularColor=new Color3(.72,.9,1);
+  const echo=material("#58c4e8",true);echo.alpha=.105;
+  const slope=-.22;
+  function pane(x:number,y:number,w:number,h:number,d:number,m:StandardMaterial,offset=0){
+    const b=plate(x,y,22.64+(y-3.4)*Math.tan(slope)+offset,w,h,d,m);
+    b.rotation.x=slope;
+    return b;
+  }
+  pane(0,3.42,17.8,5.08,.04,glass);
+  plate(0,.55,23,18,1.1,.72,graphite);
+  plate(0,5.88,22.48,18,.32,1.1,graphite);
+  for(const y of [1.11,5.66]){
+    pane(0,y,18,.27,.29,steel);
+    pane(0,y,18,.038,.32,ivory);
+  }
+  for(const x of [-8.65,-5.7,-2.95,2.95,5.7,8.65]){
+    pane(x,3.39,.23,4.92,.31,graphite);
+    pane(x,3.39,.095,4.92,.34,steel);
+    for(const y of [1.54,5.26])pane(x,y,.32,.47,.39,wall);
+  }
+  for(let i=-4;i<=4;i++){
+    pane(1.75*i,2.06,1.35,.025,.01,echo,-.042);
+    for(let j=0;j<6;j++)pane(i*1.75-.55+j*.13,2.24,.07,.07+.14*Math.sin(j*2)**2,.01,echo,-.04);
+  }
+  block(0,21.58,16.6,1.94);
+  box(0,.58,21.6,16.6,1.16,1.92,graphite);
+  for(let j=-4;j<=4;j++){
+    const x=j*1.75;
+    box(x,1.39,21.22,1.7,.86,.2,steel).rotation.x=.43;
+    box(x,1.42,21.1,1.53,.71,.04,leather).rotation.x=.43;
+    for(let k=0;k<11;k++){
+      const h=.12+.29*Math.abs(Math.sin(k*1.24+j));
+      box(x-.62+k*.123,1.2+h/2,20.94,.071,h,.045,k===7?gold:light);
+    }
+    for(let k=0;k<6;k++)box(x-.6+k*.21,1.18,20.72,.14,.045,.12,k%3?ivory:gold);
+  }
+  for(const x of [-2.25,0,2.25]){
+    block(x,19,1.58,1.62);
+    box(x,.36,19,.61,.72,.65,steel);
+    box(x,.77,19,1.16,.27,1.18,leather);
+    box(x,1.36,18.51,1.13,1.45,.28,graphite).rotation.x=-.15;
+    box(x,1.93,18.39,.81,.45,.34,fabric);
+    box(x,1.52,18.31,.66,.07,.04,light);
+    for(const side of [-.68,.68]){
+      box(x+side,.95,19,.16,.46,.83,steel);
+      box(x+side,1.24,19,.22,.13,1.02,leather);
+      box(x+side,1.43,19.36,.09,.36,.12,graphite);
+      box(x+side,1.63,19.36,.1,.05,.12,gold);
+    }
+  }
+  const canWalk=(x:number,z:number)=>Math.abs(x)<8 && Math.abs(z)<22 &&
+    ![-12,0,12].some(wall=>Math.abs(z-wall)<.87&&Math.abs(x)>1.31) &&
+    !obstacles.some(o=>Math.abs(x-o.x)<o.w/2+.39&&Math.abs(z-o.z)<o.d/2+.39);
   const rooms = [
     text("Hangar", "Hangar"),
     text("Équipage", "Crew quarters"),
@@ -85,25 +336,30 @@ export function interior(
   ];
   for (let i = 0; i < 4; i++) {
     const z = -18 + i * 12;
-    box(5, 1, z, 3, 2, 2, steel);
-    box(5, 2.1, z, 2, 0.15, 1, light);
-    if (i === 0) {
-      box(-4, 0.8, z, 3, 1.3, 5);
-      box(-4, 1.6, z, 1.5, 0.4, 2, light);
+    if(i===2 && !wreck)continue;
+    block(5,z,3.1,1.88);
+    box(5,.52,z,2.9,1.03,1.65,graphite);
+    box(5,1.06,z,3.1,.16,1.85,ivory);
+    for(const x of [3.72,5,6.28]){
+      box(x,.51,z-.84,.08,.85,.08,steel);
+      box(x,1.55,z+.42,1.22,.86,.12,graphite);
+      box(x,1.56,z+.35,1.1,.68,.025,steel);
+      for(let n=0;n<6;n++)box(x-.43+n*.168,1.35,z+.32,.095,.1+.35*Math.sin(n*3.8+i)**2,.025,n===4?gold:light);
+      box(x,1.81,z+.31,.94,.031,.02,light);
+      box(x,1.16,z-.35,.94,.05,.48,graphite);
+      for(let n=0;n<4;n++)box(x,1.19,z-.5+n*.1,.78,.01,.04,n===3?light:wall);
     }
-    if (i === 1)
-      for (let j = 0; j < 3; j++) {
-        box(-5, 0.5, z - 2 + j * 2, 3, 0.6, 1.3);
-        const crew = createCharacter(
-          scene,
-          "crew" + j,
-          createLook(scene, "crew" + j, Color3.Gray(), Color3.Teal()),
-          false,
-        );
-        crew.hitbox.position.set(-2, 1, z - 2 + j * 2);
-      }
-    if (i === 2)
-      for (let j = 0; j < 4; j++) box(-6 + j, 1.3, z, 0.18, 1.6, 0.4, light);
+    for(let n=0;n<5;n++)box(4.36,.38+n*.1,z-.84,.92,.045,.04,steel);
+    box(5.65,.69,z-.84,.87,.13,.04,gold);
+    box(5.65,.45,z-.84,.87,.035,.04,light);
+  }
+  // Batch static deck details by material. Cutaway walls stay independent.
+  for (const mat of [wall,steel,graphite,ivory,gold,light,white,fabric,leather]) {
+    const parts=scene.meshes.filter((m):m is Mesh=>m instanceof Mesh && m.name==="deck" && m.material===mat && !solids.includes(m));
+    if(parts.length>1){
+      const combined=Mesh.MergeMeshes(parts,true,true);
+      if(combined)combined.receiveShadows=true;
+    }
   }
   const body = createCharacter(
       scene,
@@ -112,7 +368,32 @@ export function interior(
       false,
     ),
     p = body.hitbox;
-  p.position.set(0, 1, -20);
+  const loadout = savedLoadout(level);
+  dress(body,SUITS.player,!wreck,()=>loadout.primary);
+  if(mode==="armory"){
+    p.position.set(-3,1,6);
+    p.rotation.y=-Math.PI/2;
+    cam.alpha=0;
+  } else p.position.set(0,1,-20);
+  const range = wreck ? undefined : buildRange(scene);
+  const nearRange=()=>range && p.position.x>2 && Math.abs(p.position.z-6)<4.5;
+  let firing=false;
+  function test(back:()=>void){
+    firing=true;
+    p.setEnabled(false);
+    keys.clear();
+    bar.style.display="none";
+    cam.detachControl();
+    return range!(loadout.primary,()=>{
+      firing=false;
+      p.setEnabled(true);
+      cam.attachControl(engine.getRenderingCanvas(),true);
+      bar.style.display="";
+      back();
+    });
+  }
+  const nearRack=()=>!wreck && p.position.x < -2 && Math.abs(p.position.z-6)<4.5;
+  let rackMenu: ReturnType<typeof createArsenal> | undefined;
   const bar = document.createElement("section");
   bar.className = "oc-battle";
   const title = document.createElement("b"),
@@ -139,11 +420,75 @@ export function interior(
     window.removeEventListener("keydown", down);
     window.removeEventListener("keyup", up);
     window.removeEventListener("blur", clear);
+    controls.remove();
+    rackMenu?.close();
     bar.remove();
     scene.dispose();
     exit(stage === 3);
   }
+  const nearPilot = () => !wreck && Math.hypot(p.position.x,p.position.z-19) < 2.55;
+  let seat: FreeCamera | undefined;
+  let sortie: AdvancedDynamicTexture | undefined;
+  const controls=document.createElement("section");
+  controls.className="oc-battle";
+  const info=document.createElement("b");
+  const launch=document.createElement("button");
+  const stand=document.createElement("button");
+  launch.textContent=text("Mission spatiale [E]","Space mission [E]");
+  stand.textContent=text("Se lever [Échap]","Stand up [Esc]");
+  controls.append(info,launch,stand);
+  function updatePilot(){
+    const left=pilot.remaining();
+    launch.disabled=!pilot.available() || left>0;
+    info.textContent=!pilot.available()?text("Âge spatial requis","Space age required"):
+      left>0?text("Recharge en pause · ","Cooldown paused · ")+formatMs(left):
+      text("Siège pilote · Prêt au décollage","Pilot seat · Ready for takeoff");
+  }
+  function sit(){
+    keys.clear();
+    cam.detachControl();
+    p.setEnabled(false);
+    seat=new FreeCamera("pilot",new Vector3(0,2.04,19.13),scene);
+    seat.minZ=.04;seat.fov=1.08;
+    seat.rotation.x=-.055;
+    scene.activeCamera=seat;
+    bar.style.display="none";
+    document.body.append(controls);
+    updatePilot();
+  }
+  function standUp(){
+    scene.activeCamera=cam;
+    seat?.dispose();
+    seat=undefined;
+    controls.remove();
+    bar.style.display="";
+    p.setEnabled(true);
+    cam.attachControl(engine.getRenderingCanvas(),true);
+  }
+  function cancelSortie(){
+    const overlay=sortie;
+    sortie=undefined;
+    controls.style.display="";
+    queueMicrotask(()=>overlay?.dispose());
+  }
+  function selectSortie(){
+    if(!seat || sortie || !pilot.available() || pilot.remaining()>0)return;
+    controls.style.display="none";
+    sortie=AdvancedDynamicTexture.CreateFullscreenUI("pilotSorties",true,scene);
+    pilot.choose(sortie,leave,cancelSortie);
+  }
+  stand.onclick=standUp;
+  launch.onclick=selectSortie;
   const interact = () => {
+    if(seat){ selectSortie(); return; }
+    if(nearPilot()){ sit(); return; }
+    if (rackMenu || firing) return;
+    if (nearRange()) { test(()=>{}); return; }
+    if (nearRack()) {
+      keys.clear();
+      rackMenu=createArsenal(loadout,level,()=>{rackMenu=undefined},test);
+      return;
+    }
     if (!wreck) {
       status.textContent = text(
         "Systèmes opérationnels. Équipage prêt au départ.",
@@ -169,6 +514,14 @@ export function interior(
     }
   };
   const down = (e: KeyboardEvent) => {
+    if (firing) return;
+    if (seat) {
+      if(e.repeat)return;
+      if(e.key==="Escape") { if(sortie)cancelSortie();else standUp(); }
+      else if(e.code==="KeyE")selectSortie();
+      return;
+    }
+    if (rackMenu) { if (e.key === "Escape") rackMenu.finish(); return; }
     if (e.key === "Escape") leave();
     else if (e.key.toLowerCase() === "e" && !e.repeat) interact();
     else keys.add(e.key.toLowerCase());
@@ -207,7 +560,8 @@ export function interior(
   marker.material = light;
   marker.isVisible = wreck;
   scene.onBeforeRenderObservable.add(() => {
-    if (document.hidden || finished) return;
+    if (document.hidden || finished || firing) return;
+    if (seat) { updatePilot(); return; }
     const dt = Math.min(0.05, engine.getDeltaTime() / 1000),
       held = (...k: string[]) => Number(k.some((x) => keys.has(x)));
     const f = held("w", "z", "arrowup") - held("s", "arrowdown"),
@@ -217,28 +571,23 @@ export function interior(
       0,
       -Math.sin(cam.alpha) * f + Math.cos(cam.alpha) * r,
     );
+    const {x: oldX, z: oldZ} = p.position;
     if (f || r) {
       move.normalize().scaleInPlace(5 * dt);
       const n = p.position.add(move);
-      if (
-        Math.abs(n.x) < 8 &&
-        Math.abs(n.z) < 22 &&
-        ![-12, 0, 12].some(
-          (z) => Math.abs(n.z - z) < 0.65 && Math.abs(n.x) > 1.35,
-        ) &&
-        !(
-          Math.abs(n.x - 5) < 2 &&
-          [-18, -6, 6, 18].some((z) => Math.abs(n.z - z) < 1.6)
-        )
-      )
-        p.position.copyFrom(n);
+      if(canWalk(n.x,p.position.z))p.position.x=n.x;
+      if(canWalk(p.position.x,n.z))p.position.z=n.z;
       p.rotation.y = Math.atan2(move.x, move.z);
     }
-    body.animate(dt, !!(f || r));
-    cam.target.copyFrom(p.position);
+    body.animate(dt, p.position.x !== oldX || p.position.z !== oldZ);
+    cam.target.copyFrom(p.position);cam.target.y=1.48;
     title.textContent =
       rooms[Math.min(3, Math.max(0, Math.floor((p.position.z + 24) / 12)))] +
       " · WASD / ZQSD";
+    if (nearPilot()) status.textContent=text("Siège pilote · [E] S’asseoir","Pilot seat · [E] Sit down");
+    else if (nearRange()) status.textContent=text("Stand de tir · [E] Tirer","Shooting range · [E] Shoot");
+    else if (nearRack()) status.textContent = equipment(loadout) + text(" · [E] Choisir les armes"," · [E] Choose weapons");
+    else if (!wreck && status.textContent?.includes("[E]")) status.textContent="";
     if (wreck) {
       marker.position.copyFrom(points[stage]);
       marker.position.y = 0.1;

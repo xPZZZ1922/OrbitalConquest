@@ -42,3 +42,24 @@ export function inSpread(player: { x: number; z: number }, yaw: number, at: { x:
 
 /** A pellet cloud loses strength with distance. */
 export const shotgunDamage = (distance: number) => (distance <= 5 ? PRIMARIES.shotgun.damage : Math.round(PRIMARIES.shotgun.damage * 0.55));
+
+export const PLASMA_SPLASH_DAMAGE = 20;
+export const PLASMA_SPLASH_RADIUS = 4;
+
+
+export const stations = [5,10,15,30].map((distance,i)=>{
+  const yaw=[.43,.13,-.13,-.43][i];
+  return {distance,x:distance*Math.cos(yaw),z:distance*Math.sin(yaw)};
+});
+
+export function rangeHits(id: PrimaryId | SecondaryId, aim: number) {
+  const target=stations[aim];
+  const yaw=Math.atan2(target.x,target.z);
+  return stations.map((at,i)=>{
+    const separation=Math.hypot(at.x-target.x,at.z-target.z);
+    if(id==="shotgun") return inSpread({x:0,z:0},yaw,at)?shotgunDamage(at.distance):0;
+    if(id==="grenade") return target.distance<=GRENADE_RANGE && separation<=GRENADE_RADIUS?SECONDARIES.grenade.damage:0;
+    if(id==="plasma") return i===aim?SECONDARIES.plasma.damage:separation<=PLASMA_SPLASH_RADIUS?PLASMA_SPLASH_DAMAGE:0;
+    return i===aim?PRIMARIES[id].damage:0;
+  });
+}

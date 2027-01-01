@@ -8,7 +8,7 @@ test("rare samples only improve active local output, including building previews
   const [volcanic, , glacial] = BIOMES;
   assert.equal(computeProduction([mine], "balanced", true, volcanic, 3).minerals, 8);
   assert.equal(computeProduction([mine], "balanced", false, glacial, 3).alloys, 0);
-  assert.equal(computeProduction([{ ...mine, damaged: true }], "balanced", true, volcanic, 3).minerals, 0);
+  assert.equal(computeProduction([{ ...mine, damaged: true }], "balanced", true, volcanic, 3).minerals, 5.5);
   assert.match(buildingEffect([{ ...mine, level: 0 }], "extractor", "balanced", false, 30, volcanic, 3), /240 minerais/);
 });
 

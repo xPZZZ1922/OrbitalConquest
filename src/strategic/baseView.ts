@@ -82,14 +82,14 @@ function text(parent: Rectangle, name: string, x: number, y: number, width: numb
 function button(parent: Rectangle, name: string, x: number, y: number, width: number, height: number, onClick: () => void) {
   const result = Button.CreateSimpleButton(name, "");
   result.fontSize = 12;
-  result.cornerRadius = 8;
+  result.cornerRadius = 9;
   result.thickness = 1;
   result.onPointerUpObservable.add(onClick);
   return place(parent, result, x, y, width, height);
 }
 
 function paint(target: Button, content: string, enabled: boolean) {
-  target.background = enabled ? THEME.active : "#2a3246";
+  target.background = enabled ? THEME.active : THEME.surface;
   target.color = enabled ? THEME.activeBorder : THEME.border;
   if (target.textBlock) {
     target.textBlock.text = content;
@@ -107,7 +107,7 @@ export function createBasePanel(ui: AdvancedDynamicTexture, actions: BaseActions
   const content = place(panel, block("baseContent", "transparent"), 0, 0, WIDTH - 2, HEIGHT - 2);
 
   const portrait = place(content, new Image("basePortrait"), 18, 14, 44, 44);
-  const title = text(content, "baseTitle", 74, 12, 520, 24, 18, THEME.text);
+  const title = text(content, "baseTitle", 74, 12, 520, 24, 18, THEME.activeBorder);
   const subtitle = text(content, "baseSubtitle", 74, 37, 540, 30, 11, THEME.muted);
   const close = new Button("baseClose");
   close.thickness = 0;
@@ -121,15 +121,15 @@ export function createBasePanel(ui: AdvancedDynamicTexture, actions: BaseActions
 
   // Home: the next era. Colonies: rename and cargo runs.
   const eraBox = place(content, createCard("baseEra", INNER, 54), 18, 112, INNER, 54);
-  eraBox.background = "#0b1324";
+  eraBox.background = THEME.surface;
   const eraText = text(eraBox, "baseEraText", 12, 6, INNER - 170, 40, 12, THEME.warning);
   const research = button(eraBox, "baseResearch", INNER - 148, 11, 134, 30, actions.onResearch);
 
   const colonyBox = place(content, createCard("baseColony", INNER, 54), 18, 112, INNER, 54);
-  colonyBox.background = "#0b1324";
+  colonyBox.background = THEME.surface;
   const renameInput = new InputText("renameInput");
   renameInput.color = THEME.text;
-  renameInput.background = "#1a2436";
+  renameInput.background = THEME.surface;
   renameInput.focusedBackground = "#24304a";
   renameInput.fontSize = 13;
   renameInput.placeholderText = "Nouveau nom";
@@ -168,7 +168,7 @@ export function createBasePanel(ui: AdvancedDynamicTexture, actions: BaseActions
     const cards = Array.from({ length: tab.slots }, (_, i) => {
       const name = `baseCard-${tab.id}-${i}`;
       const card = createCard(name, width, CARD_HEIGHT);
-      card.background = "#0b1324";
+      card.background = THEME.surface;
       card.isPointerBlocker = true;
       place(content, card, 18 + (i % tab.columns) * (width + GAP), 214 + Math.floor(i / tab.columns) * (CARD_HEIGHT + GAP), width, CARD_HEIGHT);
       const inner = place(card, block(`${name}-inner`, "transparent"), 0, 0, width - 2, CARD_HEIGHT - 2);
@@ -205,7 +205,7 @@ export function createBasePanel(ui: AdvancedDynamicTexture, actions: BaseActions
           effect.text = data.effect;
           cost.text = data.cost;
           cost.color = data.state === "no" ? THEME.danger : THEME.warning;
-          pill.background = data.state === "ok" ? THEME.active : data.state === "busy" ? "#3a3018" : "#2a3246";
+          pill.background = data.state === "ok" ? THEME.active : data.state === "busy" ? "#3a3018" : THEME.surface;
           pill.color = data.state === "ok" ? THEME.activeBorder : data.state === "busy" ? THEME.warning : THEME.border;
           action.text = data.action;
           action.color = data.state === "ok" ? THEME.text : data.state === "busy" ? THEME.warning : THEME.muted;

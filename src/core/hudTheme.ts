@@ -1,3 +1,4 @@
+import { LinearGradient } from "@babylonjs/gui/2D/controls/gradient/linearGradient";
 import { Control } from "@babylonjs/gui/2D/controls/control";
 import { Image } from "@babylonjs/gui/2D/controls/image";
 import { TextBlock } from "@babylonjs/gui/2D/controls/textBlock";
@@ -5,12 +6,16 @@ import { Rectangle } from "@babylonjs/gui/2D/controls/rectangle";
 
 /** Shared look of the map and mission HUDs. */
 export const THEME = {
-  panel: "#101a2e",
-  border: "#2a3a58",
-  active: "#24406a",
-  activeBorder: "#5aa8d8",
-  text: "#e8eef7",
-  muted: "#8fa3c4",
+  surface: "#081e29",
+  hover: "#194457",
+  buttonBorder: "#427785",
+  panelRadius: 20,
+  panel: "#102938",
+  border: "#45888c",
+  active: "#103042",
+  activeBorder: "#74f6db",
+  text: "#edfaff",
+  muted: "#abccdc",
   gain: "#7fd88a",
   warning: "#ffd98a",
   danger: "#e8706a",
@@ -72,10 +77,10 @@ export function createCard(name: string, width: number, height: number, radius =
   const card = new Rectangle(name);
   card.widthInPixels = width;
   card.heightInPixels = height;
-  card.cornerRadius = radius;
+  card.cornerRadius = Math.max(radius, THEME.panelRadius);
   card.thickness = 1;
   card.color = THEME.border;
-  card.background = THEME.panel;
+  styleModal(card);
   return card;
 }
 
@@ -105,4 +110,26 @@ export function block(name: string, background: string, radius = 0): Rectangle {
   rect.cornerRadius = radius;
   rect.background = background;
   return rect;
+}
+
+/** The Council palette shared by canvas windows. */
+export function styleModal(panel: Rectangle) {
+  panel.background = THEME.panel;
+  panel.cornerRadius = THEME.panelRadius;
+  panel.shadowColor = "#000000";
+  panel.shadowBlur = 24;
+  panel.shadowOffsetY = 12;
+  const gradient = new LinearGradient();
+  gradient.addColorStop(0, "#102938");
+  gradient.addColorStop(.7, "#060e1c");
+  panel.backgroundGradient = gradient;
+  let previous = "";
+  panel.onBeforeDrawObservable.add(() => {
+    const measure = panel._currentMeasure;
+    const key = [measure.left,measure.top,measure.width,measure.height].join(",");
+    if (key === previous) return;
+    previous = key;
+    gradient.parse({x0:measure.left,y0:measure.top,x1:measure.left+measure.width,y1:measure.top+measure.height,
+      colorStops:[{offset:0,color:"#102938"},{offset:.7,color:"#060e1c"}]});
+  });
 }

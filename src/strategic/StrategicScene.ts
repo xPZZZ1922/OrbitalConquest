@@ -1,3 +1,6 @@
+import {bonuses,districtOutput,town} from "./districts";
+import {congressTick, invasion, reputation} from "./assembly";
+import {hidden as concealed,mist,influence,primitive,surveyRuins} from "./cosmos";
 import { galacticZones, createEnvironment, zoneLabels, zoneGlyphs } from "./galacticEnvironment";
 import {colonyTick,life} from "./colonyLife";
 import {archive} from "./archives";
@@ -161,7 +164,8 @@ import { cachedPlanetSvg, DEFENCE_RANKS, FRAME_SIZE, frameLook, frameSvg } from 
 import { damageBuildings, integrityRepairCost, repairCost, totalRepairCost } from "./repairs";
 import { createProductionQueue } from "./productionQueue";
 import {createVesselMarker} from "./shipMarkers";
-import { equipTitan, placeMarker } from "./shipMarkers";
+import {prototypeTargets,prototypes} from "./armada";
+import { equipOutfit,equipTitan, placeMarker } from "./shipMarkers";
 import { createDiplomacy, declareWar, leaderOf, signTruce, type LeaderEvent, tributeCost } from "./diplomacy";
 import { createMissionLaunch } from "./missionLaunch";
 import { calculateRewardDeposit } from "./missionReward";
@@ -519,6 +523,21 @@ export function createStrategicScene(engine: Engine, onLaunchMission: (context: 
     townCenterIcon.leftInPixels = p.left;
     townCenterIcon.topInPixels = p.top;
   }
+  let pendingPlanet:DevelopTarget|undefined;
+  let pendingTimer:number|undefined;
+  function inspectPlanet(planet:DevelopTarget){
+    window.clearTimeout(pendingTimer);
+    if(pendingPlanet===planet){
+      pendingPlanet=undefined;
+      if(!suspended&&!gameOver&&!choosingProfile){developPanel.isVisible=false;visit(planet,undefined,true)}
+      return;
+    }
+    pendingPlanet=planet;
+    pendingTimer=window.setTimeout(()=>{
+      pendingPlanet=undefined;
+      if(!suspended&&!gameOver&&!choosingProfile&&!office.root.open)toggleDevelopmentPanel(planet);
+    },300);
+  }
   townCenterIcon.onPointerEnterObservable.add(() => showArc(homeTarget));
   townCenterIcon.onPointerClickObservable.add(() => {
     arc.hide();
@@ -526,7 +545,7 @@ export function createStrategicScene(engine: Engine, onLaunchMission: (context: 
       fleet.orderSelectedTo(townCenterPos, true);
       return;
     }
-    toggleDevelopmentPanel(homeTarget);
+    inspectPlanet(homeTarget);
   });
   const homeFrame = createPlanetFrame("homeFrame", mapToPixels(townCenterPos.x, townCenterPos.z), CAPITAL_SCALE);
   mapRoot.addControl(townCenterIcon);
@@ -576,8 +595,11 @@ export function createStrategicScene(engine: Engine, onLaunchMission: (context: 
   const journal: JournalEntry[] = savedData?.journal ?? [];
   let missionReadyAt = savedData?.missionReadyAt ?? 0;
   const allDevelopTargets: DevelopTarget[] = [homeTarget];
+  const occupied=(key:string)=>!!extra.sectors[key]?.occupied;
+  const localBenefits=(p:DevelopTarget)=>bonuses(extra.regions,p,occupied);
   let currentDevelopTarget: DevelopTarget = homeTarget;
 
+  const clouds=mist(systems);
   const solarSystem = savedData ? reconstructSolarSystem(savedData.solarSystem) : generateGalaxy();
 
   // The zoom-out floor is derived from this system's actual size and the current viewport,
@@ -777,8 +799,9 @@ export function createStrategicScene(engine: Engine, onLaunchMission: (context: 
           return;
         }
         const hasFleetSelection = fleet.selectedShips().length > 0;
+        if(!planetState.colonized&&primitive(i)&&!hasFleetSelection&&!empire.isClaimed(i))notify(tr("Civilisation primitive · Conseil → Galaxie"));
         if (planetState.colonized && !(isShiftDown && hasFleetSelection)) {
-          toggleDevelopmentPanel(planetState.developTarget);
+          inspectPlanet(planetState.developTarget);
         } else {
           fleet.orderSelectedTo(body.pos, isShiftDown);
         }
@@ -915,10 +938,11 @@ export function createStrategicScene(engine: Engine, onLaunchMission: (context: 
   }
 
   const enemy = createEnemy({
+    concealed:p=>concealed(clouds,p),
     occupy:(target,i)=>{const a=sector(extra,target.key);a.occupied=true;a.former=i;notify(target.getName()+" · Occupation ennemie");},
     onBaseClick: orderBaseAttack,
     experience, strength,
-    stationPower: key => empire.defensePower(key)+moduleDefense(record,key)+(extra.sectors[key]?.focus===2?18:0),
+    stationPower: key => (allDevelopTargets.filter(p=>p.key===key&&!occupied(key)).reduce((sum,p)=>sum+localBenefits(p).defense,0))+empire.defensePower(key)+moduleDefense(record,key)+(extra.sectors[key]?.focus===2?18:0),
     monitored: (base) => intelRemaining(base, playMs) > 0,
     fx: battleFx,
     mapRoot,
@@ -998,6 +1022,16 @@ export function createStrategicScene(engine: Engine, onLaunchMission: (context: 
     fleetBar.update(fleetCounts(combatShips, radarShips.length, supportShips), selected);
   }, 500);
 
+  const cloudMarkers=clouds.map((point,i)=>{
+    const zone=new Ellipse("mist-"+i);
+    zone.widthInPixels=zone.heightInPixels=24*BASE_SCALE;
+    zone.background="rgba(141,83,241,.22)";
+    zone.thickness=1;zone.color="#a48cce";
+    zone.leftInPixels=point.x*BASE_SCALE;zone.topInPixels=point.z*BASE_SCALE;
+    zone.isHitTestVisible=false;zone.isVisible=extra.cosmos.clouds.includes(i);
+    zone.zIndex=-2;mapRoot.addControl(zone);
+    return zone;
+  });
   const zones = profile.systemCount ? galacticZones(systems) : [];
   const applyEnvironment = createEnvironment(zones);
   const zoneMarkers = zones.map((zone,i) => {
@@ -1013,7 +1047,7 @@ export function createStrategicScene(engine: Engine, onLaunchMission: (context: 
   const sites = [...sitesFor(solarSystem.map(body => body.pos)), ...zones.flatMap((zone,i) => zone.kind === "blackhole" ? [{id:100000+i,pos:zone.pos,name:"Alliages rares",resource:"alloys" as const,amount:60,color:"#ffc95a",glyph:"◆"}] : [])];
   // Site indices start at 1. Positive IDs are detected, negative IDs have paid out.
   const surveyed = new Set(savedData?.surveyedSites ?? []);
-  const researchFactor = () => (Object.values(extra.sectors).some(v=>v.focus===3&&!v.occupied)?.8:1)* (hasTech(record,7)?0.8:1)*(record.officers&2?0.85:1)*ruler().researchTimeFactor * Math.max(0.75,
+  const researchFactor = () => (1-Math.min(.4,allDevelopTargets.reduce((n,p)=>n+(occupied(p.key)?0:localBenefits(p).research),0)))* (Object.values(extra.sectors).some(v=>v.focus===3&&!v.occupied)?.8:1)* (hasTech(record,7)?0.8:1)*(record.officers&2?0.85:1)*ruler().researchTimeFactor * Math.max(0.75,
     1 - 0.05 * sites.filter(site => site.resource === "xp" && surveyed.has(-site.id)).length);
   const markers = sites.map(site => {
     const icon = new TextBlock("anomaly-" + site.id, site.glyph);
@@ -1128,6 +1162,7 @@ export function createStrategicScene(engine: Engine, onLaunchMission: (context: 
 
     if (!gameOver) {
       updateExpansion(dt);
+      congressTick(extra.congress,record,empire.state.aliens,dt);
       stepFrontiers(dt);
       playMs += dt * 1000;
       probe.update(dt);
@@ -1165,7 +1200,14 @@ export function createStrategicScene(engine: Engine, onLaunchMission: (context: 
     if (!gameOver) {
       enemy.advance(dt);
       empire.update(dt);
-      surveyAnomalies(sensors.slice(allDevelopTargets.length));
+      const mobile=sensors.slice(allDevelopTargets.length);
+      surveyAnomalies(mobile);
+      clouds.forEach((c,i)=>{
+        if(!cloudMarkers[i].isVisible && mobile.some(s=>distance(s.pos,c)<12)){
+          cloudMarkers[i].isVisible=true;extra.cosmos.clouds.push(i);
+          notify(tr("Nébuleuse détectée · embuscade possible"));
+        }
+      });
     }
     zones.forEach((zone,i) => {if(inSight(zone.pos,sensors)) zoneMarkers[i].isVisible = true;});
     fog.setSensors(sensors);
@@ -1199,6 +1241,16 @@ export function createStrategicScene(engine: Engine, onLaunchMission: (context: 
     planet.colonized = true;
     planet.colonizedRing.isVisible = true;
     planet.globe.widthInPixels = planet.globe.heightInPixels = planet.sizePx = 44;
+    const construct=extra.cosmos.settlements[planet.index];
+    if(construct==="machine"||construct==="habitat"){
+      const belt=new Ellipse("ringworld-"+planet.index);
+      belt.widthInPixels=82;belt.heightInPixels=construct==="machine"?41:27;
+      belt.rotation=construct==="machine"?Math.PI/4:-Math.PI/6;
+      belt.color=construct==="machine"?"#f8c378":"#72ffdc";
+      belt.thickness=3;belt.isHitTestVisible=false;
+      belt.leftInPixels=planet.pos.x*BASE_SCALE;belt.topInPixels=planet.pos.z*BASE_SCALE;
+      belt.zIndex=2;mapRoot.addControl(belt);zoomIndependentControls.push(belt);
+    }
     planet.globe.settlement = planet.developTarget;planet.globe.development=sector(extra,planet.developTarget.key);
     frames.push({ image: planet.colonizedRing, draw: cachedPlanetSvg(planet.developTarget, (b) => frameSvg(frameLook(b), false)), drawn: "" });
     // The badge reaches below the planet: move the name out of its way.
@@ -1225,7 +1277,7 @@ export function createStrategicScene(engine: Engine, onLaunchMission: (context: 
     const clickY = evt.clientY - rect.top - rect.height / 2;
 
     for (const planet of decorativePlanets) {
-      if (planet.colonized || empire.isClaimed(planet.index) || enemy.baseByIndex.get(planet.index)?.alive) continue;
+      if (primitive(planet.index) || planet.colonized || empire.isClaimed(planet.index) || enemy.baseByIndex.get(planet.index)?.alive) continue;
       const screenX = mapRoot.leftInPixels + planet.pos.x * BASE_SCALE * mapRoot.scaleX;
       const screenY = mapRoot.topInPixels + planet.pos.z * BASE_SCALE * mapRoot.scaleY;
       const hitRadius = (planet.sizePx / 2) * mapRoot.scaleX + 6;
@@ -1245,7 +1297,7 @@ export function createStrategicScene(engine: Engine, onLaunchMission: (context: 
     if (!selection.colonist) return;
     const planet = decorativePlanets.find(
       (p) =>
-        !p.colonized &&
+        !primitive(p.index) && !p.colonized &&
         !empire.isClaimed(p.index) && !enemy.baseByIndex.get(p.index)?.alive &&
         Vector3.Distance(selection.colonist!.mapPosition, p.pos) <= COLONIZE_RANGE
     );
@@ -1456,7 +1508,7 @@ export function createStrategicScene(engine: Engine, onLaunchMission: (context: 
     // This bar always shows the HOME planet's storage specifically — colonized planets keep
     // their own separate stock, visible only in their own development panel.
     const s = homeTarget.storage;
-    const income = production(extra,"home",policyIncome(record,computeProduction(homeTarget.buildings, homeTarget.specialization, alloysDiscovered)));
+    const income = districtOutput(extra.regions,homeTarget,production(extra,"home",policyIncome(record,computeProduction(homeTarget.buildings, homeTarget.specialization, alloysDiscovered))),occupied);
     for (const [index, node] of resourceNodeClaims) {
       if (node.isOwned()) income[solarSystem[index].yieldType] += Math.min(MINERALS_PER_TICK, node.getRemaining());
     }
@@ -1661,6 +1713,36 @@ export function createStrategicScene(engine: Engine, onLaunchMission: (context: 
     saveGame();
   }
 
+  function chooseSpaceMission(planet: DevelopTarget, display = ui, depart?: () => void, cancel?: () => void) {
+      const ready = () => isSpaceProgramUnlocked() && missionCooldownRemaining(missionReadyAt, pause.now()) <= 0;
+      if (!ready()) return;
+      let hull = chosenHull();
+      const context = (goal: SpaceGoal): MissionContext => ({
+        planetName: planet.getName(),
+        specialization: planet.specialization,
+        eraIndex: currentEraIndex,
+        kind: "space",
+        goal,
+        hull,
+      });
+      const titles: Record<SpaceGoal, string> = {
+        fighters: "Chasse aux pirates",
+        escort: "Escorte d'un cargo",
+        mothership: "Assaut du vaisseau-mère",
+        mining: "Extraction sous le feu",
+      };
+      const sorties = SPACE_GOALS.map((goal) => {
+        const { minerals, energy, tools } = planMission(context(goal)).reward;
+        return { id: goal, title: titles[goal], reward: `+${minerals} minerais · +${energy} énergie · +${tools} outils` };
+      });
+      showSortieChoice(display, sorties, (goal, picked) => {
+        if (!ready()) return;
+        hull = picked;
+        depart?.();
+        startMission(context(goal as SpaceGoal));
+      }, cancel);
+  }
+
   function startMission(request: MissionContext, baseIndex?: number) {
     const context: MissionContext = {
       ...request,
@@ -1839,7 +1921,7 @@ export function createStrategicScene(engine: Engine, onLaunchMission: (context: 
     exchange: i=>Boolean(record.exchanges & (1<<i)),
     worlds: () => decorativePlanets.map(p => ({
       index: p.index, name: p.name, pos: p.pos, specialization: p.developTarget.specialization,
-      colonized: p.colonized, visible: discovered[p.index], reserved: !!enemy.baseByIndex.get(p.index)?.alive,
+      colonized: p.colonized, visible: discovered[p.index], reserved: !!enemy.baseByIndex.get(p.index)?.alive || (primitive(p.index)&&!savedData?.empire?.aliens.some(a=>a.claims.includes(p.index))),
     })),
     eraIndex: () => currentEraIndex, saved: savedData?.empire, scale: () => mapRoot.scaleX,
     onChange: () => { refreshHud(); saveGame(); },
@@ -1901,7 +1983,7 @@ export function createStrategicScene(engine: Engine, onLaunchMission: (context: 
   }
 
   const shipCardOf = (target: DevelopTarget) => (def: (typeof SHIP_DEFS)[number]) =>
-    shipCard(target, { ...def, buildMs: def.buildMs * empire.shipTimeFactor(target.key) }, isQueued(`${target.key}:ship-${def.kind}`), isShipUnlocked(def.kind) ? null : shipUnlockEraName(def.kind));
+    shipCard(target, { ...def, buildMs: def.buildMs * empire.shipTimeFactor(target.key)*localBenefits(target).shipTime }, isQueued(`${target.key}:ship-${def.kind}`), isShipUnlocked(def.kind) ? null : shipUnlockEraName(def.kind));
 
   function passiveTick() {
     runCouncil();
@@ -1909,14 +1991,14 @@ export function createStrategicScene(engine: Engine, onLaunchMission: (context: 
       if(extra.sectors[target.key]?.occupied) continue;
       if (target.population < target.populationCap) {
         const growthMult = extra.sectors[target.key]?.focus===4?2:target.specialization === "agricultural" ? 1.5 : 1;
-        target.growthProgress += POPULATION_GROWTH_PER_TICK * (1 + buildingLevel(target.buildings, "farm") * 0.4) * growthMult;
+        target.growthProgress += POPULATION_GROWTH_PER_TICK * (1 + buildingLevel(target.buildings, "farm") * 0.4) * growthMult*localBenefits(target).growth;
         const gained = Math.floor(target.growthProgress);
         if (gained > 0) {
           target.population = Math.min(target.populationCap, target.population + gained);
           target.growthProgress -= gained;
         }
       }
-      const output = production(extra,target.key,policyIncome(record,computeProduction(target.buildings, target.specialization, alloysDiscovered, target.biome, target.samples)),target.biome?.penalty);
+      const output = districtOutput(extra.regions,target,production(extra,target.key,policyIncome(record,computeProduction(target.buildings, target.specialization, alloysDiscovered, target.biome, target.samples)),target.biome?.penalty),occupied);
       for (const resource of ["minerals", "energy", "alloys", "tools"] as const) {
         if (output[resource] > 0) depositTo(target.storage, resource, output[resource], target.capacity);
       }
@@ -1971,35 +2053,7 @@ export function createStrategicScene(engine: Engine, onLaunchMission: (context: 
     },
     onResearch: () => tryAdvanceEra(),
     // Hands off to the on-foot phase; the reward is applied to the save when the mission ends.
-    onSpaceMission: () => {
-      const ready = () => isSpaceProgramUnlocked() && missionCooldownRemaining(missionReadyAt, pause.now()) <= 0;
-      if (!ready()) return;
-      const planet = currentDevelopTarget;
-      let hull = chosenHull();
-      const context = (goal: SpaceGoal): MissionContext => ({
-        planetName: planet.getName(),
-        specialization: planet.specialization,
-        eraIndex: currentEraIndex,
-        kind: "space",
-        goal,
-        hull,
-      });
-      const titles: Record<SpaceGoal, string> = {
-        fighters: "Chasse aux pirates",
-        escort: "Escorte d'un cargo",
-        mothership: "Assaut du vaisseau-mère",
-        mining: "Extraction sous le feu",
-      };
-      const sorties = SPACE_GOALS.map((goal) => {
-        const { minerals, energy, tools } = planMission(context(goal)).reward;
-        return { id: goal, title: titles[goal], reward: `+${minerals} minerais · +${energy} énergie · +${tools} outils` };
-      });
-      showSortieChoice(ui, sorties, (goal, picked) => {
-        if (!ready()) return;
-        hull = picked;
-        startMission(context(goal as SpaceGoal));
-      });
-    },
+    onSpaceMission: () => chooseSpaceMission(currentDevelopTarget),
     onMission: () => {
       if (missionCooldownRemaining(missionReadyAt, pause.now()) > 0) return;
       const colony = decorativePlanets.find((p) => p.developTarget === currentDevelopTarget);
@@ -2063,7 +2117,7 @@ export function createStrategicScene(engine: Engine, onLaunchMission: (context: 
     const isHome = target === homeTarget;
     const s = target.storage;
     const { biome, samples = 0 } = target;
-    const rates = production(extra,target.key,policyIncome(record,computeProduction(target.buildings, target.specialization, alloysDiscovered, biome, samples)),biome?.penalty);
+    const rates = districtOutput(extra.regions,target,production(extra,target.key,policyIncome(record,computeProduction(target.buildings, target.specialization, alloysDiscovered, biome, samples)),biome?.penalty),occupied);
     const perMinute = (value: number) => Math.round((value * 60_000) / PASSIVE_TICK_MS);
     const shown = (["minerals", "energy", "tools", "alloys"] as const).filter((r) => r !== "alloys" || alloysDiscovered);
 
@@ -2154,7 +2208,12 @@ export function createStrategicScene(engine: Engine, onLaunchMission: (context: 
   }
 
   function repairBuilding(target: DevelopTarget, b: PlanetBuilding) {
-    if (b.damaged && spendFrom(target.storage, { minerals: repairCost(b) })) b.damaged = false;
+    if (b.damaged && spendFrom(target.storage, { minerals: repairCost(b) })) {
+      b.damaged = false;
+      b.repairGrace = 180;
+      const mood = life(extra, target.key);
+      mood.happiness = Math.min(100, mood.happiness + 5);
+    }
   }
 
   function repairIntegrity(target: DevelopTarget) {
@@ -2514,10 +2573,12 @@ export function createStrategicScene(engine: Engine, onLaunchMission: (context: 
     }
   }
 
-  function spawnWave(number:number, power:number) {
+  function spawnWave(number:number, power:number, galaxyWide=false) {
     for(let i=0;i<number;i++){
       const a=playMs*.0003+i*Math.PI*2/number;
-      enemy.createRaider(new Vector3(46*Math.cos(a),0,46*Math.sin(a)),homeTarget,power,true);
+      const target=galaxyWide?allDevelopTargets[i%allDevelopTargets.length]:homeTarget;
+      const origin=target.mapPosition.add(new Vector3(46*Math.cos(a),0,46*Math.sin(a)));
+      enemy.createRaider(origin,target,power,true);
     }
   }
   function stepFrontiers(dt:number){
@@ -2559,9 +2620,17 @@ export function createStrategicScene(engine: Engine, onLaunchMission: (context: 
       if(s.crisisClock>=90){
         if(s.crisis===3 && enemy.raiders.length)return;
         s.crisisClock=0;s.crisis++;
-        if(s.crisis===1)spawnWave(4,26);
-        if(s.crisis===2){homeTarget.storage.energy*=.5;spawnWave(3,34);}
-        if(s.crisis===3)spawnWave(6,42);
+        if(s.crisis<=3){
+          invasion(extra.congress,empire.state.aliens,s.crisis);
+          for(const [i,a] of empire.state.aliens.entries()){
+            if(a.blocked||![1,4].includes(s.relations[i])) continue;
+            const port=decorativePlanets.find(p=>a.claims.includes(p.index)&&discovered[p.index]);
+            if(port)battleFx.volley(port.pos,townCenterPos.add(new Vector3(40,0,0)));
+          }
+        }
+        if(s.crisis===1)spawnWave(4,26,true);
+        if(s.crisis===2){homeTarget.storage.energy*=.5;spawnWave(3,34,true);}
+        if(s.crisis===3)spawnWave(6,42,true);
         const name=["","Invasion extragalactique","Mutinerie des machines","Retour des anciens","Crise résolue"][s.crisis];
         notify(name);sequence(tr(name),townCenterPos);
         if(s.crisis===4)s.credits+=600;
@@ -2594,6 +2663,16 @@ export function createStrategicScene(engine: Engine, onLaunchMission: (context: 
       breakBuildings(homeTarget,1);notify("Révolte à la capitale.");
     }
     if(record.cycles%5===0){
+      record.credits+=influence(extra.cosmos);
+      for(const p of allDevelopTargets){
+        if(occupied(p.key))continue;
+        const perks=localBenefits(p);
+        record.credits+=perks.income;
+        if(perks.maintenance&&record.cycles%30===0){
+          const damaged=p.buildings.find(b=>b.damaged);
+          if(damaged){damaged.damaged=false;damaged.repairGrace=180;}
+        }
+      }
       for(const p of allDevelopTargets){
         if(productionQueue.length>=3)break;
         const id=["","extractor","powerplant","farm","factory"][record.governors[p.key]??0];
@@ -2638,7 +2717,10 @@ export function createStrategicScene(engine: Engine, onLaunchMission: (context: 
   }
   const passengerMarkers=new Map<object,ReturnType<typeof createVesselMarker>>();
   function updateExpansion(dt:number){
-    colonyTick(extra,allDevelopTargets,dt);
+    colonyTick(extra,allDevelopTargets,dt,Math.random,(planet,cause)=>{
+      const message=cause==="unrest"?"Dégâts causés par une révolte":"Dégâts causés par une catastrophe";
+      notify(planet.getName()+" · "+tr(message));
+    });
     for(const [ship,marker] of passengerMarkers)if(!extra.passengers.includes(ship as typeof extra.passengers[number])){marker.image.dispose();marker.ring.dispose();passengerMarkers.delete(ship);}
     for(const ship of extra.passengers){
       const a=allDevelopTargets.find(p=>p.key===ship.from),b=allDevelopTargets.find(p=>p.key===ship.to);if(!a||!b)continue;
@@ -2659,7 +2741,7 @@ export function createStrategicScene(engine: Engine, onLaunchMission: (context: 
       const guards=combatShips.filter(u=>distance(u.mapPosition,world.pos)<10);
       if(guards.length){
         battleFx.skirmish(world.pos.add(new Vector3(6,0,0)),guards[0].mapPosition,true);
-        extra.distress[i]=0;record.credits+=75;experience(guards);notify("Allié défendu · +75 CR");
+        extra.distress[i]=0;reputation(extra.congress,i,12);record.credits+=75;experience(guards);notify("Allié défendu · +75 CR");
       }else if((extra.distress[i]=Math.max(0,time-dt))===0){
         ally.reserve=Math.max(0,(ally.reserve??0)-60);
         ally.blocked=Math.max(30,ally.blocked??0);
@@ -2701,7 +2783,15 @@ export function createStrategicScene(engine: Engine, onLaunchMission: (context: 
           record.siege[id]=Math.max(0,(record.siege[id]??20+5*a.tech)-1);
         }
       }
-      if(![1,4].includes(record.relations[i])||!a.claims.length)continue;
+      const intervention=extra.congress.remaining>0 && extra.congress.motion===2 && extra.congress.target===i;
+      if(intervention && record.relations[i]===2){
+        const target=decorativePlanets.find(p=>a.claims.includes(p.index)&&discovered[p.index]&&record.siege[p.index]!==0);
+        if(target){
+          record.siege[target.index]=Math.max(0,(record.siege[target.index]??20+5*a.tech)-2);
+          a.reserve=Math.max(0,(a.reserve??0)-4);
+        }
+      }
+      if(a.blocked||![1,4].includes(record.relations[i])||!a.claims.length)continue;
       const ally=decorativePlanets.find(p=>a.claims.includes(p.index)&&discovered[p.index]);
       if(!ally)continue;
       const threat=enemy.raiders.find(r=>r.image.isVisible && distance(r.mapPosition,r.targetPlanet.mapPosition)<20);
@@ -2739,7 +2829,7 @@ export function createStrategicScene(engine: Engine, onLaunchMission: (context: 
     }
   }
   const nearbyWreck=()=>battleFx.nearby(pos=>combatShips.some(u=>distance(u.mapPosition,pos)<=10));
-  function visit(p:DevelopTarget,mode?:"ship"|"wreck"){
+  function visit(p:DevelopTarget,mode?:"ship"|"wreck"|"armory",orbit=false){
     if(suspended||gameOver)return;
     suspended=true;scene.detachControl();pause.hold(true);office.update(false);
     const resume=()=>{combatScene=undefined;suspended=false;scene.attachControl();pause.hold(false)};
@@ -2753,15 +2843,77 @@ export function createStrategicScene(engine: Engine, onLaunchMission: (context: 
             else sector(extra,p.key).salvaged=true;
           }
           resume();refreshHud();saveGame();
+        },commanderLevel(commanderXp),{
+          available: isSpaceProgramUnlocked,
+          remaining: () => missionCooldownRemaining(missionReadyAt,pause.now()),
+          choose: (display,depart,cancel)=>chooseSpaceMission(p,display,depart,cancel),
         });
       }).catch(error=>{console.error(error);resume();notify("Visite indisponible.");});
       return;
     }
     import("../mission/tour").then(({tour})=>{
-      combatScene=tour(engine,p,extra.vehicle,record.cinema,resume);
+      combatScene=tour(engine,p,extra.vehicle,record.cinema,resume,town(extra.regions,p).services,orbit);
     }).catch(error=>{console.error(error);resume();notify("Visite indisponible.");});
   }
+  const cosmicAvailable=(id:number)=>!!discovered[id] && !solarSystem[id]?.mineable &&
+    !extra.cosmos.settlements[id] && !empire.isClaimed(id) && !enemy.baseByIndex.get(id)?.alive &&
+    decorativePlanets.some(p=>p.index===id&&!p.colonized);
   const office=council({
+    cosmic:{
+      bodies:solarSystem,clock:()=>playMs,clouds,available:cosmicAvailable,
+      decide(id,policy){
+        const world=decorativePlanets.find(p=>p.index===id);
+        if(!world)return false;
+        if(policy==="archive"){
+          const ships=[...fleet.colonistShips,...fleet.cargoShips,...combatShips,...supportShips,...radarShips];
+          if(!surveyRuins(extra.cosmos,id,discovered[id],ships.map(s=>s.mapPosition),world.pos))return false;
+          record.relics++;
+          if(extra.cosmos.ruins.length===3)record.credits+=500;
+          return true;
+        }
+        if(!cosmicAvailable(id))return false;
+        if(policy==="machine"||policy==="habitat"){
+          if(primitive(id)||solarSystem[id].kind!=="moon"||currentEraIndex<5||record.credits<600||homeTarget.storage.alloys<250)return false;
+          record.credits-=600;homeTarget.storage.alloys-=250;
+        extra.cosmos.settlements[id]=policy;
+          markPlanetColonized(world);
+          const target=world.developTarget;
+          if(policy==="habitat")target.populationCap+=50;
+          else for(const b of target.buildings)if(["extractor","factory","generator"].includes(b.id))b.level=Math.max(b.level,3);
+          target.capacity+=1000;
+          target.rename?.((policy==="machine"?"⚙ ":"◎ ")+world.name);
+        }else{
+          if(!primitive(id))return false;
+          if(policy==="teach"){
+            if(homeTarget.storage.tools<150)return false;
+            homeTarget.storage.tools-=150;
+          }
+          if(policy==="conquer"){
+            if(combatShips.filter(u=>distance(u.mapPosition,world.pos)<6).length<2)return false;
+            record.morale=Math.max(0,record.morale-10);markPlanetColonized(world);
+          }
+          empire.state.aliens.forEach((a,i)=>{
+            if(a.claims.some(index=>discovered[index]))reputation(extra.congress,i,policy==="conquer"?-8:4);
+          });
+        }
+        extra.cosmos.settlements[id]=policy;return true;
+      }
+    },
+    firePrototype(ship,i){
+      const weapon=prototypes[i];
+      if(!weapon||!combatShips.includes(ship)||record.cooldown>0||homeTarget.storage.energy<weapon.cost||pause.isPaused())return false;
+      const foes=prototypeTargets(ship.mapPosition,enemy.raiders,i);
+      if(!foes.length)return false;
+      homeTarget.storage.energy-=weapon.cost;
+      record.cooldown=35;
+      for(const foe of foes){
+        battleFx.volley(ship.mapPosition,foe.mapPosition);
+        if(i===2)foe.stun=15;
+        foe.power-=weapon.power;
+        if(foe.power<=0){battleFx.blast(foe.mapPosition);enemy.destroyRaider(foe);experience([ship]);stats.raidsRepelled++;}
+      }
+      refreshHud();return true;
+    },
     wreckAvailable:()=>!!nearbyWreck(),
     territory(id){
       const world=decorativePlanets.find(p=>p.index===id);
@@ -2861,6 +3013,7 @@ export function createStrategicScene(engine: Engine, onLaunchMission: (context: 
         const troops=supportShips.find(ship=>ship.role==="troop"&&near(ship));
         if(!troops||(record.siege[id]??100)>(record.officers&4?10:0))return false;
         fleet.removeSupportShip(troops);
+        reputation(extra.congress,empire.state.aliens.indexOf(alien),-18);
         alien.claims=alien.claims.filter(index=>index!==id);
         sector(extra,p.developTarget.key).former=empire.state.aliens.indexOf(alien);
         markPlanetColonized(p);delete record.siege[id];office.root.close();
@@ -2888,6 +3041,7 @@ export function createStrategicScene(engine: Engine, onLaunchMission: (context: 
   scene.onBeforeRenderObservable.add(()=>{
     office.update(!choosingProfile&&!suspended&&!gameOver&&!developPanel.isVisible&&!sidePanels.some(p=>p.isVisible));
     for(const ship of combatShips){
+      if(ship.outfit)equipOutfit(ship,ship.outfit);
       ship.image.shadowColor=palette[record.color];
       ship.image.shadowBlur=ship.flagship?12:5;
       ship.ring.color=palette[record.color];
