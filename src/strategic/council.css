@@ -284,3 +284,5 @@
 @media(max-height:600px){.oc-council nav{flex-wrap:nowrap;overflow-x:auto;flex-shrink:0}.oc-council header{gap:4px}}
 
 body:has(.oc-range) .oc-battle:not(.oc-range) { display: none; }
+
+body:has(.oc-deck) :is(.oc-outposts,.oc-touch-controls) { display:none !important; }

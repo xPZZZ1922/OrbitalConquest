@@ -2177,9 +2177,9 @@ export function createStrategicScene(engine: Engine, onLaunchMission: (context: 
             ratio: 1 - queued.remainingMs / queued.totalMs,
           }
         : null,
-      mission: cooldown > 0 ? `Prochaine mission dans ${formatMs(cooldown)}` : biome ? `Expédition · ${biome.name}` : "Lancer une mission",
+      mission: cooldown > 0 ? `Mission au sol dans ${formatMs(cooldown)}` : biome ? `Expédition · ${biome.name}` : "Lancer une mission",
       missionReady: cooldown <= 0,
-      space: isSpaceProgramUnlocked() ? "Mission spatiale" : null,
+      space: !isSpaceProgramUnlocked() ? null : cooldown > 0 ? `Mission spatiale dans ${formatMs(cooldown)}` : "Mission spatiale",
       repair: repairState(target),
     });
   }

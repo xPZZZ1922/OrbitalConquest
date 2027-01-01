@@ -1,45 +1,17 @@
+import { HULL_LAYER } from "./titanHull";
 import type { Scene } from "@babylonjs/core/scene";
 import { Mesh } from "@babylonjs/core/Meshes/mesh";
 import { MeshBuilder } from "@babylonjs/core/Meshes/meshBuilder";
 import { StandardMaterial } from "@babylonjs/core/Materials/standardMaterial";
 import { DynamicTexture } from "@babylonjs/core/Materials/Textures/dynamicTexture";
 import { Color3 } from "@babylonjs/core/Maths/math.color";
-import { Vector3 } from "@babylonjs/core/Maths/math.vector";
+
 
 function surface(scene:Scene,color:string,glow=false){
   const m=new StandardMaterial("airframe",scene);
   m.diffuseColor=Color3.FromHexString(color);
   if(glow){m.disableLighting=true;m.emissiveColor=m.diffuseColor;}
   return m;
-}
-
-// Two swept foils with tapered armour, engine nacelles and navigation strips.
-export function wings(scene:Scene){
-  const metal=surface(scene,"#8796a9"), trim=surface(scene,"#233447"), orange=surface(scene,"#ed7325");
-  const lamp=surface(scene,"#6aefff",true);
-  for(const side of [-1,1]){
-    const point=(u:number,v:number,h:number)=>new Vector3(8.8+u*12,-.65+.65*u+h,6+side*(.65+u*3.1+v*(5-3*u)));
-    function panel(u:number,U:number,v:number,V:number,h:number,m:StandardMaterial){
-      const sheet=MeshBuilder.CreateRibbon("wing",{pathArray:[[point(u,v,h),point(u,V,h)],[point(U,v,h),point(U,V,h)]],sideOrientation:Mesh.DOUBLESIDE},scene);
-      sheet.material=m;
-    }
-    panel(0,1,0,1,0,trim);
-    for(let i=0;i<6;i++){
-      const u=i/6,U=(i+1)/6-.004;
-      panel(u,U,.035,.66,.02,metal);
-      panel(u,U,.69,.92,.02,metal);
-      panel(u,U,.09,.14,.034,orange);
-      panel(u,U,.94,.98,.028,lamp);
-    }
-    for(const [r,len,dx,m] of [[.44,4.9,0,trim],[.46,2.7,.2,metal],[.47,.18,1.46,orange],[.41,.1,2.45,lamp], [.33,.13,2.48,trim]] as const){
-      const pod=MeshBuilder.CreateCylinder("wingPod",{diameter:2*r,height:len,tessellation:24},scene);
-      pod.rotation.z=Math.PI/2;pod.position.copyFrom(point(.66,.42,.03));pod.position.x+=dx;pod.material=m;
-    }
-    const fin=MeshBuilder.CreateBox("wingtip",{width:.18,height:.95,depth:2.1},scene);
-    fin.position.copyFrom(point(1,.5,.37));fin.material=trim;fin.rotation.z=-.28;
-    const beacon=MeshBuilder.CreateBox("beacon",{width:.19,height:.08,depth:2.12},scene);
-    beacon.position.copyFrom(fin.position).addInPlaceFromFloats(.105,.38,0);beacon.material=lamp;
-  }
 }
 
 export function orbitalView(scene:Scene){
@@ -53,7 +25,7 @@ export function orbitalView(scene:Scene){
   }
   sky.update();
   const stars=surface(scene,"#000000",true);stars.emissiveTexture=sky;
-  MeshBuilder.CreateSphere("stars",{diameter:620,segments:48,sideOrientation:Mesh.BACKSIDE},scene).material=stars;
+  const skyMesh=MeshBuilder.CreateSphere("stars",{diameter:620,segments:48,sideOrientation:Mesh.BACKSIDE},scene);skyMesh.material=stars;skyMesh.layerMask|=HULL_LAYER;
   // Layered noise projected onto a curved ocean world, with a sunlit limb.
   const earth=new DynamicTexture("clouds",1024,scene,false);
   const g=earth.getContext();
@@ -81,5 +53,5 @@ export function orbitalView(scene:Scene){
   const planet=surface(scene,"#000000",true);
   planet.emissiveTexture=earth;planet.opacityTexture=earth;earth.hasAlpha=true;
   const globe=MeshBuilder.CreatePlane("oceanWorld",{size:172},scene);
-  globe.position.set(36,-69,116);globe.material=planet;
+  globe.position.set(36,-69,116);globe.material=planet;globe.layerMask|=HULL_LAYER;
 }

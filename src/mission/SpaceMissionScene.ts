@@ -1,7 +1,7 @@
 // The space sortie: a third-person dogfight in an asteroid field. Same contract as MissionScene.
 import { Engine } from "@babylonjs/core/Engines/engine";
 import { Scene } from "@babylonjs/core/scene";
-import { UniversalCamera } from "@babylonjs/core/Cameras/universalCamera";
+import { FreeCamera } from "@babylonjs/core/Cameras/freeCamera";
 import { HemisphericLight } from "@babylonjs/core/Lights/hemisphericLight";
 import { DirectionalLight } from "@babylonjs/core/Lights/directionalLight";
 import { GlowLayer } from "@babylonjs/core/Layers/glowLayer";
@@ -313,16 +313,18 @@ export function createSpaceMissionScene(
   const drive = dress(player.node, blueFlame, null, "player");
   player.node.scaling.setAll(hullStats.scale);
 
-  const camera = new UniversalCamera("spaceCamera", new Vector3(0, 2.4, -9), scene);
+  const camera = new FreeCamera("spaceCamera", new Vector3(0, 2.4, -9), scene);
   camera.minZ = 0.2;
   camera.maxZ = 2000;
   camera.fov = 1;
   scene.activeCamera = camera;
-  const pipeline = new DefaultRenderingPipeline("spacePipeline", true, scene, [camera]);
-  pipeline.bloomEnabled = true;
-  pipeline.bloomThreshold = 0.7;
-  pipeline.bloomWeight = 0.4;
-  pipeline.fxaaEnabled = true;
+  const pipeline = typeof scene.postProcessRenderPipelineManager?.addPipeline === "function" ? new DefaultRenderingPipeline("spacePipeline", true, scene, [camera]) : undefined;
+  if (pipeline) {
+    pipeline.bloomEnabled = true;
+    pipeline.bloomThreshold = 0.7;
+    pipeline.bloomWeight = 0.4;
+    pipeline.fxaaEnabled = true;
+  }
   const glow = new GlowLayer("spaceGlow", scene);
   glow.intensity = 0.8;
   glow.addExcludedMesh(stars);
@@ -1115,7 +1117,7 @@ export function createSpaceMissionScene(
       pad?.dispose();
       if (document.pointerLockElement === canvas) document.exitPointerLock();
       ui.dispose();
-      pipeline.dispose();
+      pipeline?.dispose();
       glow.dispose();
       scene.dispose();
     },

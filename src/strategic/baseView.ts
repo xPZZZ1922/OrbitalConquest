@@ -251,6 +251,8 @@ export function createBasePanel(ui: AdvancedDynamicTexture, actions: BaseActions
     queueText.color = state.queue ? THEME.warning : THEME.muted;
     queueTrack.isVisible = queueFill.isVisible = Boolean(state.queue);
     queueFill.widthInPixels = Math.round(INNER * Math.min(1, Math.max(0, state.queue?.ratio ?? 0)));
+    mission.isHitTestVisible = state.missionReady;
+    space.isHitTestVisible = state.missionReady;
     paint(mission, state.mission, state.missionReady);
     mission.widthInPixels = state.space ? (INNER - GAP) / 2 : INNER;
     space.isVisible = Boolean(state.space);

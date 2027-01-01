@@ -585,6 +585,8 @@ export const ENGLISH: Table = {
   "cadre violet": "purple frame", "cadre or": "gold frame",
 
   // Space sortie
+  "Mission au sol dans {}": "Ground mission in {}",
+  "Mission spatiale dans {}": "Space sortie in {}",
   "Mission spatiale": "Space sortie",
   "Détruisez les chasseurs ennemis cachés dans les astéroïdes.": "Destroy the enemy fighters hiding among the asteroids.",
   "Souris : piloter · clic : tirer · Z/S : accélérer, freiner · Espace : tonneau · Échap : pause":

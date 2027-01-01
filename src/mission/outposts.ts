@@ -16,7 +16,7 @@ interface Options {
 export function outposts(scene: Scene, o: Options) {
   const label = (fr: string, en: string) => (isEnglish() ? en : fr);
   const panel = document.createElement("section");
-  panel.className = "oc-battle";
+  panel.className = "oc-battle oc-outposts";
   panel.style.top = "80px";
   panel.style.bottom = "auto";
   panel.style.maxWidth = "95vw";
@@ -109,7 +109,7 @@ export function outposts(scene: Scene, o: Options) {
     visibility();
   };
   const key = (e: KeyboardEvent) => {
-    if (e.repeat) return;
+    if (e.repeat || !o.active()) return;
     if (e.key.toLowerCase() === "b") {
       expanded = !expanded;
       visibility();

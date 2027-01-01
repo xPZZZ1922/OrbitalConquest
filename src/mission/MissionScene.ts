@@ -1,9 +1,11 @@
+import { GetForwardRay, PickWithRay } from "@babylonjs/core/Culling/ray";
+import { interior } from "./interior";
 import { machine } from "./vehicles";
 import { invasion } from "./invasion";
 import { outposts } from "./outposts";
 import type { LinesMesh } from "@babylonjs/core/Meshes/linesMesh";
 import { Engine } from "@babylonjs/core/Engines/engine";
-import { UniversalCamera } from "@babylonjs/core/Cameras/universalCamera";
+import { FreeCamera } from "@babylonjs/core/Cameras/freeCamera";
 import { GlowLayer } from "@babylonjs/core/Layers/glowLayer";
 import { DirectionalLight } from "@babylonjs/core/Lights/directionalLight";
 import { HemisphericLight } from "@babylonjs/core/Lights/hemisphericLight";
@@ -324,28 +326,30 @@ export function createMissionScene(
   let pitch = START_PITCH;
 
   // ---- Camera (manually driven third-person) ----
-  const camera = new UniversalCamera("missionCamera", new Vector3(0, CAMERA_HEIGHT, -CAMERA_DISTANCE_BEHIND), scene);
+  const camera = new FreeCamera("missionCamera", new Vector3(0, CAMERA_HEIGHT, -CAMERA_DISTANCE_BEHIND), scene);
   camera.minZ = 0.1;
   camera.fov = 1.0;
   scene.activeCamera = camera;
   const atmosphere = biome ? createBiomeParticles(scene, biome, light) : null;
 
   // ---- Post-processing: bloom, tonemapping/vignette, glow ----
-  const pipeline = new DefaultRenderingPipeline("missionPipeline", true, scene, [camera]);
-  pipeline.bloomEnabled = true;
-  pipeline.bloomThreshold = 0.65;
-  pipeline.bloomWeight = 0.45;
-  pipeline.bloomKernel = 48;
-  pipeline.bloomScale = 0.5;
-  pipeline.fxaaEnabled = true;
-  pipeline.imageProcessing.contrast = 1.15;
-  pipeline.imageProcessing.exposure = 1.05;
-  pipeline.imageProcessing.toneMappingEnabled = true;
-  pipeline.imageProcessing.toneMappingType = ImageProcessingConfiguration.TONEMAPPING_ACES;
-  pipeline.imageProcessing.vignetteEnabled = true;
-  pipeline.imageProcessing.vignetteWeight = 1.0;
-  pipeline.imageProcessing.vignetteStretch = 0.4;
-  pipeline.imageProcessing.vignetteColor = new Color4(0, 0, 0, 1);
+  const pipeline = typeof scene.postProcessRenderPipelineManager?.addPipeline === "function" ? new DefaultRenderingPipeline("missionPipeline", true, scene, [camera]) : undefined;
+  if (pipeline) {
+    pipeline.bloomEnabled = true;
+    pipeline.bloomThreshold = 0.65;
+    pipeline.bloomWeight = 0.45;
+    pipeline.bloomKernel = 48;
+    pipeline.bloomScale = 0.5;
+    pipeline.fxaaEnabled = true;
+    pipeline.imageProcessing.contrast = 1.15;
+    pipeline.imageProcessing.exposure = 1.05;
+    pipeline.imageProcessing.toneMappingEnabled = true;
+    pipeline.imageProcessing.toneMappingType = ImageProcessingConfiguration.TONEMAPPING_ACES;
+    pipeline.imageProcessing.vignetteEnabled = true;
+    pipeline.imageProcessing.vignetteWeight = 1.0;
+    pipeline.imageProcessing.vignetteStretch = 0.4;
+    pipeline.imageProcessing.vignetteColor = new Color4(0, 0, 0, 1);
+  }
 
   const glowLayer = new GlowLayer("glowLayer", scene);
   glowLayer.intensity = 0.6;
@@ -671,7 +675,15 @@ export function createMissionScene(
       endMission(false);
     },
   });
-  let arsenal: { close(): void } | null = createBriefing(scene, loadout, level, `${plan.briefing}\n${plan.boss ? `${plan.boss.name} : ${plan.boss.hint}\n` : ""}${controlsHelp}`, () => {
+  let deck: Scene | undefined;
+  function visitArmory(back: () => void) {
+    deck = interior(engine, undefined, "armory", () => {
+      deck = undefined;
+      Object.assign(loadout, savedLoadout(level));
+      back();
+    }, level);
+  }
+  let arsenal: { close(): void } | null = createBriefing(visitArmory, loadout, `${plan.briefing}\n${plan.boss ? `${plan.boss.name} : ${plan.boss.hint}\n` : ""}${controlsHelp}`, () => {
     if (!touch) lockPointer();
     resume();
     if (plan.boss && !bossAnnounced) playSfx("bossIntro");
@@ -963,8 +975,8 @@ export function createMissionScene(
     }
     const plasma = slot === "secondary";
     const heavy = plasma || loadout.primary === "marksman";
-    const ray = camera.getForwardRay(SHOT_RANGE);
-    const pick = scene.pickWithRay(ray, (mesh) => enemies.some((en) => en.mesh === mesh));
+    const ray = GetForwardRay(camera, SHOT_RANGE);
+    const pick = PickWithRay(scene, ray, (mesh) => enemies.some((en) => en.mesh === mesh));
     const exposed = enemies.filter((en) => en.health > 0 && !isCovered(player.position, en.mesh.position, props));
     if (!plasma && loadout.primary === "shotgun") {
       playerBody.fire?.();
@@ -1256,8 +1268,10 @@ export function createMissionScene(
     const jolt = shakeMs / SHAKE_MS;
     camera.position.x += (Math.random() - 0.5) * 0.28 * jolt;
     camera.position.y += (Math.random() - 0.5) * 0.28 * jolt;
-    pipeline.imageProcessing.vignetteColor.set(0.55 * jolt, 0, 0, 1);
-    pipeline.imageProcessing.vignetteWeight = 1 + 4 * jolt;
+    if (pipeline) {
+      pipeline.imageProcessing.vignetteColor.set(0.55 * jolt, 0, 0, 1);
+      pipeline.imageProcessing.vignetteWeight = 1 + 4 * jolt;
+    }
 
     // Enemy AI
     if (!paused && graceMs > 0) graceMs -= dtMs;
@@ -1466,10 +1480,11 @@ export function createMissionScene(
     extract:()=>{plan.reward.minerals+=2},
   });
   return {
-    scene,
+    get scene() { return deck ?? scene; },
     showAlert,
     dispose() {
       menu.close();
+      deck?.dispose();
       arsenal?.close();
       wind.stop();
       atmosphere?.dispose();
@@ -1485,7 +1500,7 @@ export function createMissionScene(
         document.exitPointerLock();
       }
       ui.dispose();
-      pipeline.dispose();
+      pipeline?.dispose();
       glowLayer.dispose();
       shadowGenerator.dispose();
       scene.dispose();

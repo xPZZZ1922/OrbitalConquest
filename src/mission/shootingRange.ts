@@ -1,23 +1,21 @@
-import { orbitalView, wings } from "./shipExterior";
 import { Scene } from "@babylonjs/core/scene";
 import { FreeCamera } from "@babylonjs/core/Cameras/freeCamera";
-import { HemisphericLight } from "@babylonjs/core/Lights/hemisphericLight";
 import { MeshBuilder } from "@babylonjs/core/Meshes/meshBuilder";
 import { StandardMaterial } from "@babylonjs/core/Materials/standardMaterial";
 import { DynamicTexture } from "@babylonjs/core/Materials/Textures/dynamicTexture";
 import { Vector3 } from "@babylonjs/core/Maths/math.vector";
 import { Color3 } from "@babylonjs/core/Maths/math.color";
-import "@babylonjs/core/Culling/ray";
+import { CreatePickingRay, PickWithRay } from "@babylonjs/core/Culling/ray";
 import { playSfx } from "../core/AudioManager";
 import { isEnglish, tr } from "../core/language";
 import { barrel, weaponModel, type WeaponId } from "./weaponModel";
 import { PRIMARIES, SECONDARIES, rangeHits, stations } from "./weapons";
 
+export const TARGET_LAYER = 0x20000000;
 const guns = {...PRIMARIES, ...SECONDARIES};
 const ids = Object.keys(guns) as WeaponId[];
 
 export function buildRange(scene: Scene) {
-  wings(scene);
   const origin = new Vector3(7, 1.65, 6);
   const material = (hex: string) => {
     const m = new StandardMaterial("range",scene);
@@ -70,6 +68,7 @@ export function buildRange(scene: Scene) {
     paint.update();
     const face=material("#000000");face.emissiveTexture=paint;disc.material=face;
     const label=MeshBuilder.CreatePlane("distance",{width:radius*2.2,height:radius*.74},scene);
+    label.layerMask=disc.layerMask=TARGET_LAYER;
     label.parent=disc;label.position.y=radius*1.52;
     const map=new DynamicTexture("metres",{width:384,height:128},scene,false);
     map.drawText(distance+" m",null,96,"bold 92px sans-serif","#adffff","#091627",true);
@@ -87,6 +86,7 @@ export function buildRange(scene: Scene) {
     const canvas=scene.getEngine().getRenderingCanvas()!;
     const previous=scene.activeCamera;
     const camera=new FreeCamera("firingLine",origin.clone(),scene);
+    camera.layerMask|=TARGET_LAYER;
     camera.minZ=.03;camera.rotation.y=Math.PI/2;
     scene.activeCamera=camera;
     const hud=document.createElement("section");
@@ -117,8 +117,8 @@ export function buildRange(scene: Scene) {
       const now=performance.now();
       if(now<(ready.get(id)??0))return;
       const rect=canvas.getBoundingClientRect();
-      const ray=scene.createPickingRay(e.clientX-rect.left,e.clientY-rect.top,null,camera);
-      const pick=scene.pickWithRay(ray,m=>targets.some(t=>t.disc===m));
+      const ray=CreatePickingRay(scene,e.clientX-rect.left,e.clientY-rect.top,null,camera);
+      const pick=PickWithRay(scene,ray,m=>targets.some(t=>t.disc===m));
       const index=targets.findIndex(t=>t.disc===pick?.pickedMesh);
       const end=pick?.pickedPoint??ray.direction.scale(32).add(origin);
       const beam=MeshBuilder.CreateLines("shot",{points:[Vector3.TransformCoordinates(new Vector3(0,.134,barrel[id]),gun.computeWorldMatrix(true)),end]},scene);
@@ -171,14 +171,4 @@ export function buildRange(scene: Scene) {
     button(tr("Retour à l’armurerie"),finish);
     return {close};
   };
-}
-
-export function briefingRange(parent:Scene, initial:WeaponId, done:()=>void){
-  const scene=new Scene(parent.getEngine());
-  new HemisphericLight("range",Vector3.Up(),scene);
-  const render=parent.onAfterRenderObservable.add(()=>scene.render());
-  function dispose(){parent.onAfterRenderObservable.remove(render);scene.dispose();}
-  orbitalView(scene);
-  const range=buildRange(scene)(initial,()=>{dispose();done();});
-  return {close(){range.close();dispose();}};
 }

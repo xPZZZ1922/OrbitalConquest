@@ -1,8 +1,9 @@
+import { HULL_LAYER, titanHull } from "./titanHull";
 import { FreeCamera } from "@babylonjs/core/Cameras/freeCamera";
 import { AdvancedDynamicTexture } from "@babylonjs/gui/2D/advancedDynamicTexture";
 import { formatMs } from "../strategic/rules";
 import { orbitalView } from "./shipExterior";
-import { buildRange } from "./shootingRange";
+import { buildRange, TARGET_LAYER } from "./shootingRange";
 import { createArsenal, equipment, savedLoadout } from "./arsenal";
 import { weaponModel } from "./weaponModel";
 import { Mesh } from "@babylonjs/core/Meshes/mesh";
@@ -29,11 +30,11 @@ import type { DevelopTarget } from "../strategic/types";
 /** Compact, explorable ship deck. Wreck objectives must be performed in order. */
 export function interior(
   engine: Engine,
-  world: DevelopTarget,
+  world: DevelopTarget | undefined,
   mode: "ship" | "wreck" | "armory",
   exit: (completed: boolean) => void,
   level: number,
-  pilot: {
+  pilot?: {
     available(): boolean;
     remaining(): number;
     choose(display: AdvancedDynamicTexture, depart: () => void, cancel: () => void): void;
@@ -125,12 +126,28 @@ export function interior(
     const b=box(x,y,z,w,h,d,m);solids.push(b);return b;
   }
   for(const side of [-1,1]){
-    if(side===1 && !wreck){
-      plate(9,3,-10.75,.28,6,24.5,graphite);
-      plate(9,3,16.75,.28,6,12.5,graphite);
-    }else plate(side*9,3,0,.28,6,46,graphite);
+    if(wreck)plate(side*9,3,0,.28,6,46,graphite);
+    else {
+      if(side===1){
+        plate(9,3,-6,.28,6,15,graphite);
+        plate(9,3,12,.28,6,3,graphite);
+      }else plate(-9,3,0,.28,6,27,graphite);
+      const windowGlass=material("#416e87");windowGlass.alpha=.09;
+      for(const center of [-18,18]){
+        plate(side*9,2.85,center,.04,4.56,9,windowGlass);
+        for(const y of [.32,5.54]) {
+          plate(side*9,y,center,.36,y<1?.64:.92,9,graphite);
+          plate(side*8.81,y<1?.64:5.09,center,.09,.048,9,light);
+        }
+        for(const dz of [-4.4,-2.48,2.48,4.4]){
+          const post=plate(side*8.91,2.87,center+dz,.32,4.52,.19,steel);
+          post.rotation.x=dz*.035;
+          plate(side*8.72,.88,center+dz*.93,.15,.49,.34,graphite);
+        }
+      }
+    }
     for(let z=-21;z<=21;z+=3){
-      if(side===1 && !wreck && z>=3 && z<=9)continue;
+      if(!wreck && (Math.abs(z)>=15 || (side===1 && z>=3 && z<=9)))continue;
       plate(side*8.8,2.7,z,.22,5.2,2.86,wall);
       plate(side*8.58,2.6,z,.25,5.2,.18,steel);
       plate(side*8.55,1,z+.8,.18,.1,1.2,light);
@@ -211,6 +228,7 @@ export function interior(
   }
   scene.onBeforeRenderObservable.add(()=>{
     for(const b of solids){
+      if(scene.activeCamera!==cam){b.isVisible=true;continue;}
       const v=b.position.subtract(cam.target), eye=cam.position.subtract(cam.target);
       b.isVisible=b===ceiling?cam.position.y<5.9:
         !(Math.abs(b.position.x)>8.4?cam.position.x*b.position.x>72:
@@ -375,6 +393,7 @@ export function interior(
     p.rotation.y=-Math.PI/2;
     cam.alpha=0;
   } else p.position.set(0,1,-20);
+  const hullCenter = wreck ? undefined : titanHull(scene);
   const range = wreck ? undefined : buildRange(scene);
   const nearRange=()=>range && p.position.x>2 && Math.abs(p.position.z-6)<4.5;
   let firing=false;
@@ -395,7 +414,7 @@ export function interior(
   const nearRack=()=>!wreck && p.position.x < -2 && Math.abs(p.position.z-6)<4.5;
   let rackMenu: ReturnType<typeof createArsenal> | undefined;
   const bar = document.createElement("section");
-  bar.className = "oc-battle";
+  bar.className = "oc-battle oc-deck";
   const title = document.createElement("b"),
     status = document.createElement("span");
   bar.append(title, status);
@@ -417,16 +436,20 @@ export function interior(
   function leave() {
     if (finished) return;
     finished = true;
+    scene.dispose();
+    exit(stage === 3);
+  }
+  scene.onDisposeObservable.add(() => {
     window.removeEventListener("keydown", down);
     window.removeEventListener("keyup", up);
     window.removeEventListener("blur", clear);
     controls.remove();
     rackMenu?.close();
     bar.remove();
-    scene.dispose();
-    exit(stage === 3);
-  }
-  const nearPilot = () => !wreck && Math.hypot(p.position.x,p.position.z-19) < 2.55;
+  });
+  const nearPilot = () => pilot && !wreck && Math.hypot(p.position.x,p.position.z-19) < 2.55;
+  const nearShuttle = () => pilot && !wreck && p.position.x<.65 && p.position.z < -14 && p.position.z > -22;
+  let hangar=false;
   let seat: FreeCamera | undefined;
   let sortie: AdvancedDynamicTexture | undefined;
   const controls=document.createElement("section");
@@ -436,21 +459,49 @@ export function interior(
   const stand=document.createElement("button");
   launch.textContent=text("Mission spatiale [E]","Space mission [E]");
   stand.textContent=text("Se lever [Échap]","Stand up [Esc]");
-  controls.append(info,launch,stand);
+  const views=document.createElement("span");
+  for(const [label,sign] of [[text("Bâbord","Port"),-1],[text("Axe","Center"),0],[text("Tribord","Starboard"),1],[text("Poupe","Stern"),2]] as const){
+    const button=document.createElement("button");
+    button.textContent=label;
+    button.onclick=()=>look(sign);
+    views.append(button);
+  }
+  function look(sign:number){
+    if(!seat)return;
+    seat.layerMask=0x0fffffff;
+    seat.rotation.set(0,0,0);
+    if(sign===2){
+      seat.layerMask=HULL_LAYER;
+      seat.position.set(-16,10,-60);
+      seat.setTarget(new Vector3(0,-4,-12));
+    }else if(sign){
+      seat.position.set(sign*7.95,3.52,hangar?-17.7:17.7);
+      seat.setTarget(new Vector3(sign*18,-.96,hangar?-14:11));
+    }else{
+      seat.position.set(hangar?-4.85:0,hangar?2.18:2.15,hangar?-20.9:19.13);
+      seat.rotation.y=hangar?Math.PI:0;
+      seat.rotation.x=hangar ? .14 : .025;
+    }
+  }
+  controls.append(info,views,launch,stand);
   function updatePilot(){
+    if (!pilot) return;
     const left=pilot.remaining();
     launch.disabled=!pilot.available() || left>0;
     info.textContent=!pilot.available()?text("Âge spatial requis","Space age required"):
       left>0?text("Recharge en pause · ","Cooldown paused · ")+formatMs(left):
+      hangar ? text("Hangar · Prêt au décollage","Hangar · Ready for launch") :
       text("Siège pilote · Prêt au décollage","Pilot seat · Ready for takeoff");
   }
-  function sit(){
+  function sit(fromHangar=false){
+    hangar=fromHangar;
+    stand.textContent=hangar?text("Retour au hangar [Échap]","Back to hangar [Esc]"):text("Se lever [Échap]","Stand up [Esc]");
     keys.clear();
     cam.detachControl();
     p.setEnabled(false);
-    seat=new FreeCamera("pilot",new Vector3(0,2.04,19.13),scene);
+    seat=new FreeCamera("pilot",hangar ? new Vector3(-4.85,2.18,-20.9) : new Vector3(0,2.15,19.13),scene);
     seat.minZ=.04;seat.fov=1.08;
-    seat.rotation.x=-.055;
+    look(0);
     scene.activeCamera=seat;
     bar.style.display="none";
     document.body.append(controls);
@@ -472,7 +523,7 @@ export function interior(
     queueMicrotask(()=>overlay?.dispose());
   }
   function selectSortie(){
-    if(!seat || sortie || !pilot.available() || pilot.remaining()>0)return;
+    if(!pilot || !seat || sortie || !pilot.available() || pilot.remaining()>0)return;
     controls.style.display="none";
     sortie=AdvancedDynamicTexture.CreateFullscreenUI("pilotSorties",true,scene);
     pilot.choose(sortie,leave,cancelSortie);
@@ -482,6 +533,7 @@ export function interior(
   const interact = () => {
     if(seat){ selectSortie(); return; }
     if(nearPilot()){ sit(); return; }
+    if(nearShuttle()){ sit(true); return; }
     if (rackMenu || firing) return;
     if (nearRange()) { test(()=>{}); return; }
     if (nearRack()) {
@@ -504,7 +556,7 @@ export function interior(
       return;
     }
     stage++;
-    if (stage === 3) {
+    if (stage === 3 && world) {
       world.storage.minerals = Math.min(
         world.capacity,
         world.storage.minerals + 60,
@@ -513,12 +565,58 @@ export function interior(
       leave();
     }
   };
+  let orbit: ArcRotateCamera | undefined;
+  const exteriorBar=document.createElement("section");
+  exteriorBar.className="oc-battle oc-deck";
+  const returnButton=document.createElement("button");
+  returnButton.textContent=text("Retour à bord [V]","Back aboard [V]");
+  exteriorBar.append(text("Titan · Glisser pour tourner · Molette pour zoomer","Titan · Drag to orbit · Scroll to zoom"),returnButton);
+  function toggleView(){
+    if(scene.activeCamera===orbit && orbit){
+      orbit.detachControl();
+      scene.activeCamera=cam;
+      cam.attachControl(engine.getRenderingCanvas(),true);
+      bar.style.display="";
+      exteriorBar.remove();
+      return;
+    }
+    if(scene.activeCamera!==cam || firing || rackMenu)return;
+    keys.clear();
+    cam.detachControl();
+    if(!orbit){
+      if(!hullCenter)return;
+      orbit=new ArcRotateCamera("Titan orbit",1.03,.77,101,hullCenter,scene);
+      orbit.layerMask=HULL_LAYER;
+      orbit.lowerRadiusLimit=48;
+      orbit.upperRadiusLimit=110;
+      orbit.panningSensibility=0;
+      orbit.wheelPrecision=2;
+    }
+    scene.activeCamera=orbit;
+    orbit.attachControl(engine.getRenderingCanvas(),true);
+    bar.style.display="none";
+    document.body.append(exteriorBar);
+  }
+  returnButton.onclick=toggleView;
+  scene.onDisposeObservable.add(()=>exteriorBar.remove());
+  if(!wreck){
+    const view=document.createElement("button");
+    view.textContent=text("Vue extérieure [V]","Exterior view [V]");
+    view.onclick=toggleView;
+    bar.append(view);
+  }
   const down = (e: KeyboardEvent) => {
+    if(!wreck && !e.repeat && (e.code==="KeyV" || (orbit && scene.activeCamera===orbit && e.key==="Escape"))){toggleView();return;}
+    if(orbit && scene.activeCamera===orbit)return;
     if (firing) return;
     if (seat) {
       if(e.repeat)return;
       if(e.key==="Escape") { if(sortie)cancelSortie();else standUp(); }
       else if(e.code==="KeyE")selectSortie();
+      else if(!sortie && e.code==="ArrowLeft")look(hangar?1:-1);
+      else if(!sortie && e.code==="ArrowRight")look(hangar?-1:1);
+      else if(!sortie && e.code==="ArrowUp")look(0);
+      else if(!sortie && e.code==="ArrowDown")look(2);
       return;
     }
     if (rackMenu) { if (e.key === "Escape") rackMenu.finish(); return; }
@@ -537,7 +635,7 @@ export function interior(
     ["↓", "s"],
     ["→", "d"],
     [text("Interagir [E]", "Interact [E]"), "e"],
-    [text("Retour en orbite", "Return to orbit"), ""],
+    [world ? text("Retour en orbite", "Return to orbit") : text("Retour au briefing", "Back to briefing"), ""],
   ]) {
     const b = document.createElement("button");
     b.textContent = caption;
@@ -560,7 +658,7 @@ export function interior(
   marker.material = light;
   marker.isVisible = wreck;
   scene.onBeforeRenderObservable.add(() => {
-    if (document.hidden || finished || firing) return;
+    if (document.hidden || finished || firing || (orbit && scene.activeCamera===orbit)) return;
     if (seat) { updatePilot(); return; }
     const dt = Math.min(0.05, engine.getDeltaTime() / 1000),
       held = (...k: string[]) => Number(k.some((x) => keys.has(x)));
@@ -580,11 +678,13 @@ export function interior(
       p.rotation.y = Math.atan2(move.x, move.z);
     }
     body.animate(dt, p.position.x !== oldX || p.position.z !== oldZ);
+    cam.layerMask=0x0fffffff | (p.position.z>0 && p.position.z<12 ? TARGET_LAYER : 0);
     cam.target.copyFrom(p.position);cam.target.y=1.48;
     title.textContent =
       rooms[Math.min(3, Math.max(0, Math.floor((p.position.z + 24) / 12)))] +
       " · WASD / ZQSD";
     if (nearPilot()) status.textContent=text("Siège pilote · [E] S’asseoir","Pilot seat · [E] Sit down");
+    else if (nearShuttle()) status.textContent=text("Navette · [E] Préparer la mission spatiale","Shuttle · [E] Prepare space mission");
     else if (nearRange()) status.textContent=text("Stand de tir · [E] Tirer","Shooting range · [E] Shoot");
     else if (nearRack()) status.textContent = equipment(loadout) + text(" · [E] Choisir les armes"," · [E] Choose weapons");
     else if (!wreck && status.textContent?.includes("[E]")) status.textContent="";

@@ -5,6 +5,8 @@ import { installFrameStats } from "./core/frameStats";
 import { Engine } from "@babylonjs/core/Engines/engine";
 // Side effects the deep imports rely on: pointer picking and GUI textures.
 import "@babylonjs/core/Culling/ray";
+// Register the scene extension before either lazy mission bundle can run.
+import "@babylonjs/core/PostProcesses/RenderPipeline/postProcessRenderPipelineManagerSceneComponent";
 import "@babylonjs/core/Engines/Extensions/engine.dynamicTexture";
 
 import type { IGameScene } from "./core/SceneManager";
@@ -65,11 +67,23 @@ async function launchMission(context: MissionContext) {
 }
 
 function returnToMap() {
-  loading?.dispose();
-  loading = null;
-  mission?.dispose();
+  // Release the render loop before Babylon starts removing the active camera.
+  const previous = mission;
+  const screen = loading;
   mission = null;
-  strategic.setSuspended(false);
+  loading = null;
+  try {
+    screen?.dispose();
+  } catch (error) {
+    console.error("[Mission] Loading screen cleanup failed", error);
+  }
+  try {
+    previous?.dispose();
+  } catch (error) {
+    console.error("[Mission] Scene cleanup failed", error);
+  } finally {
+    strategic.setSuspended(false);
+  }
 }
 
 function endMission(result: MissionResult) {

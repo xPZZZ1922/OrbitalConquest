@@ -26,6 +26,7 @@ const ROUND =
 
 export function createTouchControls(canvas: HTMLCanvasElement, actions: TouchActions) {
   const root = element(document.body, "position:fixed;inset:0;pointer-events:none;z-index:5;");
+  root.classList.add("oc-touch-controls");
   /** x to the right, y forward, each within -1..1. */
   const stick = { x: 0, y: 0 };
 

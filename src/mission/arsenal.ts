@@ -1,5 +1,3 @@
-import { briefingRange } from "./shootingRange";
-import type { Scene } from "@babylonjs/core/scene";
 import { tr } from "../core/language";
 import { PRIMARIES, PrimaryId, SECONDARIES, SecondaryId, usable } from "./weapons";
 
@@ -42,21 +40,19 @@ function dialog(title: string) {
   return { add, panel, button, root, close: () => root.remove() };
 }
 
-export function createBriefing(scene: Scene, loadout: Loadout, level: number, briefing: string, start: () => void) {
+export function createBriefing(visit: (back: () => void) => void, loadout: Loadout, briefing: string, start: () => void) {
   const { add, panel, button, root, close } = dialog("Briefing de mission");
   add(panel, "div", "text-align:center;white-space:pre-line;", briefing);
   const summary = add(panel, "div", "text-align:center;color:#94ede1;padding:8px;", equipment(loadout));
-  let armory: ReturnType<typeof createArsenal> | undefined;
   button("Aller à l’armurerie", () => {
     root.style.display = "none";
-    armory = createArsenal(loadout, level, () => {
-      armory = undefined;
+    visit(() => {
       summary.textContent = equipment(loadout);
       root.style.display = "flex";
-    }, done => briefingRange(scene, loadout.primary, done), "Retour au briefing");
+    });
   });
   button("Commencer", start);
-  return { close() { armory?.close(); close(); } };
+  return { close };
 }
 
 export function createArsenal(loadout: Loadout, level: number, done: () => void, test: (back:()=>void)=>{close():void}, back = "Retour au vaisseau") {
