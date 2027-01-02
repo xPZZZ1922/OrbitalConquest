@@ -52,12 +52,9 @@ export function flightSuit(body:Mesh) {
       mesh.position.set(x,y,z);mesh.parent=pieces;mesh.material=mat;mesh.isPickable=false;
       return mesh;
     }
-    const helmet=MeshBuilder.CreateSphere("flightHelmet",{diameter:1,segments:12},scene);
-    helmet.parent=pieces;helmet.position.set(0,.73,0);helmet.material=shell;helmet.isPickable=false;
-    helmet.scaling.set(.54+appearance.helmet*.04,.51,.51);
-    box("visor",0,.75,.228,appearance.helmet===2?.5:.39,appearance.helmet===1?.19:.12,.094,glass);
+    // The figures wear their own helmet: only the accessories are added to it.
     if(appearance.helmet===1)box("headlamp",0,.93,.15,.13,.07,.1,trim);
-    if(appearance.helmet===2)for(const x of [-.28,.28])box("comms",x,.74,0,.085,.2,.17);
+    if(appearance.helmet===2)for(const x of [-.19,.19])box("comms",x,.79,0,.06,.13,.11);
     if(appearance.suit===1)for(const x of [-.32,.32])box("pauldron",x,.44,0,.25,.18,.42);
     if(appearance.suit===2)for(const x of [-.19,.19])box("harness",x,.22,.216,.08,.51,.04,trim);
     for(let i=0;i<=appearance.badge;i++)box("rank",-.16,.32-i*.046,.25,.111,.025,.035,trim).rotation.z=.3;
