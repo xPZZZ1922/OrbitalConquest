@@ -144,7 +144,8 @@ export function titanDecks(body:Character,bridge:TitanBridge|undefined,leave:()=
       [[-8,8,fore,-4],[-8,8,-22,aft],[-8,port,aft,fore]]);
   }
   /** Where the figure stood before settling on a seat. */
-  let settled:{x:number;y:number;z:number;yaw:number;view?:number}|undefined;
+  let settled:{x:number;y:number;z:number;yaw:number;seat:Seat}|undefined;
+  let closed=false;
   const nearSeat=()=>{
     if(travelling||!current)return;
     let best:Seat|undefined,reach=2.1;
@@ -156,13 +157,14 @@ export function titanDecks(body:Character,bridge:TitanBridge|undefined,leave:()=
   };
   function settle(seat:Seat){
     const {x,y,z}=player.position;
-    settled={x,y,z,yaw:player.rotation.y,view:seat.view};
+    settled={x,y,z,yaw:player.rotation.y,seat};
     player.position.set(seat.x,current*spacing+seat.y,seat.z);
-    player.rotation.set(seat.pose==="lie"?-Math.PI/2:0,seat.yaw,0);
-    body.pose=seat.pose;
+    player.rotation.set(seat.pose==="lie"?(seat.recline??0)-Math.PI/2:0,seat.yaw,0);
+    body.pose=seat.pose;body.recline=seat.recline;
   }
   function standUp(){
     if(!settled)return;
+    if(closed){closed=false;settled.seat.lid?.(false)}
     player.position.set(settled.x,settled.y,settled.z);
     player.rotation.set(0,settled.yaw,0);
     body.pose=undefined;body.rest?.();
@@ -199,8 +201,9 @@ export function titanDecks(body:Character,bridge:TitanBridge|undefined,leave:()=
   return {
     upper:()=>current>0||travelling, busy:()=>travelling||!!modal?.open,
     title:()=>labels()[current],
-    seated:()=>!!settled,standUp,view:()=>settled?.view,
-    station:()=>settled?t("Se relever","Get up"):inside()?t("Choisir le pont","Choose a deck"):atDoor()&&!opened?t("Ouvrir l’ascenseur","Open the elevator"):
+    seated:()=>!!settled,standUp,view:()=>settled?.seat.view,
+    station:()=>settled?(settled.seat.lid?(closed?t("Ouvrir la capsule","Open the pod"):
+      t("Fermer la capsule · bougez pour vous relever","Close the pod · move to get up")):t("Se relever","Get up")):inside()?t("Choisir le pont","Choose a deck"):atDoor()&&!opened?t("Ouvrir l’ascenseur","Open the elevator"):
       nearSeat()?(nearSeat()!.pose==="lie"?t("Se coucher","Lie down"):t("S’asseoir","Sit down")):
       atTable()?t("Table holographique","Holographic table"):"",
     /** Cabin walls and door, on top of each deck's own obstacles. */
@@ -214,7 +217,11 @@ export function titanDecks(body:Character,bridge:TitanBridge|undefined,leave:()=
       !bounds[current].some(b=>Math.abs(x-b.x)<b.w/2+.35&&Math.abs(z-b.z)<b.d/2+.35),
     interact(){
       if(travelling||modal?.open)return true;
-      if(settled){standUp();return true}
+      if(settled){
+        // In the pod, the same key works the lid; moving gets out.
+        if(settled.seat.lid){closed=!closed;settled.seat.lid(closed)}else standUp();
+        return true;
+      }
       if(atDoor()&&!opened){opened=true;return true}
       if(inside()){
         const menu=panel(t("Ascenseur du Titan","Titan elevator"));modal=menu.dialog;

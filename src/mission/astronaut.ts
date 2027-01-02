@@ -178,9 +178,15 @@ function settle(scene: Scene, character: Character, body: TransformNode, name: s
       };
       point("Arm", "ForeArm", 0.22, -1, 0.05);
       point("ForeArm", "Hand", 0, sitting ? -0.45 : -1, sitting ? 0.9 : 0.02);
-      if (!sitting) continue;
-      point("UpLeg", "Leg", 0.14, -0.08, 1);
-      point("Leg", "Foot", 0.04, -1, 0.05);
+      const raised = sitting ? 0 : character.recline ?? 0;
+      if (sitting) {
+        point("UpLeg", "Leg", 0.14, -0.08, 1);
+        point("Leg", "Foot", 0.04, -1, 0.05);
+      } else if (raised) {
+        // Bent at the hips: level legs under a raised back.
+        for (const [from, to] of [["UpLeg", "Leg"], ["Leg", "Foot"]] as const)
+          point(from, to, 0.05, -Math.cos(raised), Math.sin(raised));
+      }
     }
   });
   hitbox.onDisposeObservable.add(() => scene.onAfterAnimationsObservable.remove(observer));

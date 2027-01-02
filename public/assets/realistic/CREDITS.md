@@ -16,7 +16,7 @@ Mining ship: "Mining Ship" by vinish.dev (https://vinish.dev/free-3d-models/), l
 Titan deck furniture (`furniture/`), by vinish.dev (https://vinish.dev/free-3d-models/), licence CC BY 4.0, rescaled and
 partly hidden in game: "Ward Bed Bays", "Sleep Pod", "Chemistry Bench", "Lab Microscope", "Lab Centrifuge",
 "Robot Pipette", "Prison Cafeteria Table", "Pub Booth", "Drinks Vending Machine", "Hologram Table",
-"Gaming Cockpit Chair".
+"Gaming Cockpit Chair". Modified: the backrest of the ward bed, which hung under the frame, is raised.
 
 Expedition equipment, also from Poly Haven (CC0): modular_industrial_pipes_01, portable_generator, old_military_crate,
 metal_tool_chest, propane_tank, utility_box_02.

@@ -41,6 +41,8 @@ export interface Character {
   swingMs?: number;
   /** Held while the figure sits or lies down. */
   pose?: "sit" | "lie";
+  /** How far the back is raised while lying, in radians; the legs stay flat. */
+  recline?: number;
   /** Puts the legs back in the standing pose. */
   rest?(): void;
   /** Where the hand holds the blade, relative to the hitbox. */

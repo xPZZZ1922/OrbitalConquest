@@ -1,4 +1,5 @@
 // Furniture of the Titan's upper decks. Models by vinish.dev, CC BY 4.0 (see public/assets/realistic/CREDITS.md).
+import type { AnimationGroup } from "@babylonjs/core/Animations/animationGroup";
 import type { AssetContainer } from "@babylonjs/core/assetContainer";
 import { PBRMaterial } from "@babylonjs/core/Materials/PBR/pbrMaterial";
 import { StandardMaterial } from "@babylonjs/core/Materials/standardMaterial";
@@ -20,6 +21,9 @@ export interface Seat {
   pose: "sit" | "lie";
   /** Camera heading while settled, where the usual one would be hidden by a backrest. */
   view?: number;
+  recline?: number;
+  /** Shuts or opens the cover of a pod. */
+  lid?: (closed: boolean) => void;
 }
 
 export interface Deck {
@@ -45,6 +49,8 @@ interface Placing {
   /** Animation played in a loop (or once, with `once`). */
   play?: string;
   once?: boolean;
+  /** Receives this copy's animations once it has arrived. */
+  ready?: (clips: AnimationGroup[]) => void;
   /** The point of the model, in its own metres, that lands on (x, y, z). */
   origin?: [number, number, number];
 }
@@ -88,6 +94,7 @@ export function deckFurnishings(scene: Scene) {
         group.stop();
         if (group.name === at.play) group.start(!at.once);
       }
+      at.ready?.(copy.animationGroups);
     }).catch((error: unknown) => console.warn(`[titan] ${file} failed to load`, error));
   }
 
@@ -172,12 +179,20 @@ export function deckFurnishings(scene: Scene) {
       place(deck, "ward-bed-bays", { x, z, yaw: -side * Math.PI / 2, origin: [7.27, 0.3, -2.56],
         keep: /^(Bedhead_Panel_1|Hospital_Bed_2|Bedside_Locker_3|Drip_Stand_4)$/ });
       deck.block(x, z, 2.5, 1.3);
-      deck.seats.push({ x, y: 1.08, z, yaw: -side * Math.PI / 2, pose: "lie" });
+      // Hips at the hinge of the backrest, a little towards the head.
+      deck.seats.push({ x: x + side * 0.24, y: 1.08, z, yaw: -side * Math.PI / 2, pose: "lie", recline: Math.PI / 6 });
     }
-    place(deck, "sleep-pod", { x: 6.2, z: -15.2, yaw: -Math.PI / 2, play: "Open Lid", once: true });
-    deck.block(6.2, -15.2, 2.9, 1.7);
+    // Larger than life, so that the lid shuts over the whole suit.
+    let clips: AnimationGroup[] = [];
+    const lid = (closed: boolean) => {
+      for (const clip of clips) clip.stop();
+      clips.find((clip) => clip.name === (closed ? "Close Lid" : "Open Lid"))?.start(false);
+    };
+    place(deck, "sleep-pod", { x: 6.2, z: -15.2, yaw: -Math.PI / 2, scale: 1.35, play: "Open Lid", once: true,
+      ready: (loaded) => { clips = loaded; } });
+    deck.block(6.2, -15.2, 3.3, 1.9);
     // The lift cabin stands behind: look from the other side.
-    deck.seats.push({ x: 6.2, y: 1.4, z: -15.2, yaw: -Math.PI / 2, pose: "lie", view: Math.PI / 2 + 0.45 });
+    deck.seats.push({ x: 6.2, y: 1.55, z: -15.2, yaw: -Math.PI / 2, pose: "lie", view: Math.PI / 2 + 0.45, lid });
     place(deck, "ward-bed-bays", { x: -6.8, z: -18.4, yaw: Math.PI / 2, origin: [-8.43, 0.3, 1.53], keep: /^Wheelchair_43$/ });
     deck.block(-6.8, -18.4, 1.2, 1.2);
   }
