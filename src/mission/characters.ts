@@ -40,9 +40,11 @@ export interface Character {
   /** Time into the current blade swing; negative or absent while at rest. */
   swingMs?: number;
   /** Held while the figure sits or lies down. */
-  pose?: "sit" | "lie";
+  pose?: "sit" | "lie" | "work";
   /** How far the back is raised while lying, in radians; the legs stay flat. */
   recline?: number;
+  /** Moves the hands while seated, as over a console. */
+  typing?: boolean;
   /** Puts the legs back in the standing pose. */
   rest?(): void;
   /** Where the hand holds the blade, relative to the hitbox. */

@@ -70,7 +70,11 @@ export function createWardrobe(scene: Scene, shadows: ShadowGenerator, prefilter
     const { hitbox } = character;
     const primitives = hitbox.getChildMeshes();
     const name = `astronaut-${hitbox.name}`;
-    model ??= loadModel(FILE, scene);
+    // The loader starts the walk clip on the source: stop it there, or figures dressed later would copy a mid-stride pose.
+    model ??= loadModel(FILE, scene).then((container) => {
+      for (const group of container.animationGroups) group.stop();
+      return container;
+    });
     model
       .then((container) => {
         if (scene.isDisposed || hitbox.isDisposed()) return;
@@ -171,13 +175,16 @@ function settle(scene: Scene, character: Character, body: TransformNode, name: s
     if (!character.pose) return;
     const frame = hitbox.getWorldMatrix();
     const sitting = character.pose === "sit";
+    // Hands forward at a seat or a console, tapping away.
+    const busy = sitting || character.pose === "work";
+    const tap = (phase: number) => (character.pose === "work" || character.typing ? 0.09 * Math.sin(performance.now() / 130 + phase) : 0);
     for (const [prefix, sign] of [["Right", side], ["Left", -side]] as const) {
       const point = (from: string, to: string, x: number, y: number, z: number) => {
         const bone = bones.get(prefix + from), child = bones.get(prefix + to);
         if (bone && child) pointBone(bone, child, new Vector3(x * sign, y, z), frame);
       };
       point("Arm", "ForeArm", 0.22, -1, 0.05);
-      point("ForeArm", "Hand", 0, sitting ? -0.45 : -1, sitting ? 0.9 : 0.02);
+      point("ForeArm", "Hand", busy ? -0.12 : 0, busy ? -0.45 + tap(sign * 1.7) : -1, busy ? 0.9 : 0.02);
       const raised = sitting ? 0 : character.recline ?? 0;
       if (sitting) {
         point("UpLeg", "Leg", 0.14, -0.08, 1);

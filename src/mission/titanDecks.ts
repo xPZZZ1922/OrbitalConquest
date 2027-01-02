@@ -8,6 +8,7 @@ import { PointerEventTypes } from "@babylonjs/core/Events/pointerEvents";
 import { isEnglish } from "../core/language";
 import type { Character } from "./characters";
 import { deckFurnishings, type Seat } from "./deckFurnishings";
+import { deckCrew } from "./deckCrew";
 import type { TitanBridge,TitanWorld,TitanOrder } from "./titanBridge";
 
 const t=(fr:string,en:string)=>isEnglish()?en:fr;
@@ -34,7 +35,8 @@ function panel(title:string){
   return {dialog,main,button};
 }
 
-export function titanDecks(body:Character,bridge:TitanBridge|undefined,leave:()=>void){
+export function titanDecks(body:Character,bridge:TitanBridge|undefined,leave:()=>void,
+  recruit:(index:number)=>Character){
   const player=body.hitbox;
   const scene=player.getScene();
   let current=0,destination=0,travelling=false;
@@ -142,7 +144,9 @@ export function titanDecks(body:Character,bridge:TitanBridge|undefined,leave:()=
     const fore=liftZ+1.5,aft=liftZ-1.5,port=liftX-1.5;
     furnish(level,{root:decks[level],seats:seats[level],block:(x,z,w,d)=>bounds[level].push({x,z,w,d})},
       [[-8,8,fore,-4],[-8,8,-22,aft],[-8,port,aft,fore]]);
+    if(level===4)watch=deckCrew(decks[4],seats[4],player,recruit);
   }
+  let watch:ReturnType<typeof deckCrew>|undefined;
   /** Where the figure stood before settling on a seat. */
   let settled:{x:number;y:number;z:number;yaw:number;seat:Seat}|undefined;
   let closed=false;
@@ -150,6 +154,7 @@ export function titanDecks(body:Character,bridge:TitanBridge|undefined,leave:()=
     if(travelling||!current)return;
     let best:Seat|undefined,reach=2.1;
     for(const seat of seats[current]){
+      if(seat.taken)continue;
       const d=Math.hypot(player.position.x-seat.x,player.position.z-seat.z);
       if(d<reach){best=seat;reach=d}
     }
@@ -160,7 +165,7 @@ export function titanDecks(body:Character,bridge:TitanBridge|undefined,leave:()=
     settled={x,y,z,yaw:player.rotation.y,seat};
     player.position.set(seat.x,current*spacing+seat.y,seat.z);
     player.rotation.set(seat.pose==="lie"?(seat.recline??0)-Math.PI/2:0,seat.yaw,0);
-    body.pose=seat.pose;body.recline=seat.recline;
+    body.pose=seat.pose;body.recline=seat.recline;seat.taken=true;
   }
   function standUp(){
     if(!settled)return;
@@ -168,6 +173,7 @@ export function titanDecks(body:Character,bridge:TitanBridge|undefined,leave:()=
     player.position.set(settled.x,settled.y,settled.z);
     player.rotation.set(0,settled.yaw,0);
     body.pose=undefined;body.rest?.();
+    settled.seat.taken=false;
     settled=undefined;
   }
   const atTable=()=>current===4&&Math.hypot(player.position.x,player.position.z+11)<6.3;
@@ -201,6 +207,8 @@ export function titanDecks(body:Character,bridge:TitanBridge|undefined,leave:()=
   return {
     upper:()=>current>0||travelling, busy:()=>travelling||!!modal?.open,
     title:()=>labels()[current],
+    /** Whether a step would walk into a crewmate. */
+    crowded:(x:number,z:number,nx:number,nz:number)=>current===4&&!!watch?.blocks(x,z,nx,nz),
     seated:()=>!!settled,standUp,view:()=>settled?.seat.view,
     station:()=>settled?(settled.seat.lid?(closed?t("Ouvrir la capsule","Open the pod"):
       t("Fermer la capsule · bougez pour vous relever","Close the pod · move to get up")):t("Se relever","Get up")):inside()?t("Choisir le pont","Choose a deck"):atDoor()&&!opened?t("Ouvrir l’ascenseur","Open the elevator"):
@@ -240,6 +248,7 @@ export function titanDecks(body:Character,bridge:TitanBridge|undefined,leave:()=
       if(atTable()){table();return true}return false;
     },
     update(dt:number){
+      if(current===4||destination===4)watch?.update(dt);
       const away=offset();
       if(Math.hypot(away.x,away.z)>3.4)opened=false;
       const wanted=opened&&!travelling?1:0;

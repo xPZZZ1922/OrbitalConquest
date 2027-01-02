@@ -453,7 +453,12 @@ export function interior(
   dress(body,SUITS.player,!wreck,()=>loadout.primary);
   const editSuit=flightSuit(p);
   let locker:HTMLDialogElement|undefined;
-  const decks=wreck?undefined:titanDecks(body,bridge,leave);
+  const decks=wreck?undefined:titanDecks(body,bridge,leave,(index)=>{
+    const mate=createCharacter(scene,"watch"+index,createLook(scene,"watch"+index,Color3.Gray(),Color3.Teal()),false);
+    dress(mate,{tint:[new Color3(.38,.7,.93),new Color3(.8,.55,.34),new Color3(.48,.8,.72),new Color3(.62,.6,.9)][index],ring:Color3.Teal()},false);
+    mate.typing=true;
+    return mate;
+  });
   if(mode==="armory"){
     p.position.set(-3,1,6);
     p.rotation.y=-Math.PI/2;
@@ -805,7 +810,7 @@ export function interior(
       move.normalize().scaleInPlace(5 * dt);
       const n = p.position.add(move);
       const walk=decks?.upper()?decks.canWalk:canWalk;
-      const clear=(x:number,z:number)=>walk(x,z)&&(decks?.passable(x,z)??true);
+      const clear=(x:number,z:number)=>walk(x,z)&&(decks?.passable(x,z)??true)&&!decks?.crowded(p.position.x,p.position.z,x,z);
       if(clear(n.x,p.position.z))p.position.x=n.x;
       if(clear(p.position.x,n.z))p.position.z=n.z;
       p.rotation.y = Math.atan2(move.x, move.z);

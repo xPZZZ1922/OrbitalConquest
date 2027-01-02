@@ -1,10 +1,8 @@
 import { Color3 } from "@babylonjs/core/Maths/math.color";
-import { MeshBuilder } from "@babylonjs/core/Meshes/meshBuilder";
-import { StandardMaterial } from "@babylonjs/core/Materials/standardMaterial";
 import { PBRMaterial } from "@babylonjs/core/Materials/PBR/pbrMaterial";
-import { TransformNode } from "@babylonjs/core/Meshes/transformNode";
 import type { Mesh } from "@babylonjs/core/Meshes/mesh";
 import { isEnglish } from "../core/language";
+import { suitGear } from "./suitGear";
 
 const t = (fr:string,en:string) => isEnglish()?en:fr;
 const key = "orbitalConquest.flightSuit";
@@ -25,47 +23,20 @@ function read(): Appearance {
 
 export const flightSuitTint = () => Color3.FromHexString(read().color);
 
-/** Equipment uses hitbox coordinates so both the lightweight and skinned figures can wear it. */
+/** Equipment is laid out in hitbox coordinates; suitGear hands it to the figure's bones. */
 export function flightSuit(body:Mesh) {
   const scene = body.getScene();
-  const shell = new StandardMaterial("flightSuitShell",scene);
-  const trim = new StandardMaterial("flightSuitTrim",scene);
-  const glass = new StandardMaterial("flightSuitGlass",scene);
-  glass.diffuseColor = Color3.FromHexString("#143547");
-  glass.specularColor = Color3.White();
-  let pieces:TransformNode;
+  let remove:(()=>void)|undefined;
   let appearance = read();
 
   function fit(){
-    pieces?.dispose();
-    pieces = new TransformNode("flightSuitEquipment",scene);
-    pieces.parent = body;
-    shell.diffuseColor = Color3.FromHexString(appearance.color);
-    trim.diffuseColor = Color3.FromHexString(appearance.trim);
-    trim.emissiveColor = trim.diffuseColor.scale(.7);
+    remove?.();
+    const color=Color3.FromHexString(appearance.color);
     for(const id of [body.name+"Armor","astronaut-"+body.name+"-suit"]){
       const material=scene.getMaterialByName(id);
-      if(material instanceof PBRMaterial) material.albedoColor = shell.diffuseColor;
+      if(material instanceof PBRMaterial) material.albedoColor = color;
     }
-    function box(name:string,x:number,y:number,z:number,w:number,h:number,d:number,mat=shell){
-      const mesh=MeshBuilder.CreateBox(name,{width:w,height:h,depth:d},scene);
-      mesh.position.set(x,y,z);mesh.parent=pieces;mesh.material=mat;mesh.isPickable=false;
-      return mesh;
-    }
-    // The figures wear their own helmet: only the accessories are added to it.
-    if(appearance.helmet===1)box("headlamp",0,.93,.15,.13,.07,.1,trim);
-    if(appearance.helmet===2)for(const x of [-.19,.19])box("comms",x,.79,0,.06,.13,.11);
-    if(appearance.suit===1)for(const x of [-.32,.32])box("pauldron",x,.44,0,.25,.18,.42);
-    if(appearance.suit===2)for(const x of [-.19,.19])box("harness",x,.22,.216,.08,.51,.04,trim);
-    for(let i=0;i<=appearance.badge;i++)box("rank",-.16,.32-i*.046,.25,.111,.025,.035,trim).rotation.z=.3;
-    if(appearance.gear===1)for(const x of [-.14,.14]){
-      const tank=MeshBuilder.CreateCapsule("oxygenTank",{height:.68,radius:.12,tessellation:10},scene);
-      tank.parent=pieces;tank.position.set(x,.15,-.34);tank.material=trim;tank.isPickable=false;
-    }
-    if(appearance.gear===2){
-      box("radio",0,.21,-.32,.4,.47,.23);
-      box("aerial",-.13,.63,-.34,.035,.43,.035,trim);
-    }
+    remove=suitGear(body,appearance);
   }
   fit();
   return function open(){

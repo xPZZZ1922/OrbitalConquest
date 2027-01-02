@@ -22,6 +22,8 @@ export interface Seat {
   /** Camera heading while settled, where the usual one would be hidden by a backrest. */
   view?: number;
   recline?: number;
+  /** Someone is there. */
+  taken?: boolean;
   /** Shuts or opens the cover of a pod. */
   lid?: (closed: boolean) => void;
 }
