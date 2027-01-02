@@ -1495,7 +1495,8 @@ export function createMissionScene(
   if(context.kind==="assault")invasion(scene,enemies,
     ()=>!paused&&!missionEnded&&graceMs<=0&&playerHealth>0,
     (x,z,r)=>pushOut(x,z,r,props),
-    (foe,amount)=>{if(foe.kind!=="boss"||foe.health>35)hurt(foe,amount)}
+    (foe,amount)=>{if(foe.kind!=="boss"||foe.health>35)hurt(foe,amount)},
+    dress
   );
   outposts(scene,{
     position:()=>player.position,

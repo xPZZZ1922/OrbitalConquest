@@ -10,6 +10,9 @@ The astronaut glove fingers are bent into a grip by `scripts/curl-fingers.mjs` (
 Ships: "Spaceship" and "Low Poly Spaceship" (touch screens) from Grab3D, CC0:
 https://grab3d.com/models/sci-fi/spaceship/ and https://grab3d.com/models/sci-fi/low-poly-spaceship/
 
+Mining ship: "Mining Ship" by vinish.dev (https://vinish.dev/free-3d-models/), licence CC BY 4.0
+(https://creativecommons.org/licenses/by/4.0/). Rescaled in game.
+
 Expedition equipment, also from Poly Haven (CC0): modular_industrial_pipes_01, portable_generator, old_military_crate,
 metal_tool_chest, propane_tank, utility_box_02.
 

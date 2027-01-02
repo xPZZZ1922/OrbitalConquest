@@ -43,6 +43,7 @@ export interface Suit {
 }
 
 export const SUITS = {
+  ally: { tint: new Color3(0.2, 0.75, 0.85), ring: new Color3(0.2, 1, 0.95) },
   player: { tint: new Color3(1, 1, 1), ring: new Color3(0.1, 0.85, 1) },
   melee: { tint: new Color3(0.62, 0.05, 0.04), ring: new Color3(1, 0.25, 0.1) },
   ranged: { tint: new Color3(0.26, 0.07, 0.55), ring: new Color3(0.8, 0.3, 1) },

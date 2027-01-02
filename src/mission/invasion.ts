@@ -5,6 +5,7 @@ import { Color3 } from "@babylonjs/core/Maths/math.color";
 import { Vector3 } from "@babylonjs/core/Maths/math.vector";
 import { StandardMaterial } from "@babylonjs/core/Materials/standardMaterial";
 import { createCharacter, createLook } from "./characters";
+import { SUITS, type createWardrobe } from "./astronaut";
 import { machine } from "./vehicles";
 
 type Target = { health: number; mesh: Mesh };
@@ -14,6 +15,7 @@ export function invasion<T extends Target>(
   active: () => boolean,
   move: (x: number, z: number, r: number) => { x: number; z: number },
   strike: (target: T, amount: number) => void,
+  dress: ReturnType<typeof createWardrobe> | null,
 ) {
   const armor = createLook(
     scene,
@@ -29,6 +31,7 @@ export function invasion<T extends Target>(
       tank = i >= 8 && !jet;
     const soldier =
       i < 8 ? createCharacter(scene, "marine" + i, armor, true) : undefined;
+    if (soldier) dress?.(soldier, SUITS.ally, true);
     const mesh =
       soldier?.hitbox ??
       MeshBuilder.CreateBox("alliedHull", { size: 0.06 }, scene);

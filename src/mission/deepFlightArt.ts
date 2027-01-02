@@ -12,6 +12,13 @@ import { createCharacter, createLook } from "./characters";
 import { flightSuit, flightSuitTint } from "./flightSuit";
 import { orbitalView } from "./shipExterior";
 import { buildHull } from "./shipHulls";
+import { createShipyard } from "./spaceEffects";
+import { loadModel } from "./loading";
+import { readLivery } from "./livery";
+import { HDRCubeTexture } from "@babylonjs/core/Materials/Textures/hdrCubeTexture";
+import "@babylonjs/core/Engines/Extensions/engine.rawTexture";
+import "@babylonjs/core/Engines/Extensions/engine.dynamicTexture";
+import "@babylonjs/loaders/glTF/2.0";
 import { titanHull } from "./titanHull";
 import { PAD_RADIUS, type Site } from "./deepFlightRules";
 
@@ -40,17 +47,72 @@ export function flightArt(scene: Scene, light: boolean) {
       ? createCharacter(scene, "EVA", createLook(scene, "EVA", flightSuitTint(), aqua.emissiveColor), true).hitbox
       : new TransformNode("shuttle", scene);
     if (body instanceof Mesh) flightSuit(body);
-    if (!eva) buildHull(body, landing ? "corvette" : "cargo", Color3.FromHexString("#ed9e41"), light);
-    for (const side of [-1, 1]) {
-      if (eva) block(body, side*.22,.2,-.26,.12,.5,.19);
-      else if (!landing) {
-        block(body, side*1.33,0,.85,.18,.26,1.45);
-        block(body, side*1.33,0,1.6,.14,.16,.1,amber);
+    if (eva) {
+      for (const side of [-1, 1]) {
+        block(body, side*.22,.2,-.26,.12,.5,.19);
+        block(body, side*.22,.05,-.36,.1,.1,.08,aqua);
       }
-      block(body, side*(eva ? .22 : .66), eva ? .05 : -.15, eva ? -.36 : -1.61,
-        eva ? .1 : .29, eva ? .1 : .29, .08, aqua);
+    } else {
+      // Landing flies the player's own fighter, mining a harvester. The lofted hull stands in until the model loads.
+      const livery = readLivery();
+      const tint = Color3.FromHexString(livery.color);
+      buildHull(body, landing ? "corvette" : "cargo", tint, light);
+      scene.environmentTexture ??= new HDRCubeTexture("assets/realistic/sky_night_2k.hdr", scene, light ? 128 : 256, false, true, false, true);
+      scene.environmentIntensity = .5;
+      if (landing) createShipyard(scene, light)(body, finish(livery.jet, true), tint, "player");
+      else harvester(body);
     }
     return body;
+  }
+
+  /** From nose to tail, once in the game. */
+  const MINER_LENGTH = 4.8;
+  const drills: TransformNode[] = [];
+  let work: ((drilling: boolean) => void) | undefined;
+
+  /** "Mining Ship" by vinish.dev, CC BY 4.0 (see public/assets/realistic/CREDITS.md). Built nose along +z. */
+  function harvester(body: TransformNode) {
+    const placeholder = body.getChildMeshes(true);
+    loadModel("assets/realistic/ships/mining-ship.glb", scene).then((asset) => {
+      if (scene.isDisposed) return;
+      asset.addAllToScene();
+      const holder = new TransformNode("harvester", scene);
+      for (const node of asset.rootNodes) node.parent = holder;
+      for (const group of asset.animationGroups) group.stop();
+      const clip = (name: string) => asset.animationGroups.find((g) => g.name === name)!;
+      const flight = clip("Fly Forward"), drilling = clip("Drill Rock");
+      // Settle in the flight pose (legs up) before measuring.
+      flight.start(true);
+      flight.goToFrame(flight.from);
+      clip("Beacon Turns").start(true);
+      holder.computeWorldMatrix(true);
+      const { min, max } = holder.getHierarchyBoundingVectors(true);
+      const scale = MINER_LENGTH / Math.max(.001, max.z - min.z);
+      holder.scaling.setAll(scale);
+      holder.position = min.add(max).scale(-.5 * scale);
+      holder.parent = body;
+      for (const name of ["Drill_L", "Drill_R"]) {
+        const drill = holder.getDescendants(false).find((n) => n.name === name) as TransformNode | undefined;
+        if (!drill) continue;
+        const tip = new TransformNode(name + "-tip", scene);
+        tip.parent = drill;
+        tip.position.z = 1.1;
+        drills.push(tip);
+      }
+      let active = false;
+      work = (on) => {
+        if (on === active) return;
+        active = on;
+        if (on) {
+          flight.pause();
+          drilling.start(true);
+        } else {
+          drilling.stop();
+          flight.play(true);
+        }
+      };
+      for (const mesh of placeholder) mesh.dispose();
+    }).catch((error: unknown) => console.warn("[mining] ship model failed to load", error));
   }
 
   function surface(biome: BiomeId) {
@@ -161,15 +223,23 @@ export function flightArt(scene: Scene, light: boolean) {
     return sites;
   }
 
-  const beam = MeshBuilder.CreateBox("laser",{width:.066,height:.066,depth:1},scene);
-  beam.material = amber;
-  beam.setEnabled(false);
+  const beams = [0, 1].map(() => {
+    const beam = MeshBuilder.CreateBox("laser",{width:.066,height:.066,depth:1},scene);
+    beam.material = amber;
+    beam.setEnabled(false);
+    return beam;
+  });
+  /** One beam from `start`, or one from each drill of the harvester. */
   function laser(start: Vector3, end?: Vector3) {
-    beam.setEnabled(!!end);
-    if (!end) return;
-    beam.position.copyFrom(Vector3.Center(start,end));
-    beam.scaling.z = Vector3.Distance(start,end);
-    beam.lookAt(end);
+    work?.(!!end);
+    const from = drills.length ? drills.map((tip) => { tip.computeWorldMatrix(true); return tip.getAbsolutePosition(); }) : [start];
+    beams.forEach((beam, i) => {
+      beam.setEnabled(!!end && i < from.length);
+      if (!end || i >= from.length) return;
+      beam.position.copyFrom(Vector3.Center(from[i],end));
+      beam.scaling.z = Vector3.Distance(from[i],end);
+      beam.lookAt(end);
+    });
   }
   return {pilot,surface,orbit,laser};
 }
