@@ -151,8 +151,8 @@ export function createMinimap(ui: AdvancedDynamicTexture, scene: Scene, context:
   panel.isPointerBlocker = true;
   let dragging = false;
   function point(evt: {x: number; y: number}, order: boolean) {
-    const x = evt.x - panel.centerX;
-    const y = evt.y - panel.centerY;
+    const x = (evt.x - panel.centerX)/panel.scaleX;
+    const y = (evt.y - panel.centerY)/panel.scaleY;
     if (Math.hypot(x, y) > SIZE / 2 - MARGIN) return;
     if (order) context.order(x / scale, y / scale);
     else context.jumpTo(x / scale, y / scale);

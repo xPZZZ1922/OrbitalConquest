@@ -1,3 +1,5 @@
+import { freshIntrigue, readIntrigue } from "./intrigue.ts";
+import {readPower} from "./surveyRules.ts";
 import { assembly, restoreAssembly } from "./assembly.ts";
 import { emptyRegions, readRegions } from "./districts.ts";
 import { cosmos as readCosmos } from "./cosmos.ts";
@@ -25,6 +27,7 @@ export interface Squad {
   name: string;
   emblem: string;
   leader: number;
+  commander?: string;
   formation: string;
 }
 export interface Sector {
@@ -37,6 +40,8 @@ export interface Sector {
 }
 export function expansion() {
   return {
+    intrigue: freshIntrigue(),
+    power: readPower(null),
     cosmos: readCosmos(),
     routes: [] as Merchant[],
     sectors: {} as Record<string, Sector>,
@@ -66,7 +71,9 @@ const validKey = (k: unknown) =>
   typeof k === "string" && /^(home|planet-\d+)$/.test(k);
 export function loadExpansion(raw?: Expansion) {
   const s = expansion();
+  s.power = readPower(raw?.power);
   s.cosmos = readCosmos(raw?.cosmos);
+  s.intrigue = readIntrigue(raw?.intrigue);
   if (!raw || typeof raw !== "object") return s;
   const nat = (n: number, max = 1e9) =>
     Number.isFinite(n) ? Math.min(max, Math.max(0, Math.floor(n))) : 0;
@@ -94,6 +101,7 @@ export function loadExpansion(raw?: Expansion) {
       name: String(g?.name ?? "").slice(0, 22),
       emblem: String(g?.emblem ?? "").slice(0, 2),
       leader: nat(g?.leader, 2),
+      ...(g?.commander ? {commander:String(g.commander).slice(0,22)} : {}),
       formation: String(g?.formation ?? "loose"),
     }));
   for (const [key, v] of Object.entries(raw.sectors ?? {})) {

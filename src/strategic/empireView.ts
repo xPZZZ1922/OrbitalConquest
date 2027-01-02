@@ -7,7 +7,7 @@ import { Control } from "@babylonjs/gui/2D/controls/control";
 import { Ellipse } from "@babylonjs/gui/2D/controls/ellipse";
 import { Rectangle } from "@babylonjs/gui/2D/controls/rectangle";
 import { createIcon, THEME, type IconName } from "../core/hudTheme";
-import { tr } from "../core/language";
+import { isEnglish, tr } from "../core/language";
 import { BASE_SCALE, formatCost } from "./config";
 import { canAffordFrom, formatMs } from "./rules";
 import { CIVILIZATIONS, MEGASTRUCTURE_KINDS, PROJECTS, STATION_KINDS, convoyPosition, createEmpire } from "./empire";
@@ -53,12 +53,26 @@ const position = (control: Control, pos: MapPoint) => {
   control.topInPixels = pos.z * BASE_SCALE;
 };
 
+type StationKind = typeof STATION_KINDS[number];
+
+/** Isometric hulls are drawn at the same scale as the map's ship sprites. */
+function stationSprite(kind:StationKind){
+  const hull={
+    station:'<ellipse cx="32" cy="37" rx="24" ry="12" fill="#293847" stroke="#b48354" stroke-width="5"/><ellipse cx="32" cy="33" rx="24" ry="12" fill="none" stroke="#ffd090" stroke-width="4"/><path d="M8 26l24 9 23-12M32 32v16" fill="none" stroke="#c4cccf" stroke-width="4"/><path d="M24 32V21l9-5 8 5v11l-8 5z" fill="#94a5aa"/><path d="M25 21l8-5 8 5-8 5z" fill="#fff0c5"/><path d="M5 32v-8m52 4v-8M31 15V7" stroke="#f9cc72" stroke-width="2"/>',
+    defense:'<path d="M7 40l10-20 13 2 17-11 1 17 11 8-19 7-12 12-6-15z" fill="#8298a4" stroke="#253346" stroke-width="2"/><path d="M7 40l20-8 3-10 8 13 21 1-19 7-12 12-1-18z" fill="#435767"/><g fill="#b8c8cb" stroke="#303b4b" stroke-width="2"><circle cx="19" cy="31" r="5"/><circle cx="44" cy="28" r="5"/><circle cx="31" cy="43" r="5"/></g><path d="M17 30l-7-9m32 5 5-12M29 42l-6-9" stroke="#ffa387" stroke-width="3"/><circle cx="32" cy="30" r="4" fill="#ff8968"/>',
+    observatory:'<path d="M5 39l19-8 7 5L9 47zm34-14 17-8 6 6-18 8z" fill="#547ec6" stroke="#b7d7ff" stroke-width="1.6"/><path d="M12 37l4 6m1-9 4 7m26-18 5 5m0-8 5 6" stroke="#bdc6ff"/><path d="M24 33l12-6 8 7-11 9-9-4z" fill="#adc1cf"/><path d="M31 34L25 19m-9-3 23-5c1 10-12 19-23 5z" fill="#d2e9e9" stroke="#5c8193" stroke-width="2"/><path d="M18 15l10-9 8 6m-8-6 1 11" fill="none" stroke="#9df5f0" stroke-width="2"/><circle cx="28" cy="6" r="2" fill="#e8ffff"/>',
+    mining:'<path d="M9 26l15-8 19 6 10 10-21 12-18-7z" fill="#879198" stroke="#293444" stroke-width="2"/><path d="M9 26l22 8 22-9v9L32 46l-18-7z" fill="#536270"/><path d="M19 18v-6l17-5 3 28m-4-24-15 9m2-4 10 9" fill="none" stroke="#ffc476" stroke-width="3"/><path d="M16 36v12m9-9v13m17-13v9" stroke="#eac28c" stroke-width="3"/>',
+  }[kind];
+  return "data:image/svg+xml;charset=utf-8,"+encodeURIComponent('<svg xmlns="http://www.w3.org/2000/svg" width="64" height="64" viewBox="0 0 64 64">'+hull+'</svg>');
+}
+
 export function createEmpireView(options: EmpireViewOptions) {
   const empire = createEmpire(options.saved);
   const { mapRoot, home } = options;
   const { panel, body } = createSidePanel(options.interfaceRoot, "empirePanel", "Empire galactique", 554);
   const borders = new Map<string, Ellipse>();
   const stations = new Map<string, Rectangle>();
+  const orbiters = new Map<string, Image>();
   const convoys = new Map<string, Image>();
   const routes = new Map<string, Rectangle>();
   const hideRemoved = <T extends Control>(controls: Map<string, T>, active: ReadonlySet<string>) => {
@@ -80,7 +94,7 @@ export function createEmpireView(options: EmpireViewOptions) {
     station: "Station commerciale",
     mining: "Station minière",
     defense: "Station militaire",
-    observatory: "Station de surveillance",
+    observatory: isEnglish() ? "Science station" : "Station scientifique",
     swarm: "Sphère de Dyson",
     foundry: "Chantier orbital",
     gate: "Portail de saut",
@@ -89,7 +103,7 @@ export function createEmpireView(options: EmpireViewOptions) {
     station: "Fret automatique",
     mining: "Extrait des minéraux",
     defense: "+16 de défense",
-    observatory: "+10 de portée radar",
+    observatory: isEnglish() ? "Radar +10 · research time −5% (max. −20%)" : "Radar +10 · temps de recherche −5 % (max. −20 %)",
     swarm: "Produit de l’énergie",
     foundry: "Alliages · construction de vaisseaux accélérée",
     gate: "Relie les colonies équipées",
@@ -196,6 +210,15 @@ export function createEmpireView(options: EmpireViewOptions) {
     return control;
   }
 
+  function open(key?:string){
+    if(key){
+      const index=options.colonies().findIndex(colony=>colony.key===key);
+      if(index>=0)colonyIndex=index;
+      showStations=true;
+    }
+    panel.isVisible=true;refreshPanel();
+  }
+
   function draw(colonies: readonly EmpireColony[], worlds: readonly EmpireWorld[]) {
     const scale = Math.max(0.02, options.scale());
     const seenBorders = new Set<string>();
@@ -218,11 +241,32 @@ export function createEmpireView(options: EmpireViewOptions) {
     }
     hideRemoved(borders, seenBorders);
     const seenStations = new Set<string>();
+    const seenOrbiters = new Set<string>();
     for (const project of empire.state.projects) {
       const colony = colonies.find((candidate) => candidate.key === project.colony);
       if (!colony) continue;
       const key = `${project.colony}-${project.kind}`;
       const angle = (kinds.indexOf(project.kind) / kinds.length) * Math.PI * 2 - Math.PI / 4;
+      if((STATION_KINDS as readonly ProjectKind[]).includes(project.kind)){
+        const kind=project.kind as StationKind;
+        seenOrbiters.add(key);
+        let hull=orbiters.get(key);
+        if(!hull){
+          hull=new Image("orbital-"+key,stationSprite(kind));
+          hull.widthInPixels=hull.heightInPixels=34;
+          hull.isPointerBlocker=true;
+          hull.onPointerClickObservable.add(()=>open(colony.key));
+          mapRoot.addControl(hull);orbiters.set(key,hull);
+        }
+        const phase=orbitalSeconds*.12+STATION_KINDS.indexOf(kind)*Math.PI/2+colony.mapPosition.x*.13;
+        const radius=Math.max(36/scale,48);
+        hull.alpha=project.remaining?.valueOf()? .38+.14*Math.sin(orbitalSeconds*3):1;
+        hull.scaleX=hull.scaleY=1/scale;
+        hull.zIndex=Math.sin(phase)>0?5:3;
+        position(hull,{x:colony.mapPosition.x+radius*Math.cos(phase)/BASE_SCALE,
+          z:colony.mapPosition.z+radius*.73*Math.sin(phase)/BASE_SCALE});
+        continue;
+      }
       seenStations.add(key);
       const icon = marker(stations, key, symbols[project.kind], PROJECTS[project.kind].stages === 1 ? "#80ead8" : "#ffe097", 23);
       icon.alpha = project.remaining ? 0.55 : 1;
@@ -246,6 +290,7 @@ export function createEmpireView(options: EmpireViewOptions) {
       position(icon,den);
     });
     hideRemoved(stations, seenStations);
+    hideRemoved(orbiters,seenOrbiters);
     const seenConvoys = new Set<string>();
     const merchants=options.expansion.routes.flatMap((route,i)=>{
       const {start,end}=routeEnds(route,colonies);
@@ -290,10 +335,10 @@ export function createEmpireView(options: EmpireViewOptions) {
     hideRemoved(routes, seenConvoys);
   }
 
-  let redraw = 0;
+  let redraw = 0, orbitalSeconds=0;
   return {
     panel,
-    open: () => { panel.isVisible = true; refreshPanel(); },
+    open,
     pact:(i:number)=>options.canTrade(i)&&empire.signPact(empire.state.aliens[i].id,options.worlds(),home),
     save: empire.save,
     state: empire.state,
@@ -301,8 +346,10 @@ export function createEmpireView(options: EmpireViewOptions) {
     surveillanceRange: empire.surveillanceRange,
     defensePower: empire.defensePower,
     shipTimeFactor: empire.shipTimeFactor,
+    researchTimeFactor: ()=>empire.researchTimeFactor(options.colonies()),
     portalArrival: (from: MapPoint, to: MapPoint) => empire.portalArrival(from, to, options.colonies()),
     update(dt: number) {
+      orbitalSeconds=(orbitalSeconds+dt)%(Math.PI*2/.12);
       const colonies = options.colonies();
       const worlds = options.worlds();
       const completing = empire.state.projects.filter(item => item.remaining > 0 && item.remaining <= dt);

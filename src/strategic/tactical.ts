@@ -121,7 +121,8 @@ export function tacticalBattle(
   const allies = fleet.map((s, i) => vessel(i, fleet.length, false, s));
   const foes = Array.from({ length: count }, (_, i) => vessel(i, count, true));
   const panel = document.createElement("section");
-  panel.className = "oc-battle";
+  panel.className = "oc-battle oc-tactics";
+  let confirmUntil=0;
   document.body.append(panel);
   const status = document.createElement("strong");
   panel.append(status);
@@ -153,6 +154,12 @@ export function tacticalBattle(
     const b = document.createElement("button");
     b.textContent = tr(text);
     b.onclick = () => {
+      if(i===5&&matchMedia("(pointer: coarse)").matches&&performance.now()>confirmUntil){
+        confirmUntil=performance.now()+3000;
+        b.textContent=tr("Confirmer");
+        window.setTimeout(()=>{if(performance.now()>=confirmUntil)b.textContent=tr(text)},3050);
+        return;
+      }
       if (i === 5) finish(false);
       else if (i === 4) focus++;
       else order = i;

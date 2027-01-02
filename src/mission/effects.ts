@@ -94,6 +94,38 @@ export function createExplosions(scene: Scene) {
       };
     },
 
+    fire(at: Vector3) {
+      const system = new ParticleSystem("hullFire",36,scene);
+      system.particleTexture = spark;
+      system.emitter = at;
+      system.createSphereEmitter(.33);
+      system.color1 = new Color4(1,.54,.05,1);
+      system.color2 = new Color4(1,.17,.02,.94);
+      system.colorDead = new Color4(.28,.025,.01,0);
+      system.minSize = .33;
+      system.maxSize = .9;
+      system.minLifeTime = .08;
+      system.maxLifeTime = .22;
+      system.emitRate = 88;
+      system.blendMode = ParticleSystem.BLENDMODE_ONEONE;
+      system.start();
+      return {stop:()=>system.dispose(false)};
+    },
+
+    shedPlate(at: Vector3, hull: PBRMaterial) {
+      const piece = MeshBuilder.CreateBox("plate",{width:.58,height:.06,depth:.47},scene);
+      piece.material = hull;
+      piece.position.copyFrom(at);
+      piece.isPickable = false;
+      const velocity = new Vector3(Math.random()<.5?-6:6,2,-4);
+      during(1.2,(age,dt)=>{
+        piece.position.addInPlace(velocity.scale(dt));
+        piece.rotation.z += 5*dt;
+        piece.rotation.y += 3*dt;
+        piece.visibility = Math.min(1,(1.2-age)*3);
+      },()=>piece.dispose());
+    },
+
     destroy(at: Vector3, hull: PBRMaterial) {
       burst(at, 260, 1.8, 16, 1.1);
       const flash = MeshBuilder.CreateSphere("flash", { diameter: 2.5, segments: 12 }, scene);

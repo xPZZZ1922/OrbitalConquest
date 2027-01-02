@@ -4,6 +4,8 @@ import { PBRMaterial } from "@babylonjs/core/Materials/PBR/pbrMaterial";
 import { StandardMaterial } from "@babylonjs/core/Materials/standardMaterial";
 import { Color3 } from "@babylonjs/core/Maths/math.color";
 import { MeshBuilder } from "@babylonjs/core/Meshes/meshBuilder";
+import { DynamicTexture } from "@babylonjs/core/Materials/Textures/dynamicTexture";
+import { paintPanel, readLivery } from "./livery";
 import { buildHull } from "./shipHulls";
 import type { SpaceFoe } from "./missions";
 import { Vector3 } from "@babylonjs/core/Maths/math.vector";
@@ -37,7 +39,26 @@ export function createShipyard(scene: Scene, light: boolean) {
     }
     // Matched wing cannons and illuminated exhaust collars on the command fighter.
     if (role === "player") {
+      const paint = new DynamicTexture("wingPanels",128,scene,true);
+      paintPanel(paint.getContext() as CanvasRenderingContext2D,readLivery());
+      paint.update();
+      const decal = new StandardMaterial("wingLivery",scene);
+      decal.diffuseTexture = paint;
+      decal.emissiveTexture = paint;
+      decal.emissiveColor.set(.34,.34,.34);
       for (const side of [-1, 1]) {
+        // The rail supports the panel on both the low-poly and detailed hulls.
+        const brace = MeshBuilder.CreateBox("railBrace",{width:.94,height:.12,depth:.39},scene);
+        brace.parent = ship;
+        brace.position.set(side*1.03,-.065,-.82);
+        brace.material = titanium;
+        brace.isPickable = false;
+        const panel = MeshBuilder.CreateBox("wingPanel",{width:.49,height:.075,depth:.53},scene);
+        panel.material = decal;
+        panel.parent = ship;
+        panel.position.set(side*1.25,.025,-.84);
+        panel.rotation.x = -.2;
+        panel.isPickable = false;
         const tube = (id: string, x: number, y: number, z: number, length: number, diameter: number, glow = false) => {
           const mesh = MeshBuilder.CreateCylinder(id, { height: length, diameter, tessellation: 12 }, scene);
           mesh.parent = ship;
@@ -101,7 +122,20 @@ export function createShipyard(scene: Scene, light: boolean) {
         turned.parent = ship;
 
         const original = meshes.find((m) => m.material)?.material;
-        if (tint && original instanceof PBRMaterial) {
+        if (role==="player" && tint) {
+          // Keep the individual model textures, particularly the cockpit glass.
+          const clones = new Map<PBRMaterial,PBRMaterial>();
+          for (const mesh of meshes) {
+            const mat = mesh.material;
+            if (!(mat instanceof PBRMaterial) || mat.alpha < 1) continue;
+            if (!clones.has(mat)) {
+              const colored = mat.clone(mat.name+"-livery");
+              colored.albedoColor = mat.albedoColor.multiply(tint);
+              clones.set(mat,colored);
+            }
+            mesh.material = clones.get(mat)!;
+          }
+        } else if (tint && original instanceof PBRMaterial) {
           const painted = original.clone(`${ship.name}-paint`);
           ship.onDisposeObservable.addOnce(() => painted.dispose());
           painted.albedoColor = tint;

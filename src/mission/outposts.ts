@@ -15,6 +15,7 @@ interface Options {
 /** A sortie carries 120 construction units. A generator powers nearby equipment. */
 export function outposts(scene: Scene, o: Options) {
   const label = (fr: string, en: string) => (isEnglish() ? en : fr);
+  const touch=matchMedia("(pointer: coarse)").matches;
   const panel = document.createElement("section");
   panel.className = "oc-battle oc-outposts";
   panel.style.top = "80px";
@@ -91,16 +92,17 @@ export function outposts(scene: Scene, o: Options) {
   const shortcuts = ["7", "8", "9", "0"];
   names.forEach((n, i) => {
     const b = document.createElement("button");
-    b.textContent = n + " [" + shortcuts[i] + "] · " + costs[i];
+    b.textContent = n + (touch?" · ":" [" + shortcuts[i] + "] · ") + costs[i];
     b.onclick = () => place(i);
     panel.append(b);
     buttons.push(b);
   });
   const toggle = document.createElement("button");
-  toggle.textContent = label("Construction [B]", "Build [B]");
+  toggle.textContent = touch?label("Construire","Build"):label("Construction [B]", "Build [B]");
   panel.prepend(toggle);
   let expanded = false;
   const visibility = () => {
+    panel.classList.toggle("expanded",expanded);
     buttons.forEach((b) => (b.hidden = !expanded));
     title.hidden = !expanded;
   };

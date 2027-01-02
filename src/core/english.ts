@@ -1,6 +1,22 @@
 import type { Table } from "./translate";
 
+import { DEEP_FLIGHT_ENGLISH } from "../mission/deepFlightText.ts";
+import { INTRIGUE_ENGLISH } from "../strategic/intrigueText.ts";
 export const ENGLISH: Table = {
+  ...INTRIGUE_ENGLISH,
+  ...DEEP_FLIGHT_ENGLISH,
+  "Explorer l’épave antique":"Explore ancient wreck",
+  "Épave antique · approchez un vaisseau à moins de 4 unités":"Ancient wreck · bring a ship within 4 units",
+  "Archives récupérées · durée des recherches réduite de 5 %":"Archives recovered · research time reduced by 5%",
+  "Archives antiques":"Ancient archives",
+  "Durée des recherches":"Research time",
+  "Tempête solaire · liaison des sondes suspendue":"Solar storm · probe link suspended",
+  "Tempête solaire · 24 s · énergie −75 %, radar −35 %, sondes suspendues":"Solar storm · 24 s · power −75%, radar −35%, probes suspended",
+  "Abordage réussi · chasseur capturé":"Boarding complete · fighter captured",
+  "Aborder en 3D":"Board in 3D",
+  "Nom du commandant":"Commander name",
+  "Prospection locale · 24 u":"Area survey · 24 u",
+  "Zone · 24 u":"Area · 24 u",
   "Nébuleuse détectée · embuscade possible":"Nebula detected · ambush available",
   "Civilisation primitive · Conseil → Galaxie":"Primitive civilization · Council → Galaxy",
   "Réputation": "Reputation",

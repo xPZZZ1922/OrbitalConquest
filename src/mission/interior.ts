@@ -1,3 +1,8 @@
+import {walkingPad} from "./touchControls";
+import { titanDecks } from "./titanDecks";
+import { flightSuit } from "./flightSuit";
+import type { TitanBridge } from "./titanBridge";
+import { furnish, titanLife, crewRoutine } from "./titanLife";
 import { HULL_LAYER, titanHull } from "./titanHull";
 import { FreeCamera } from "@babylonjs/core/Cameras/freeCamera";
 import { AdvancedDynamicTexture } from "@babylonjs/gui/2D/advancedDynamicTexture";
@@ -35,6 +40,10 @@ export function interior(
   exit: (completed: boolean) => void,
   level: number,
   pilot?: {
+    bridge?: TitanBridge;
+    excursion?: (kind:"landing"|"eva"|"mining")=>void;
+    expedition?: "ancient" | "boarding";
+    liveMap?: (enabled:boolean)=>boolean;
     available(): boolean;
     remaining(): number;
     choose(display: AdvancedDynamicTexture, depart: () => void, cancel: () => void): void;
@@ -42,10 +51,16 @@ export function interior(
 ) {
   const scene = new Scene(engine),
     wreck = mode === "wreck";
-  const text = (fr: string, en: string) => (isEnglish() ? en : fr);
+  const bridge = wreck ? undefined : pilot?.bridge;
+  const expedition = wreck ? pilot?.expedition : undefined;
+  const tactile=matchMedia("(pointer: coarse)").matches;
+  const text = (fr: string, en: string) => {
+    const value=isEnglish()?en:fr;
+    return tactile?value.replace(/ \[(V|Esc|Échap)\]/g,""):value;
+  };
   scene.clearColor = new Color4(0.015, 0.025, 0.045, 1);
-  new HemisphericLight("interiorLight", new Vector3(0, 1, 0), scene).intensity =
-    wreck ? 0.45 : 0.85;
+  const ambient=new HemisphericLight("interiorLight", new Vector3(0, 1, 0), scene);
+  ambient.intensity=wreck ? .45 : .85;
   const cam = new ArcRotateCamera(
     "deckCamera",
     -Math.PI / 2,
@@ -71,7 +86,7 @@ export function interior(
   };
   const steel = material("#26394b"),
     wall = material("#43596b"),
-    light = material(wreck ? "#ff8855" : "#62e6ff", true);
+    light = material(expedition==="boarding"?"#ff2924":expedition==="ancient"?"#49ffe0":wreck?"#ff8855":"#62e6ff",true);
   const box = (
     x: number,
     y: number,
@@ -95,8 +110,38 @@ export function interior(
   key.intensity=1.1;
   const shadows=new ShadowGenerator(1024,key);
   shadows.usePercentageCloserFiltering=true;
-  const dress=createWardrobe(scene,shadows);
-  const graphite=material("#101d2b"), ivory=material("#a6b7be"), gold=material("#f39835"), white=material("#e5ffff",true);
+  // Quick exits can dispose the texture before Babylon's async HDR filter finishes.
+  const dress=createWardrobe(scene,shadows,false);
+  const graphite=material("#101d2b"), ivory=material("#a6b7be"), gold=material("#f39835"),
+    white=material(expedition==="boarding"?"#ff4d32":expedition==="ancient"?"#9d61ff":"#e5ffff",true);
+  if(expedition==="boarding"){
+    ambient.diffuse=Color3.FromHexString("#ff5747");
+    key.diffuse=Color3.FromHexString("#ff9580");
+    scene.onBeforeRenderObservable.add(()=>{
+      ambient.intensity=.74+.29*Math.sin(performance.now()*.004);
+    });
+  }else if(expedition==="ancient"){
+    ambient.diffuse=Color3.FromHexString("#ae7dff");
+    key.diffuse=Color3.FromHexString("#89edff");
+    // Suspended archive cores with counter-rotating armillary rings.
+    for(const z of [-6,18]){
+      const core=MeshBuilder.CreatePolyhedron("archive",{type:1,size:.48},scene);
+      core.material=light;
+      const rings=[1.36,1.79].map((diameter,index)=>{
+        const ring=MeshBuilder.CreateTorus("archiveRing",{diameter,thickness:.04,tessellation:40},scene);
+        ring.material=index?white:light;
+        ring.parent=core;
+        return ring;
+      });
+      scene.onBeforeRenderObservable.add(()=>{
+        const time=performance.now()*.001;
+        core.position.set(5,3.08+Math.sin(time*1.5)*.14,z);
+        core.rotation.y=time*.46;
+        rings[0].rotation.x=time;
+        rings[1].rotation.z=-time*.8;
+      });
+    }
+  }
   const deck=box(0,-.2,0,18,.4,46,steel);
   deck.receiveShadows=true;
   const tiles=new DynamicTexture("titanium",512,scene,true);
@@ -129,7 +174,13 @@ export function interior(
     if(wreck)plate(side*9,3,0,.28,6,46,graphite);
     else {
       if(side===1){
-        plate(9,3,-6,.28,6,15,graphite);
+        if (bridge) {
+          plate(9,3,-12,.28,6,3,graphite);
+          plate(9,3,-1.5,.28,6,6,graphite);
+          for(const y of [.47,5.5])plate(9,y,-7.5,.28,1,6,steel);
+          for(const z of [-10.5,-7.5,-4.5])plate(9,3,z,.23,4,.12,steel);
+          for(const y of [1,5])plate(8.82,y,-7.5,.09,.06,6,light);
+        } else plate(9,3,-6,.28,6,15,graphite);
         plate(9,3,12,.28,6,3,graphite);
       }else plate(-9,3,0,.28,6,27,graphite);
       const windowGlass=material("#416e87");windowGlass.alpha=.09;
@@ -147,7 +198,8 @@ export function interior(
       }
     }
     for(let z=-21;z<=21;z+=3){
-      if(!wreck && (Math.abs(z)>=15 || (side===1 && z>=3 && z<=9)))continue;
+      if(!wreck && (Math.abs(z)>=15 || (side===1 && z>=3 && z<=9) ||
+         (bridge && side===1 && (z===-9 || z===-6))))continue;
       plate(side*8.8,2.7,z,.22,5.2,2.86,wall);
       plate(side*8.58,2.6,z,.25,5.2,.18,steel);
       plate(side*8.55,1,z+.8,.18,.1,1.2,light);
@@ -221,8 +273,15 @@ export function interior(
     const label=MeshBuilder.CreatePlane("sign",{width:3.8,height:.71},scene);
     label.position.set(0,4.18,z-.39);label.material=face;solids.push(label);
   }
-  const ceiling=plate(0,6,0,18,.2,46,graphite);
+  // Cut a shaft directly above the hangar lift.
+  const ceilings=wreck?[plate(0,6,0,18,.2,46,graphite)]:[
+    plate(0,6,2.25,18,.2,41.5,graphite),
+    plate(0,6,-22.25,18,.2,1.5,graphite),
+    plate(-4.25,6,-20,9.5,.2,3,graphite),
+    plate(6.25,6,-20,5.5,.2,3,graphite),
+  ];
   for(let z=-21;z<23;z+=3){
+    if(!wreck&&Math.abs(z+20)<1.5)continue;
     plate(0,5.86,z,18,.2,.24,steel);
     for(const x of [-3,3])plate(x,5.72,z,3.8,.06,.21,white);
   }
@@ -230,7 +289,7 @@ export function interior(
     for(const b of solids){
       if(scene.activeCamera!==cam){b.isVisible=true;continue;}
       const v=b.position.subtract(cam.target), eye=cam.position.subtract(cam.target);
-      b.isVisible=b===ceiling?cam.position.y<5.9:
+      b.isVisible=ceilings.includes(b)?cam.position.y<5.9:
         !(Math.abs(b.position.x)>8.4?cam.position.x*b.position.x>72:
           b.position.y<5.8 && v.z*eye.z>0 && Math.abs(v.z)<Math.abs(eye.z)+.32);
     }
@@ -270,12 +329,12 @@ export function interior(
     cushion(-7.04,.92,z,.8,.29,1.23,ivory);
     box(-7.51,1.29,z,.09,.055,1.08,light);
   }
-  const positions=[[-2.86,-9.45,.52],[-2.5,-5.1,-2.5],[2.55,-4.65,1.94]];
-  positions.forEach(([x,z,yaw],j)=>{
+  const positions=wreck?[]:[[-2.86,-9.45,.52],[-2.5,-5.1,-2.5],[1.29,-4.65,1.94]];
+  const team=positions.map(([x,z,yaw],j)=>{
     const crew=createCharacter(scene,"crew"+j,createLook(scene,"crew"+j,Color3.Gray(),Color3.Teal()),false);
     crew.hitbox.position.set(x,1,z);crew.hitbox.rotation.y=yaw;
     dress(crew,{tint:[new Color3(.38,.7,.93),new Color3(.8,.55,.34),new Color3(.48,.8,.72)][j],ring:Color3.Teal()},false);
-    block(x,z,1,1);
+    return crew;
   });
   const racks = [[3.2, "rifle", "plasma"], [6, "shotgun", "grenade"], [8.8, "marksman"]] as const;
   for(const [z,...weapons] of racks){
@@ -290,7 +349,7 @@ export function interior(
     });
   }
   // Flight deck with panoramic orbital view.
-  orbitalView(scene);
+  orbitalView(scene,world?.biome?.id,world?.key);
   // Raked laminated windshield with dark seals and reflected instrument lighting.
   const glass=material("#467996");glass.alpha=.09;
   glass.specularColor=new Color3(.72,.9,1);
@@ -344,6 +403,7 @@ export function interior(
     }
   }
   const canWalk=(x:number,z:number)=>Math.abs(x)<8 && Math.abs(z)<22 &&
+    !team.some(({hitbox})=>Math.hypot(x-hitbox.position.x,z-hitbox.position.z)<.9) &&
     ![-12,0,12].some(wall=>Math.abs(z-wall)<.87&&Math.abs(x)>1.31) &&
     !obstacles.some(o=>Math.abs(x-o.x)<o.w/2+.39&&Math.abs(z-o.z)<o.d/2+.39);
   const rooms = [
@@ -371,6 +431,8 @@ export function interior(
     box(5.65,.69,z-.84,.87,.13,.04,gold);
     box(5.65,.45,z-.84,.87,.035,.04,light);
   }
+  const decor={steel,ivory,light,fabric,graphite,gold};
+  const refreshPower=bridge && furnish(scene,bridge,box,block,decor);
   // Batch static deck details by material. Cutaway walls stay independent.
   for (const mat of [wall,steel,graphite,ivory,gold,light,white,fabric,leather]) {
     const parts=scene.meshes.filter((m):m is Mesh=>m instanceof Mesh && m.name==="deck" && m.material===mat && !solids.includes(m));
@@ -388,14 +450,19 @@ export function interior(
     p = body.hitbox;
   const loadout = savedLoadout(level);
   dress(body,SUITS.player,!wreck,()=>loadout.primary);
+  const editSuit=flightSuit(p);
+  let locker:HTMLDialogElement|undefined;
+  const decks=wreck?undefined:titanDecks(p,bridge,leave);
   if(mode==="armory"){
     p.position.set(-3,1,6);
     p.rotation.y=-Math.PI/2;
     cam.alpha=0;
   } else p.position.set(0,1,-20);
+  const life=bridge && refreshPower && titanLife(scene,bridge,world?.getName()??"",p,team,decor,refreshPower);
+  if(!wreck) crewRoutine(scene,p,team,()=>life?.alarm()??false);
   const hullCenter = wreck ? undefined : titanHull(scene);
   const range = wreck ? undefined : buildRange(scene);
-  const nearRange=()=>range && p.position.x>2 && Math.abs(p.position.z-6)<4.5;
+  const nearRange=()=>!decks?.upper() && range && p.position.x>2 && Math.abs(p.position.z-6)<4.5;
   let firing=false;
   function test(back:()=>void){
     firing=true;
@@ -418,7 +485,28 @@ export function interior(
   const title = document.createElement("b"),
     status = document.createElement("span");
   bar.append(title, status);
+  if(!wreck){
+    const suit=document.createElement("button");suit.textContent=text("Tenue de vol","Flight suit");
+    suit.onclick=()=>{keys.clear();p.rotation.y=Math.PI/2-cam.alpha;locker=editSuit()};
+    bar.append(suit);
+  }
+  if(pilot?.liveMap){
+    const live=document.createElement("button");
+    const setLive=(enabled:boolean)=>{
+      const active=pilot.liveMap!(enabled);
+      live.classList.toggle("active",active);
+      live.textContent=active ? text("Direct · Suspendre","Live · Pause") :
+        enabled ? text("Partie en pause","Game paused") : text("Activer la carte en direct","Resume live map");
+    };
+    setLive(false);
+    live.onclick=()=>setLive(!live.classList.contains("active"));
+    bar.append(live);
+  }
   document.body.append(bar);
+  const pad=walkingPad(engine.getRenderingCanvas()!);
+  bar.classList.toggle("oc-walk",!!pad);
+  scene.onDisposeObservable.add(()=>pad?.dispose());
+  scene.onBeforeRenderObservable.add(()=>pad?.visible(!life?.busy()&&!decks?.busy()&&!locker?.open&&!rackMenu&&!seat&&!firing&&bar.style.display!=="none"&&!document.querySelector(".oc-range")));
   const keys = new Set<string>();
   let stage = 0,
     finished = false;
@@ -428,6 +516,15 @@ export function interior(
     new Vector3(0, 1, -20),
   ];
   const objective = () =>
+    expedition==="ancient" ? [
+      text("Alimenter le décodeur · équipage","Power the decoder · crew quarters"),
+      text("Récupérer les archives · cockpit","Retrieve archives · cockpit"),
+      text("Extraire les archives · hangar","Extract archives · hangar"),
+    ][stage] : expedition==="boarding" ? [
+      text("Neutraliser les moteurs · équipage","Disable engines · crew quarters"),
+      text("Sécuriser le pont · cockpit","Secure the bridge · cockpit"),
+      text("Capturer le vaisseau · hangar","Capture the ship · hangar"),
+    ][stage] :
     [
       text("Rétablir le courant · équipage", "Restore power · crew quarters"),
       text("Récupérer les données · cockpit", "Recover data · cockpit"),
@@ -445,10 +542,11 @@ export function interior(
     window.removeEventListener("blur", clear);
     controls.remove();
     rackMenu?.close();
+    locker?.remove();
     bar.remove();
   });
-  const nearPilot = () => pilot && !wreck && Math.hypot(p.position.x,p.position.z-19) < 2.55;
-  const nearShuttle = () => pilot && !wreck && p.position.x<.65 && p.position.z < -14 && p.position.z > -22;
+  const nearPilot = () => pilot && !wreck && !decks?.upper() && Math.hypot(p.position.x,p.position.z-19) < 2.55;
+  const nearShuttle = () => pilot && !wreck && !decks?.upper() && p.position.x<.65 && p.position.z < -14 && p.position.z > -22;
   let hangar=false;
   let seat: FreeCamera | undefined;
   let sortie: AdvancedDynamicTexture | undefined;
@@ -457,7 +555,7 @@ export function interior(
   const info=document.createElement("b");
   const launch=document.createElement("button");
   const stand=document.createElement("button");
-  launch.textContent=text("Mission spatiale [E]","Space mission [E]");
+  launch.textContent=pad?text("Mission spatiale","Space mission"):text("Mission spatiale [E]","Space mission [E]");
   stand.textContent=text("Se lever [Échap]","Stand up [Esc]");
   const views=document.createElement("span");
   for(const [label,sign] of [[text("Bâbord","Port"),-1],[text("Axe","Center"),0],[text("Tribord","Starboard"),1],[text("Poupe","Stern"),2]] as const){
@@ -484,6 +582,15 @@ export function interior(
     }
   }
   controls.append(info,views,launch,stand);
+  const excursions=document.createElement("span");
+  if(pilot?.excursion){
+    for(const [kind,label] of [["landing",text("Atterrissage","Landing")],["eva",text("Sortie EVA","Spacewalk")],["mining",text("Minage orbital","Orbital mining")]] as const){
+      const button=document.createElement("button");button.textContent=label;
+      button.onclick=()=>{leave();pilot.excursion?.(kind)};
+      excursions.append(button);
+    }
+    controls.insertBefore(excursions,stand);
+  }
   function updatePilot(){
     if (!pilot) return;
     const left=pilot.remaining();
@@ -495,6 +602,7 @@ export function interior(
   }
   function sit(fromHangar=false){
     hangar=fromHangar;
+    excursions.hidden=!hangar;
     stand.textContent=hangar?text("Retour au hangar [Échap]","Back to hangar [Esc]"):text("Se lever [Échap]","Stand up [Esc]");
     keys.clear();
     cam.detachControl();
@@ -535,6 +643,9 @@ export function interior(
     if(nearPilot()){ sit(); return; }
     if(nearShuttle()){ sit(true); return; }
     if (rackMenu || firing) return;
+    if(decks?.interact()){keys.clear();return;}
+    if(decks?.upper())return;
+    if (life?.interact()) { keys.clear(); return; }
     if (nearRange()) { test(()=>{}); return; }
     if (nearRack()) {
       keys.clear();
@@ -556,6 +667,7 @@ export function interior(
       return;
     }
     stage++;
+    if (stage === 3 && expedition) { leave(); return; }
     if (stage === 3 && world) {
       world.storage.minerals = Math.min(
         world.capacity,
@@ -606,6 +718,7 @@ export function interior(
     bar.append(view);
   }
   const down = (e: KeyboardEvent) => {
+    if(life?.busy()||decks?.busy()||locker?.open)return;
     if(!wreck && !e.repeat && (e.code==="KeyV" || (orbit && scene.activeCamera===orbit && e.key==="Escape"))){toggleView();return;}
     if(orbit && scene.activeCamera===orbit)return;
     if (firing) return;
@@ -637,8 +750,9 @@ export function interior(
     [text("Interagir [E]", "Interact [E]"), "e"],
     [world ? text("Retour en orbite", "Return to orbit") : text("Retour au briefing", "Back to briefing"), ""],
   ]) {
+    if(pad&&key&&key!=="e")continue;
     const b = document.createElement("button");
-    b.textContent = caption;
+    b.textContent = pad?caption.replace(" [E]",""):caption;
     bar.append(b);
     if (key === "e") b.onclick = interact;
     else if (!key) b.onclick = leave;
@@ -658,12 +772,15 @@ export function interior(
   marker.material = light;
   marker.isVisible = wreck;
   scene.onBeforeRenderObservable.add(() => {
-    if (document.hidden || finished || firing || (orbit && scene.activeCamera===orbit)) return;
+    if (document.hidden || finished || firing || life?.busy() || (orbit && scene.activeCamera===orbit)) return;
     if (seat) { updatePilot(); return; }
     const dt = Math.min(0.05, engine.getDeltaTime() / 1000),
       held = (...k: string[]) => Number(k.some((x) => keys.has(x)));
-    const f = held("w", "z", "arrowup") - held("s", "arrowdown"),
-      r = held("d", "arrowright") - held("a", "q", "arrowleft");
+    decks?.update(dt);
+    cam.target.copyFrom(p.position);cam.target.y+=.48;
+    if(decks?.busy()||locker?.open)return;
+    const f = held("w", "z", "arrowup") - held("s", "arrowdown")+(pad?.stick.y??0),
+      r = held("d", "arrowright") - held("a", "q", "arrowleft")+(pad?.stick.x??0);
     const move = new Vector3(
       -Math.cos(cam.alpha) * f - Math.sin(cam.alpha) * r,
       0,
@@ -673,28 +790,38 @@ export function interior(
     if (f || r) {
       move.normalize().scaleInPlace(5 * dt);
       const n = p.position.add(move);
-      if(canWalk(n.x,p.position.z))p.position.x=n.x;
-      if(canWalk(p.position.x,n.z))p.position.z=n.z;
+      const walk=decks?.upper()?decks.canWalk:canWalk;
+      if(walk(n.x,p.position.z))p.position.x=n.x;
+      if(walk(p.position.x,n.z))p.position.z=n.z;
       p.rotation.y = Math.atan2(move.x, move.z);
     }
     body.animate(dt, p.position.x !== oldX || p.position.z !== oldZ);
     cam.layerMask=0x0fffffff | (p.position.z>0 && p.position.z<12 ? TARGET_LAYER : 0);
-    cam.target.copyFrom(p.position);cam.target.y=1.48;
+    cam.target.copyFrom(p.position);cam.target.y+=.48;
     title.textContent =
-      rooms[Math.min(3, Math.max(0, Math.floor((p.position.z + 24) / 12)))] +
-      " · WASD / ZQSD";
+      (decks?.upper()?decks.title():rooms[Math.min(3, Math.max(0, Math.floor((p.position.z + 24) / 12)))]) +
+      (pad?"":" · WASD / ZQSD");
     if (nearPilot()) status.textContent=text("Siège pilote · [E] S’asseoir","Pilot seat · [E] Sit down");
     else if (nearShuttle()) status.textContent=text("Navette · [E] Préparer la mission spatiale","Shuttle · [E] Prepare space mission");
+    else if(decks?.station()) status.textContent="[E] "+decks.station();
+    else if(decks?.upper())status.textContent=text("Ascenseur à la poupe","Elevator aft");
     else if (nearRange()) status.textContent=text("Stand de tir · [E] Tirer","Shooting range · [E] Shoot");
     else if (nearRack()) status.textContent = equipment(loadout) + text(" · [E] Choisir les armes"," · [E] Choose weapons");
-    else if (!wreck && status.textContent?.includes("[E]")) status.textContent="";
+    else if(life?.station()) status.textContent="[E] "+life.station();
+    else if(life && p.position.z<0) status.textContent=p.position.z<-12?
+      text("Machines à tribord →","Engine room to starboard →"):text("Quartiers privés à tribord →","Captain’s quarters to starboard →");
+    else if (!wreck && (pad||status.textContent?.includes("[E]"))) status.textContent="";
+    if(pad&&status.textContent)status.textContent=status.textContent.replace("[E] ","");
     if (wreck) {
       marker.position.copyFrom(points[stage]);
+      if(stage<2)marker.position.z-=2;
       marker.position.y = 0.1;
       status.textContent =
         objective() +
         " · " +
-        text("60 minerais + 15 outils", "60 minerals + 15 tools");
+        (expedition==="ancient" ? text("Durée des recherches −5 % par épave (4 max.)","Research time −5% per wreck (max. 4)") :
+         expedition==="boarding" ? text("Chasseur récupéré","Captured fighter") :
+         text("60 minerais + 15 outils", "60 minerals + 15 tools"));
     }
   });
   return scene;

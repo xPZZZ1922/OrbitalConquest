@@ -1,3 +1,4 @@
+import { attitude, federationActive, members, ransomFor, takePrisoner, FEDERATION_COST, GUARD_DURATION, SECRET_SITES } from "./intrigue";
 import { bond, reputation, submitEmpire, vote } from "./assembly";
 import {
   town,
@@ -59,6 +60,7 @@ interface Ops {
   firePrototype(ship: CombatShip, index: number): boolean;
   cosmic: CosmicOps;
   wreckAvailable(): boolean;
+  archives():number;
   territory(id: number): boolean;
   commission(): boolean;
   deploy(titan: CombatShip): boolean;
@@ -69,6 +71,9 @@ interface Ops {
   checkpoint(): boolean;
   goals(): [string, string][];
   visit(c: DevelopTarget, mode?: "ship" | "wreck" | "armory"): void;
+  sortie(c: DevelopTarget, kind: "landing" | "mining" | "eva"): void;
+  stations(c: DevelopTarget): void;
+  escortFleet(): void;
   fort(): boolean;
   pact(i: number): boolean;
   recall(id: number): void;
@@ -206,7 +211,20 @@ export function council(o: Ops) {
     content.replaceChildren();
     refreshTitle();
     stats();
-    tabs.forEach((name, i) =>
+    if(matchMedia("(pointer: coarse)").matches){
+      const select=make(nav,"select") as HTMLSelectElement;
+      select.ariaLabel=isEnglish()?"Council":"Conseil";
+      for(const [fr,en,ids] of [
+        ["Empire","Empire",[0,5,10,9,3]],["Conseil","Council",[1,2,4]],
+        ["Opérations","Operations",[6,11,12,8]],["Partie","Game",[7,13]]
+      ] as const){
+        const group=document.createElement("optgroup");
+        group.label=isEnglish()?en:fr;
+        for(const i of ids)group.append(new Option(tr(tabs[i]),String(i),false,i===tab));
+        select.append(group);
+      }
+      select.onchange=()=>{tab=Number(select.value);content.scrollTop=0;render()};
+    }else tabs.forEach((name, i) =>
       action(
         nav,
         tr(name),
@@ -605,6 +623,7 @@ export function council(o: Ops) {
         },
         o.ships.length > 0,
       );
+      row(tr("Archives antiques")+" · "+o.archives()+"/4",tr("Durée des recherches")+" −"+o.archives()*5+" %");
       action(row(label("Équipement", "Equipment"), label("Armes des missions au sol", "Ground mission weapons")), tr("Armurerie"), () => { root.close(); o.visit(colony, "armory"); });
       action(
         row(
@@ -747,10 +766,14 @@ export function council(o: Ops) {
           "Sélectionnez des combattants sur la carte puis enregistrez le groupe.",
         ),
       );
+      const profileNames=["Lyra","Kael","Vega"];
       const field = document.createElement("input");
       field.maxLength = 22;
       field.placeholder = tr("Nom de flotte");
-      group.append(field);
+      const commander=document.createElement("input");
+      commander.maxLength=22;
+      commander.placeholder=tr("Nom du commandant");
+      group.append(field,commander);
       choose(group, emblems, flag, (n) => (flag = n));
       choose(
         group,
@@ -772,6 +795,7 @@ export function council(o: Ops) {
             emblem: emblems[flag],
             name: field.value.trim() || "Orion " + (ex.squads.length + 1),
             leader,
+            commander:commander.value.trim()||profileNames[leader],
             formation: FORMATIONS[form],
           });
           selected.forEach((u) => (u.squad = id));
@@ -783,7 +807,7 @@ export function council(o: Ops) {
         const units = o.ships.filter((u) => u.squad === i + 1);
         const line = row(
           g.emblem + " " + g.name + " · " + units.length,
-          [tr("Amiral"), tr("Puissance +12 %"), tr("Vitesse +20 %")][g.leader],
+          (g.commander||profileNames[g.leader])+" · "+[tr("Amiral"), tr("Puissance +12 %"), tr("Vitesse +20 %")][g.leader],
         );
         action(
           line,
@@ -800,6 +824,13 @@ export function council(o: Ops) {
           () => selected.forEach((u) => (u.squad = i + 1)),
           !!selected.length,
         );
+        choose(line,[tr("Amiral"),tr("Artilleurs"),tr("Pilote")],g.leader,n=>g.leader=n);
+        const edit=document.createElement("input");
+        edit.maxLength=22;
+        edit.placeholder=tr("Nom du commandant");
+        edit.value=g.commander||profileNames[g.leader];
+        line.append(edit);
+        action(line,tr("Renommer"),()=>{if(edit.value.trim())g.commander=edit.value.trim()});
         action(line, "×", () => {
           ex.squads.splice(i, 1);
           for (const u of o.ships)
@@ -839,7 +870,7 @@ export function council(o: Ops) {
             "Raid visible de puissance ≤ 15 · transport de troupes à moins de 5 unités.",
           ),
         ),
-        tr("Capturer"),
+        tr("Aborder en 3D"),
         o.board,
       );
     }
@@ -849,6 +880,16 @@ export function council(o: Ops) {
         tr(
           "Un contact est requis. Chaque opération coûte 100 CR et impose 60 s de récupération.",
         ),
+      );
+      const plot = ex.intrigue;
+      action(
+        row(
+          tr("Contre-espionnage") + (plot.guard ? " · " + Math.ceil(plot.guard) + " s" : ""),
+          tr("Protège vos fonds et capture les agents ennemis pendant 6 minutes."),
+        ),
+        tr("Activer") + " · 150 CR",
+        () => spend(150, () => (plot.guard = GUARD_DURATION)),
+        !plot.guard,
       );
       o.empire.aliens.forEach((a, i) => {
         if (!a.claims.some((id) => o.discovered[id])) return;
@@ -943,6 +984,19 @@ export function council(o: Ops) {
       );
     }
     if (tab === 13) {
+      row(tr("Systèmes secrets"), tr("Chaque archive d’épave antique révèle des coordonnées. Envoyez un combattant sur place."));
+      SECRET_SITES.forEach((site, i) => {
+        if (i >= o.archives()) {
+          row(tr("Coordonnées inconnues"));
+          return;
+        }
+        const line = row(tr(site.name), tr("Coordonnées") + " " + site.x + " / " + site.z);
+        if (ex.intrigue.claimed[i]) make(line, "span", tr("Exploré"));
+        else action(line, tr("Centrer"), () => {
+          o.focus(site.x, site.z, 1);
+          root.close();
+        });
+      });
       row(tr("Victoires"), tr("La campagne continue après chaque victoire."));
       o.goals().forEach(([label, progress], i) =>
         row((ex.victories & (1 << i) ? "✓ " : "") + tr(label), progress),
@@ -1209,11 +1263,54 @@ export function council(o: Ops) {
           tr("Aide humanitaire") + " · 80 CR",
           () =>
             spend(80, () => {
+              ex.intrigue.aids[i]++;
               a.reserve = (a.reserve ?? 0) + 80;
               reputation(chamber, i, 10);
             }),
           rel !== 2 && standing < 100,
         );
+        const memory = attitude(ex.intrigue, i);
+        row(
+          tr("Attitude") + " · " + tr(memory.mood),
+          memory.refuses ? tr("Refuse tout pacte tant que la trahison n’est pas réparée par des aides.") : "",
+        );
+        const plot = ex.intrigue;
+        const union = row(
+          tr("Fédération galactique") +
+            (plot.federation ? " · " + tr(federationActive(plot, s.relations) ? "Fondée" : "Suspendue") : ""),
+          tr("Deux membres au statut Fédération : flotte commune et patrouilles protégeant vos territoires."),
+        );
+        if (!plot.federation)
+          action(
+            union,
+            tr("Fonder") + " · " + FEDERATION_COST + " CR",
+            () =>
+              spend(FEDERATION_COST, () => {
+                plot.federation = true;
+                if (!plot.fleetGiven) {
+                  plot.fleetGiven = true;
+                  o.escortFleet();
+                }
+              }),
+            members(s.relations).length >= 2,
+          );
+        if (plot.prisoners.length)
+          row(tr("Prisonniers de guerre"), tr("La rançon remplit vos caisses. La libération améliore la réputation."));
+        plot.prisoners.forEach((owner, n) => {
+          const captive = o.empire.aliens[owner];
+          const cell = row(tr("Commandant capturé"), tr(names[owner]));
+          const ransom = ransomFor(captive?.reserve ?? 0);
+          action(cell, tr("Rançon") + " · " + ransom + " CR", () => {
+            takePrisoner(plot, n);
+            captive.reserve = (captive.reserve ?? 0) - ransom;
+            s.credits += ransom;
+          }, !!captive && ransom > 0);
+          action(cell, tr("Libérer"), () => {
+            takePrisoner(plot, n);
+            reputation(chamber, owner, 12);
+            plot.aids[owner]++;
+          });
+        });
         if (chamber.subjects[i]) {
           action(
             row(
@@ -1328,14 +1425,17 @@ export function council(o: Ops) {
         );
         ["Paix", "Alliance", "Guerre", "Sanctions", "Fédération"].forEach(
           (name, k) => {
-            const cost = [rel === 2 ? 80 : 0, 120, 0, 0, 200][k];
+            const feeling = attitude(ex.intrigue, i);
+            const pactWithMemory = k === 1 || k === 4;
+            const cost = Math.round([rel === 2 ? 80 : 0, 120, 0, 0, 200][k] * (pactWithMemory ? feeling.price : 1));
             action(
               ties,
               tr(k === 0 && rel === 2 ? "Cessez-le-feu" : name) +
                 (cost ? " · " + cost + " CR" : ""),
               () =>
-                spend(cost, () => {
+                (!pactWithMemory || !feeling.refuses) && spend(cost, () => {
                   if (k === 2) {
+                    if ([1, 4].includes(rel)) ex.intrigue.betrayals[i]++;
                     reputation(chamber, i, [1, 4].includes(rel) ? -35 : -15);
                     if ([1, 4].includes(rel))
                       for (const other of known)
@@ -1458,6 +1558,15 @@ export function council(o: Ops) {
               !!ally,
             );
           }
+          if (rel === 2) {
+            const open = (s.siege[id] ?? 20 + 5 * a.tech) <= (s.officers & 4 ? 10 : 0);
+            row(
+              p.name + " · " + tr(open ? "Siège · 2/3 Débarquement" : "Siège · 1/3 Défenses orbitales"),
+              tr(open
+                ? "Amenez un transport de troupes, puis menez l’assaut de la capitale à pied."
+                : "Bombardez ou bloquez le monde jusqu’à détruire ses défenses."),
+            );
+          }
           if ([1, 4].includes(rel) && a.claims.length > 1)
             action(r, tr("Acheter le territoire") + " · 450 CR", () =>
               o.territory(id),
@@ -1481,7 +1590,7 @@ export function council(o: Ops) {
           "Utilise les ressources locales pour améliorer le bâtiment prioritaire.",
         ),
       );
-      ["Manuel", "Mines", "Énergie", "Population", "Industrie"].forEach(
+      ["Manuel", "Mines", "Énergie", "Population", "Industrie", "Économie", "Militaire", "Science"].forEach(
         (name, i) =>
           action(
             gov,
@@ -1493,6 +1602,17 @@ export function council(o: Ops) {
             (s.governors[colony.key] ?? 0) === i,
           ),
       );
+      const trips = row(tr("Sorties"));
+      (["landing", "mining", "eva"] as const).forEach((kind, i) =>
+        action(trips, tr(["Atterrissage", "Minage", "Sortie spatiale"][i]), () => {
+          root.close();
+          o.sortie(colony, kind);
+        }, o.era() >= 4),
+      );
+      action(row(tr("Stations orbitales")), tr("Centrer"), () => {
+        root.close();
+        o.stations(colony);
+      }, o.era() >= 4);
       ["Tourelles · +7", "Missiles · +11", "Champ de force · +14"].forEach(
         (label, i) => {
           const done = Boolean(s.modules[colony.key] & (1 << i));

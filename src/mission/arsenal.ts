@@ -27,6 +27,7 @@ function dialog(title: string) {
     return node;
   };
   const root = add(document.body, "div", "position:fixed;inset:0;z-index:100;background:rgba(0,0,0,0.55);display:flex;overflow:auto;");
+  root.className="oc-brief";
   const panel = add(
     root,
     "div",

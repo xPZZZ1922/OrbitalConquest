@@ -90,6 +90,7 @@ export function buildRange(scene: Scene) {
     camera.minZ=.03;camera.rotation.y=Math.PI/2;
     scene.activeCamera=camera;
     const hud=document.createElement("section");
+    const touch=matchMedia("(pointer: coarse)").matches;
     hud.className="oc-battle oc-range";
     const status=document.createElement("b");
     hud.append(status);
@@ -139,7 +140,7 @@ export function buildRange(scene: Scene) {
       gun.position.y=-.25-(id==="marksman" ? .11 : 0);
       gun.position.z=.48-Math.max(0,kick-now)*.00055;
       const ms=(ready.get(id)??0)-now;
-      status.textContent=tr(guns[id].name)+" · "+(result||(english?"Click a target":"Clique sur une cible"))+(ms>0?" · "+(ms/1000).toFixed(1)+" s":"");
+      status.textContent=tr(guns[id].name)+" · "+(result||(touch?(english?"Tap a target":"Touche une cible"):(english?"Click a target":"Clique sur une cible")))+(ms>0?" · "+(ms/1000).toFixed(1)+" s":"");
     });
     function aim(e:PointerEvent){
       const rect=canvas.getBoundingClientRect();
@@ -167,7 +168,7 @@ export function buildRange(scene: Scene) {
     }
     function finish(){close();done();}
     button("←",()=>cycle(-1));
-    button(english?"Weapon [E]":"Arme [E]",()=>cycle(1));
+    button(touch?(english?"Weapon":"Arme"):(english?"Weapon [E]":"Arme [E]"),()=>cycle(1));
     button(tr("Retour à l’armurerie"),finish);
     return {close};
   };

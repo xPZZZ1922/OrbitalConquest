@@ -4,6 +4,8 @@ Jeu de science-fiction dans le navigateur : une carte galactique vue de dessus (
 colonies, flottes) et des missions à pied à la troisième personne. En solo contre l'ordinateur,
 sans serveur : la sauvegarde reste dans votre navigateur.
 
+[Guide des commandes tactiles, des expéditions et du Titan](docs/guide-titan.md)
+
 ## Conseil galactique
 
 Ouvrez le **Conseil** avec **B** ou son bouton sur la carte. La simulation continue pendant la consultation.

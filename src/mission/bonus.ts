@@ -57,7 +57,7 @@ export function createBonuses(scene: Scene, ui: AdvancedDynamicTexture) {
       items.push({ kind, mesh, label, ttlMs: LIFE_MS });
     },
     /** Advances time and returns what the player has just picked up. */
-    update(dtMs: number, player: Vector3, reach: number): BonusKind[] {
+    update(dtMs: number, player: Vector3, reach: number, collector?: Vector3): BonusKind[] {
       boosts.power = Math.max(0, boosts.power - dtMs);
       boosts.speed = Math.max(0, boosts.speed - dtMs);
       const picked: BonusKind[] = [];
@@ -65,7 +65,8 @@ export function createBonuses(scene: Scene, ui: AdvancedDynamicTexture) {
         const item = items[i];
         item.mesh.rotation.y += dtMs / 500;
         item.ttlMs -= dtMs;
-        const taken = Vector3.Distance(item.mesh.position, player) <= reach;
+        const taken = Vector3.Distance(item.mesh.position, player) <= reach ||
+          (!!collector && Vector3.Distance(item.mesh.position,collector)<1);
         if (taken) {
           if (item.kind !== "heal") boosts[item.kind] = BOOST_MS;
           picked.push(item.kind);

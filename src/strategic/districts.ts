@@ -1,7 +1,16 @@
 import type { DevelopTarget, PlanetStorage } from "./types";
 import { nearestSun, systems } from "./frontiers.ts";
+import type { Site } from "./settlements.ts";
 
-export type District = { jobs: number[]; services: number };
+function readSites(sites?: Record<string, Site>) {
+  if (!sites) return;
+  return Object.fromEntries(Object.entries(sites).filter(([id, p]) =>
+    /^[a-zA-Z]{1,24}$/.test(id) && p && Number.isFinite(p.x) && Number.isFinite(p.z)
+    && Math.hypot(p.x, p.z) <= 22,
+  ).slice(0, 12).map(([id, { x, z }]) => [id, { x, z }]));
+}
+
+export type District = { jobs: number[]; services: number; sites?: Record<string, Site>; daylight?: number };
 export type Regions = {
   towns: Record<string, District>;
   seats: Record<number, string>;
@@ -20,6 +29,8 @@ export function readRegions(raw?: Regions) {
         Math.max(0, Math.min(10000, Math.floor(Number(v.jobs?.[i]) || 0))),
       ),
       services: Number(v.services) & 31,
+      sites: readSites(v.sites),
+      daylight: Number.isFinite(v.daylight) ? Math.max(0, Number(v.daylight)) % 120 : 0,
     };
   }
   for (const [i, k] of Object.entries(raw?.seats ?? {}))

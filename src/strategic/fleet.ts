@@ -47,6 +47,8 @@ interface FleetContext {
   threats?: () => readonly AiRaider[];
   speedFactor?: () => number;
   weaponFactor?: () => number;
+  shieldFactor?: () => number;
+  surveyCenter?: () => Vector3;
 }
 
 type FleetShip = CombatShip | RadarShip | SupportShip;
@@ -57,6 +59,7 @@ type ShipTactics = {
   patrol: Vector3[];
   patrolIndex: number;
   explore: boolean;
+  area?: Vector3;
 };
 const FORMATION_KEY = "orbitalConquest.fleetFormation";
 const AGGRO_RANGE = 14;
@@ -347,7 +350,7 @@ export function createFleet(context: FleetContext) {
     const after = distributeDamage(fleet.map((ship) => ship.hp), totalDamage);
     let destroyed = 0;
     fleet.forEach((ship, i) => {
-      ship.hp = Math.max(0,ship.hp-(ship.hp-after[i])*armorFactor(ship));
+      ship.hp = Math.max(0,ship.hp-(ship.hp-after[i])*armorFactor(ship)/(context.shieldFactor?.() ?? 1));
       const index = combatShips.indexOf(ship);
       if (ship.hp > 0 || index === -1) return;
       combatShips.splice(index, 1);
@@ -418,12 +421,14 @@ export function createFleet(context: FleetContext) {
 
   const scoutsSelected = () => [...[...selectedSupports].filter((ship) => ship.role === "scout"), ...selectedRadars];
 
-  function toggleExploration() {
+  function toggleExploration() { setExploration(); }
+  function setExploration(area?:Vector3) {
     const scouts = scoutsSelected();
-    const enabled = scouts.some((ship) => !shipTactics(ship).explore);
+    const enabled = !!area || scouts.some((ship) => !shipTactics(ship).explore);
     for (const ship of scouts) {
       const state = shipTactics(ship);
       state.explore = enabled;
+      state.area = area;
       state.patrol = [];
       if (state.stance === "hold" || state.stance === "patrol") state.stance = "defensive";
       ship.target = null;
@@ -443,11 +448,13 @@ export function createFleet(context: FleetContext) {
     let finished = false;
     for (const ship of scouts) {
       if (ship.target) continue;
-      const point = survey.nearestUnknown(ship.mapPosition, "role" in ship ? SCOUT_SCAN_RANGE : RADAR_SCAN_RANGE, reserved);
+      const area = tactics.get(ship)?.area;
+      const range = "role" in ship ? SCOUT_SCAN_RANGE : RADAR_SCAN_RANGE;
+      const point = survey.nearestUnknown(ship.mapPosition, range, reserved, area);
       if (point) {
         ship.target = new Vector3(point.x, 0, point.z);
         reserved.push(ship.target);
-      } else if (!reserved.length) {
+      } else if (!reserved.length || (area && !survey.nearestUnknown(ship.mapPosition, range, [], area))) {
         shipTactics(ship).explore = false;
         finished = true;
       }
@@ -527,6 +534,7 @@ export function createFleet(context: FleetContext) {
         const state = tactics.get(ship);
         return state && {
           ...state,
+          area: state.explore && state.area ? serializePoint(state.area) : undefined,
           anchor: state.anchor && serializePoint(state.anchor),
           patrol: state.patrol.map(serializePoint),
         };
@@ -547,6 +555,7 @@ export function createFleet(context: FleetContext) {
         if ("attackIndex" in entry && typeof entry.attackIndex === "number" && Number.isInteger(entry.attackIndex)) {
           state.attackIndex = entry.attackIndex;
         }
+        state.area = "area" in entry ? deserializePoint(entry.area) : undefined;
         state.anchor = "anchor" in entry ? deserializePoint(entry.anchor) : undefined;
         state.explore = "explore" in entry && entry.explore === true && (radarShips.includes(ship as RadarShip) || ("role" in ship && ship.role === "scout"));
         if ("patrol" in entry && Array.isArray(entry.patrol)) {
@@ -587,6 +596,7 @@ export function createFleet(context: FleetContext) {
     setColonistSelected,
     clearColonist,
     clearSelection,
+    allShips, selectShips, shipKind,
     selectRectangle(a: Vector3, b: Vector3, append = false) {
       const minX = Math.min(a.x, b.x);
       const maxX = Math.max(a.x, b.x);
@@ -667,6 +677,11 @@ export function createFleet(context: FleetContext) {
       }
     },
     toggleExploration,
+    surveyArea:()=>setExploration(context.surveyCenter?.()),
+    surveyDestination(ship:ColonistShip) {
+      const state=tactics.get(ship as FleetShip);
+      return state?.explore ? state.area : undefined;
+    },
     commandState() {
       const ships = selectedFleet();
       const selection = selectedShips();
@@ -677,7 +692,7 @@ export function createFleet(context: FleetContext) {
       const speeds = selection.map(shipSpeed);
       const orders = new Set(selection.map((ship) => {
         const state = tactics.get(ship as FleetShip);
-        if (state?.explore) return "Auto-exploration";
+        if (state?.explore) return state.area ? "Prospection locale · 24 u" : "Auto-exploration";
         if (state?.stance === "patrol" && state.patrol.length > 1) return "En patrouille";
         if ("job" in ship && ship.job) return "Transport de ressources";
         if (ship.target && context.threats?.().some((threat) => threat.mapPosition === ship.target)) return "Interception";

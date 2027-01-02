@@ -1,4 +1,5 @@
 import { HULL_LAYER } from "./titanHull";
+import type { BiomeId } from "../strategic/biomes";
 import type { Scene } from "@babylonjs/core/scene";
 import { Mesh } from "@babylonjs/core/Meshes/mesh";
 import { MeshBuilder } from "@babylonjs/core/Meshes/meshBuilder";
@@ -14,7 +15,7 @@ function surface(scene:Scene,color:string,glow=false){
   return m;
 }
 
-export function orbitalView(scene:Scene){
+export function orbitalView(scene:Scene, biome:BiomeId="oceanic", key="home"){
   const sky=new DynamicTexture("milkyWay",{width:4096,height:2048},scene,false);
   const c=sky.getContext();
   c.fillStyle="#020714";c.fillRect(0,0,4096,2048);
@@ -30,7 +31,15 @@ export function orbitalView(scene:Scene){
   const earth=new DynamicTexture("clouds",1024,scene,false);
   const g=earth.getContext();
   const data=g.getImageData(0,0,1024,1024);
-  const grid=Float32Array.from({length:65536},()=>Math.random());
+  const [red,green,blue]={
+    volcanic:[159,42,19], oceanic:[9,62,129], desert:[174,113,54], glacial:[69,138,169]
+  }[biome];
+  // A planet keeps its own cloud pattern across successive visits.
+  let seed=Array.from(key).reduce((s,ch)=>(Math.imul(31,s)+ch.charCodeAt(0))>>>0,17);
+  const grid=Float32Array.from({length:65536},()=>{
+    seed=(Math.imul(seed,1664525)+1013904223)>>>0;
+    return seed/4294967296;
+  });
   function noise(x:number,y:number){
     const a=Math.floor(x),b=Math.floor(y),u=x-a,v=y-b;
     const n=(i:number,j:number)=>grid[(i&255)+256*(j&255)];
@@ -44,9 +53,9 @@ export function orbitalView(scene:Scene){
     for(let k=1;k<=32;k*=2)f+=noise(u*k,v*k)/Math.pow(k,.62);
     const cloud=Math.max(0,(f-1.34)*200),rim=Math.exp(-z*10),sun=Math.max(.045,Math.min(1,.35-.65*x-.83*y));
     const p=(j*1024+i)*4;
-    data.data[p]=(9+cloud+160*rim)*sun;
-    data.data[p+1]=(62+cloud+195*rim)*sun;
-    data.data[p+2]=(129+cloud+166*rim)*sun;
+    data.data[p]=(red+cloud+160*rim)*sun;
+    data.data[p+1]=(green+cloud+195*rim)*sun;
+    data.data[p+2]=(blue+cloud+166*rim)*sun;
     data.data[p+3]=255*Math.exp(-Math.max(0,r-1)*205);
   }
   g.putImageData(data,0,0);earth.update();

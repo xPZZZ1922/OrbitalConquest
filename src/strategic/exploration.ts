@@ -1,3 +1,4 @@
+import {SURVEY_RADIUS} from "./surveyRules.ts";
 // One bit per cell, 24 KiB in a JSON save regardless of flight time.
 export const GRID = 384;
 const BYTES = GRID * GRID / 8;
@@ -29,18 +30,25 @@ export function createExploration(radius: number, saved?: string) {
       const index = indexOf(pos);
       return index >= 0 && known(index);
     },
-    nearestUnknown(pos: { x: number; z: number }, range: number, reserved: readonly { x: number; z: number }[]) {
+    nearestUnknown(pos: { x: number; z: number }, range: number, reserved: readonly { x: number; z: number }[], area?: {x:number;z:number}) {
       const stride = Math.max(1, Math.floor(range * scale / 2));
       const minDistance = Math.min(range * 0.45, radius);
       for (const step of new Set([stride, 1])) {
         let nearest: ReturnType<typeof positionOf> | undefined;
         let best = Infinity;
-        for (let z = Math.floor(step / 2); z < GRID; z += step) {
-          for (let x = Math.floor(step / 2); x < GRID; x += step) {
+        // Local orders need only the cells intersecting the survey disk.
+        const first = Math.floor(step / 2);
+        const start = (p: number) => Math.max(0, Math.floor(GRID/2+(p-SURVEY_RADIUS)*scale));
+        const end = (p: number) => Math.min(GRID, Math.ceil(GRID/2+(p+SURVEY_RADIUS)*scale));
+        const x0 = area ? start(area.x) : first, x1 = area ? end(area.x) : GRID;
+        const z0 = area ? start(area.z) : first, z1 = area ? end(area.z) : GRID;
+        for (let z = z0; z < z1; z += step) {
+          for (let x = x0; x < x1; x += step) {
             const index = z * GRID + x;
             if (known(index)) continue;
             const point = positionOf(index);
             if (point.x ** 2 + point.z ** 2 > radius ** 2) continue;
+            if (area && (point.x-area.x)**2 + (point.z-area.z)**2 > SURVEY_RADIUS**2) continue;
             const distance = (pos.x - point.x) ** 2 + (pos.z - point.z) ** 2;
             if (distance >= best || (step > 1 && distance < minDistance ** 2)) continue;
             if (reserved.some((other) => (other.x - point.x) ** 2 + (other.z - point.z) ** 2 < range ** 2)) continue;

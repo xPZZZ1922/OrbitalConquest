@@ -141,7 +141,7 @@ export class PlanetGlobe extends Control {
     this.pixels = this.ctx.createImageData(size, size);
     this.angle = seed % MAP_WIDTH;
     this.rate = moon ? 1.2 : 2.6 + seed % 5 * 0.3;
-    if (type === "temperate") {
+    if (!moon) {
       const next = random(seed ^ 21019);
       this.cities = Float32Array.from({ length: MAP_WIDTH * MAP_HEIGHT }, () => next() ** 9);
     }
@@ -221,7 +221,7 @@ export class PlanetGlobe extends Control {
         canvas.fillStyle="#ff2e4055";canvas.beginPath();canvas.arc(0,0,150,0,Math.PI*2);canvas.fill();
       }
       // Roads and city blocks expand from the capital as citizens settle.
-      const urban=Math.min(1,this.settlement.population/100);
+      const urban=this.urbanization();
       canvas.save();canvas.beginPath();canvas.arc(0,0,145,0,Math.PI*2);canvas.clip();
       canvas.strokeStyle="#9ab9bb";canvas.lineWidth=1+urban*2;canvas.globalAlpha=.3+urban*.4;
       for(let n=0;n<Math.ceil(urban*12);n++){
@@ -290,7 +290,15 @@ export class PlanetGlobe extends Control {
     }
   }
 
+  private urbanization(){
+    const world=this.settlement;
+    if(!world)return 0;
+    const levels=world.buildings.reduce((n,b)=>n+Math.min(10,b.level)*(b.damaged?.5:1),0);
+    return Math.min(1,world.population/65+levels/95);
+  }
+
   private paintSphere() {
+    const urban=this.urbanization();
     this.terrain ??= texture(this.seed);
     if (!this.moon) this.clouds ??= texture(this.seed ^ 714869);
     const { low, high, air, clouds } = this.surface;
@@ -306,7 +314,10 @@ export class PlanetGlobe extends Control {
       const incident = Math.max(0, light);
       const illumination = 0.15 + 0.93 * incident;
       const atmosphere = limb * (0.06 + 0.36 * incident);
-      const lamps = (this.cities?.[terrainIndex] ?? 0) * land * Math.max(0, -light) * (1 - cloud);
+      const night=Math.max(0,-light);
+      const density=this.cities?.[terrainIndex]??0;
+      const lamps=urban*Math.max(.25,land)*night*(1-cloud*.7)*
+        (density>1-urban*.85 ? 2.7 : density*1.4);
       for (let channel = 0; channel < 3; channel++) {
         let surface = low[channel] + (high[channel] - low[channel]) * land;
         if(this.giant) surface = [214,152,99][channel] + 34*Math.sin(row/MAP_WIDTH*.62+terrain*3);

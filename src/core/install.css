@@ -1,0 +1,36 @@
+.oc-install {
+  box-sizing: border-box;
+  width: min(400px, 94vw);
+  max-height: 92dvh;
+  overflow: auto;
+  padding: 20px;
+  border: 1px solid #549caa;
+  border-radius: 22px;
+  background: linear-gradient(145deg,#142f45,#06121e 80%);
+  color: #e9f6ff;
+  font: 15px/1.45 system-ui;
+  text-align: center;
+}
+.oc-install::backdrop { background: #010715c9 }
+.oc-install img { width: 58px; border-radius: 14px }
+.oc-install h2 { margin: 8px 0; color: #8ef5df; font-size: 20px }
+.oc-install p { margin: 8px 0 16px }
+.oc-install ol { text-align: left; padding-left: 24px }
+.oc-install li { margin: 8px 0 }
+.oc-install li::marker { color: #82f4dc; font-weight: bold }
+.oc-install button {
+  width: 100%;
+  min-height: 48px;
+  border-radius: 13px;
+  background: #174e52;
+  border: 1px solid #74ecd8;
+  color: white;
+  font: 600 15px system-ui;
+}
+.oc-install button:last-child { margin-top: 6px; background: transparent; border-color: #406672 }
+@media(max-height: 480px) {
+  .oc-install { width: min(660px,94vw); padding: 12px 18px }
+  .oc-install img { float: left; width: 34px }
+  .oc-install h2, .oc-install li, .oc-install p { margin: 4px 0 }
+  .oc-install ol { margin: 8px 0 }
+}

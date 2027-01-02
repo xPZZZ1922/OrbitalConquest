@@ -1,3 +1,12 @@
+import { ShadowGenerator } from "@babylonjs/core/Lights/Shadows/shadowGenerator";
+import "@babylonjs/core/Lights/Shadows/shadowGeneratorSceneComponent";
+import type { Mesh } from "@babylonjs/core/Meshes/mesh";
+import type { AbstractMesh } from "@babylonjs/core/Meshes/abstractMesh";
+import { layout, streets, type Lot } from "../strategic/settlements";
+import type { PlanetBuilding } from "../strategic/types";
+import { cityPlan, label, type TourOptions } from "./cityPlan";
+import { groundEvents } from "./groundEvents";
+import { walkingPad } from "./touchControls";
 import { VertexBuffer } from "@babylonjs/core/Buffers/buffer";
 import type { Engine } from "@babylonjs/core/Engines/engine";
 import { Scene } from "@babylonjs/core/scene";
@@ -22,6 +31,7 @@ export function tour(
   exit: () => void,
   services = 0,
   orbit = false,
+  options?: TourOptions,
 ) {
   const scene = new Scene(engine);
   const tint = Color3.FromHexString(
@@ -190,7 +200,8 @@ export function tour(
         3,
       );
   }
-  tower(0, 0, 0, 52, 0.08, deck);
+  const ground = tower(0, 0, 0, 52, 0.08, deck);
+  ground.receiveShadows = true;
   for (const radius of [5, 13, 23]) {
     const line = MeshBuilder.CreateTorus(
       "guide",
@@ -200,171 +211,202 @@ export function tour(
     line.position.y = 0.06;
     line.material = aqua;
   }
-  const plots = world.buildings.flatMap((b, i) => {
-    if (!b.level) return [];
-    const a = (i * 2 * Math.PI) / world.buildings.length,
-      x = Math.sin(a) * 18,
-      z = Math.cos(a) * 18,
-      h = 2 + b.level * 0.68;
-    const lamp = b.damaged
-      ? red
-      : b.id === "farm"
-        ? green
-        : i % 2
-          ? gold
-          : aqua;
-    tower(x, 0.2, z, 7.6, 0.45, metal);
-    tower(x, 0.46, z, 7.2, 0.1, lamp);
-    tower(x, 0.65, z, 7.1, 0.32, deck);
-    for (const side of [-1, 1]) {
-      const road = box(
-        Math.sin(a) * 9 + side * Math.cos(a) * 1.65,
-        0.06,
-        Math.cos(a) * 9 - side * Math.sin(a) * 1.65,
-        0.08,
-        0.03,
-        10,
-        lamp,
-      );
-      road.rotation.y = a;
-    }
-    if (b.id === "shield" || b.id === "farm") {
-      for (let j = 0; j < 3; j++)
-        tower(
-          x + Math.cos(j * 2) * 1.3,
-          h / 3 + 0.8,
-          z + Math.sin(j * 2) * 1.3,
-          1.6,
-          h * 0.66,
-          green,
+  const district = options?.district ?? { jobs: [], services };
+  const asphalt = mat("#111c2c");
+  const shadows = new ShadowGenerator(matchMedia("(pointer: coarse)").matches ? 512 : 1024, sun);
+  shadows.bias = 0.0008;
+  shadows.normalBias = 0.045;
+  shadows.usePercentageCloserFiltering = true;
+  sun.shadowMinZ = 1;
+  sun.shadowMaxZ = 145;
+  sun.shadowFrustumSize = 62;
+  const coverFarm = mat("#80ffa2"), coverShield = mat("#62d7ff");
+  const plaza = tower(0, 0.07, 0, 3, 0.09, asphalt);
+  plaza.receiveShadows = true;
+  let lots = new Map<PlanetBuilding, Lot>();
+  let plots: (Lot & { b: PlanetBuilding })[] = [];
+  let traffic: { car: Mesh; road: ReturnType<typeof streets>[number] }[] = [];
+  let city: AbstractMesh[] = [];
+  function rebuild() {
+    for (const m of city) if (!m.isDisposed()) m.dispose();
+    const first = scene.meshes.length;
+    lots = layout(world.buildings, district, options?.queued ?? (() => false));
+    plots = [...lots].map(([b, { x, z, radius }], i) => {
+      const h = 2 + b.level * 0.68;
+      const lamp = b.damaged
+        ? red
+        : b.id === "farm"
+          ? green
+          : i % 2
+            ? gold
+            : aqua;
+      tower(x, 0.2, z, 7.6, 0.45, metal);
+      tower(x, 0.46, z, 7.2, 0.1, lamp);
+      tower(x, 0.65, z, 7.1, 0.32, deck);
+      if (!b.level) {
+        for (const side of [-1, 1]) box(x + side * 2, 1.2, z, 0.15, 1.6, 3, gold);
+      } else if (b.id === "shield" || b.id === "farm") {
+        for (let j = 0; j < 3; j++)
+          tower(
+            x + Math.cos(j * 2) * 1.3,
+            h / 3 + 0.8,
+            z + Math.sin(j * 2) * 1.3,
+            1.6,
+            h * 0.66,
+            green,
+          );
+        const dome = MeshBuilder.CreateSphere(
+          "dome",
+          { diameter: 6.8, slice: 0.5 },
+          scene,
         );
-      const dome = MeshBuilder.CreateSphere(
-        "dome",
-        { diameter: 6.8, slice: 0.5 },
-        scene,
-      );
-      const cover = mat(b.id === "farm" ? "#80ffa2" : "#62d7ff");
-      cover.alpha = 0.45;
-      dome.material = cover;
-      dome.position.set(x, 0.8, z);
-      dome.scaling.y = 1 + h * 0.13;
-    } else if (
-      ["factory", "warehouse", "missileBattery", "minefield"].includes(b.id)
-    ) {
-      for (let j = -1; j <= 1; j++) {
-        tower(x + j * 1.8, 0.8 + h / 2, z, 1.6, h, metal);
-        tower(x + j * 1.8, h + 0.8, z, 1.7, 0.45, lamp);
-        tower(
-          x + j * 1.8,
-          h + 1.6,
-          z,
-          1.6,
-          1.25,
-          deck,
-          b.id === "missileBattery" ? 0 : 1.3,
-        );
+        const cover = b.id === "farm" ? coverFarm : coverShield;
+        cover.alpha = 0.45;
+        dome.material = cover;
+        dome.position.set(x, 0.8, z);
+        dome.scaling.y = 1 + h * 0.13;
+      } else if (
+        ["factory", "warehouse", "missileBattery", "minefield"].includes(b.id)
+      ) {
+        for (let j = -1; j <= 1; j++) {
+          tower(x + j * 1.8, 0.8 + h / 2, z, 1.6, h, metal);
+          tower(x + j * 1.8, h + 0.8, z, 1.7, 0.45, lamp);
+          tower(
+            x + j * 1.8,
+            h + 1.6,
+            z,
+            1.6,
+            1.25,
+            deck,
+            b.id === "missileBattery" ? 0 : 1.3,
+          );
+        }
+      } else {
+        for (let j = 0; j < b.level; j++) {
+          const width = Math.max(1.2, 4.4 - j * 0.18);
+          box(x, 1.15 + j * 0.68, z, width, 0.6, width, glass);
+          box(x, 1.46 + j * 0.68, z, width + 0.14, 0.11, width + 0.14, lamp);
+        }
+        tower(x, h, z, 1.6, 2, metal, 0.25);
+        if (b.id === "generator" || b.id === "satellite")
+          box(x, h + 0.7, z, 6, 0.22, 3, glass).rotation.x = 0.45;
+        if (b.id === "flak" || b.id === "extractor")
+          tower(x, h + 1, z, 0.68, 4.5, deck).rotation.z = 0.94;
       }
-    } else {
-      for (let j = 0; j < b.level; j++) {
-        const width = 4.4 - j * 0.18;
-        box(x, 1.15 + j * 0.68, z, width, 0.6, width, glass);
-        box(x, 1.46 + j * 0.68, z, width + 0.14, 0.11, width + 0.14, lamp);
-      }
-      tower(x, h, z, 1.6, 2, metal, 0.25);
-      if (b.id === "generator" || b.id === "satellite")
-        box(x, h + 0.7, z, 6, 0.22, 3, glass).rotation.x = 0.45;
-      if (b.id === "flak" || b.id === "extractor")
-        tower(x, h + 1, z, 0.68, 4.5, deck).rotation.z = 0.94;
-    }
-    return [{ x, z, b }];
-  });
-  const serviceNames = isEnglish()
-    ? [
-        "Hospital",
-        "University",
-        "Shopping center",
-        "Spaceport",
-        "Maintenance center",
-      ]
-    : [
-        "Hôpital",
-        "Université",
-        "Centre commercial",
-        "Spatioport",
-        "Centre de maintenance",
-      ];
-  for (let i = 0; i < 5; i++) {
-    if (!(services & (1 << i))) continue;
-    const a = (i * 2 * Math.PI) / 5,
-      x = 24 * Math.sin(a),
-      z = 24 * Math.cos(a);
-    tower(x, 0.1, z, 5, 0.3, deck);
-    const light = [red, aqua, gold, aqua, green][i];
-    if (i === 0) {
-      box(x, 1.5, z, 3, 3, 3);
-      box(x, 3.6, z, 2, 0.45, 0.4, light);
-      box(x, 3.6, z, 0.45, 2, 0.4, light);
-    }
-    if (i === 1) {
-      for (let side = -1; side <= 1; side++) {
-        box(x + side * 1.25, 2, z, 1, 4, 2, glass);
-      }
-      box(x, 4, z, 4, 0.3, 2, light);
-    }
-    if (i === 2) {
-      for (let j = 0; j < 3; j++) {
-        tower(x, 0.75 + j, z, 4 - j * 0.4, 1, glass);
-        tower(x, 1.25 + j, z, 4 - j * 0.4, 0.1, light);
-      }
-    }
-    if (i === 3) {
-      tower(x, 0.3, z, 4, 0.1, light);
-      tower(x, 0.4, z, 3.5, 0.1, deck);
-    }
-    if (i === 4) {
-      box(x, 1, z, 3, 2, 3);
-      box(x, 1, z - 1.5, 2, 1.8, 0.15, deck);
-      box(x, 2, z, 3, 0.25, 3, light);
-    }
-    plots.push({
-      x,
-      z,
-      b: {
-        id: "service" + i,
-        level: 1,
-        name: serviceNames[i],
-        icon: "",
-        baseCost: 0,
-        costGrowth: 1,
-      },
+      return { x, z, b, radius };
     });
+    const serviceNames = isEnglish()
+      ? [
+          "Hospital",
+          "University",
+          "Shopping center",
+          "Spaceport",
+          "Maintenance center",
+        ]
+      : [
+          "Hôpital",
+          "Université",
+          "Centre commercial",
+          "Spatioport",
+          "Centre de maintenance",
+        ];
+    for (let i = 0; i < 5; i++) {
+      if (!(services & (1 << i))) continue;
+      const a = (i * 2 * Math.PI) / 5,
+        x = 24 * Math.sin(a),
+        z = 24 * Math.cos(a);
+      tower(x, 0.1, z, 5, 0.3, deck);
+      const light = [red, aqua, gold, aqua, green][i];
+      if (i === 0) {
+        box(x, 1.5, z, 3, 3, 3);
+        box(x, 3.6, z, 2, 0.45, 0.4, light);
+        box(x, 3.6, z, 0.45, 2, 0.4, light);
+      }
+      if (i === 1) {
+        for (let side = -1; side <= 1; side++) {
+          box(x + side * 1.25, 2, z, 1, 4, 2, glass);
+        }
+        box(x, 4, z, 4, 0.3, 2, light);
+      }
+      if (i === 2) {
+        for (let j = 0; j < 3; j++) {
+          tower(x, 0.75 + j, z, 4 - j * 0.4, 1, glass);
+          tower(x, 1.25 + j, z, 4 - j * 0.4, 0.1, light);
+        }
+      }
+      if (i === 3) {
+        tower(x, 0.3, z, 4, 0.1, light);
+        tower(x, 0.4, z, 3.5, 0.1, deck);
+      }
+      if (i === 4) {
+        box(x, 1, z, 3, 2, 3);
+        box(x, 1, z - 1.5, 2, 1.8, 0.15, deck);
+        box(x, 2, z, 3, 0.25, 3, light);
+      }
+      plots.push({
+        x,
+        z,
+        radius: 2.5,
+        b: {
+          id: "service" + i,
+          level: 1,
+          name: serviceNames[i],
+          icon: "",
+          baseCost: 0,
+          costGrowth: 1,
+        },
+      });
+    }
+    traffic = streets(plots).flatMap((road, i) => {
+        const { x, z, dx, dz, length, angle } = road;
+        const midX = x + dx * length / 2, midZ = z + dz * length / 2;
+        const pave = box(midX, 0.08, midZ, 2.3, 0.075, length + 0.45, asphalt);
+        pave.rotation.y = angle;
+        pave.receiveShadows = true;
+        for (const side of [-1, 1]) {
+          box(midX + side * dz, 0.13, midZ - side * dx, 0.06, 0.04, length, aqua).rotation.y = angle;
+        }
+        if (length < 2.5) return [];
+        const car = box(0, 0.26, 0, 0.55, 0.35, 1.2, i % 2 ? metal : glass);
+        const window = box(0, 0.19, 0, 0.43, 0.17, 0.6, deck);
+        window.parent = car;
+        const lights = box(0, 0.02, 0.61, 0.45, 0.08, 0.04, i % 2 ? aqua : gold);
+        lights.parent = car;
+        return [{ car, road }];
+      });
+    city = scene.meshes.slice(first);
+    for (const mesh of city) if (mesh.position.y > 0.35 && !mesh.parent) shadows.addShadowCaster(mesh);
   }
-  const traffic = Array.from(
-    { length: Math.min(12, plots.length + 2) },
-    (_, i) => {
-      const car = box(0, 0.26, 0, 0.55, 0.35, 1.2, i % 2 ? metal : glass);
-      const window = box(0, 0.19, 0, 0.43, 0.17, 0.6, deck);
-      window.parent = car;
-      const lights = box(0, 0.02, 0.61, 0.45, 0.08, 0.04, i % 2 ? aqua : gold);
-      lights.parent = car;
-      return car;
-    },
-  );
+  rebuild();
   const shuttle = tower(0, 0, 0, 1.2, 3, metal, 0.2);
   const fins = box(0, -0.85, 0, 2.7, 0.26, 0.7, glass);
   fins.parent = shuttle;
   const flame = tower(0, -2, 0, 0.28, 1.1, aqua, 0.85);
   flame.parent = shuttle;
-  let clock = 0;
+  let clock = 0, day = 1;
+  function daylight(dt: number) {
+    district.daylight = ((district.daylight ?? 0) + dt) % 120;
+    const phase = district.daylight * Math.PI / 60;
+    const elevation = Math.cos(phase);
+    day = Math.min(1, Math.max(0, elevation * 2 + 0.35));
+    sky.intensity = 0.22 + 0.53 * day;
+    sun.intensity = 0.1 + 0.95 * day;
+    sun.position.set(58 * Math.sin(phase), 14 + 48 * Math.max(0, elevation), -26);
+    sun.setDirectionToTarget(Vector3.Zero());
+    sun.diffuse.set(0.46 + day * 0.54, 0.55 + day * 0.21 + 0.22 * Math.max(0, elevation), 0.95 - 0.48 * day + 0.41 * Math.max(0, elevation));
+    scene.fogColor = tint.scale(0.15 + 0.85 * day);
+    for (const m of [aqua, gold, glass]) m.emissiveColor = m.diffuseColor.scale((1 - day) * 0.95 + (m === glass ? 0.04 : 0.35));
+  }
   function transit(dt: number) {
     clock += dt;
-    traffic.forEach((car, i) => {
-      const sign = i % 2 ? 1 : -1,
-        angle = clock * 0.27 * sign + i * 2.39996,
-        r = 12 + sign * 0.55;
-      car.position.x = Math.sin(angle) * r;
-      car.position.z = Math.cos(angle) * r;
-      car.rotation.y = angle + (sign * Math.PI) / 2;
+    traffic.forEach(({ car, road }, i) => {
+      const { x, z, length, dx, dz, angle } = road;
+      const t = (clock * 2.3 / (length - 1.4) + i * 0.37) % 2;
+      const sign = t < 1 ? 1 : -1;
+      const d = 0.7 + (1 - Math.abs(t - 1)) * (length - 1.4);
+      car.setEnabled(day > 0.2 || i % 2 === 0);
+      car.position.set(x + d * dx + sign * 0.4 * dz, 0.33, z + d * dz - sign * 0.4 * dx);
+      car.rotation.y = angle + (sign < 0 ? Math.PI : 0);
     });
     const t = (clock % 18) / 18;
     const h = Math.max(0, (Math.sin(t * Math.PI) - 0.24) / 0.76);
@@ -385,21 +427,28 @@ export function tour(
   );
   const p = body.hitbox;
   p.position.set(0, 1, 0);
-  outposts(scene, {
+  if (!options?.guest) outposts(scene, {
     position: () => p.position,
-    active: () => !document.hidden,
+    active: () => !document.hidden && !orbit && !editor?.active && !options?.life.disaster,
     extract: () => {
-      world.storage.minerals += 1;
+      if (world.storage.minerals < world.capacity) world.storage.minerals += 1;
     },
   });
   const wheels = machine(scene, p, vehicle);
   const bar = document.createElement("section");
-  bar.className = "oc-battle";
+  bar.className = "oc-battle oc-tour";
   const title = document.createElement("b");
   bar.append(title);
+  const editor = options && !options.guest ? cityPlan(scene, cam, ground, world, options, bar, () => lots, p.position, rebuild) : undefined;
+  const events = groundEvents(scene, world, options, bar, box, tower, mat, rebuild);
+  shadows.addShadowCaster(p);
+  const pad=walkingPad(engine.getRenderingCanvas()!);
+  bar.classList.toggle("oc-walk",!!pad);
+  scene.onDisposeObservable.add(()=>pad?.dispose());
+  scene.onBeforeRenderObservable.add(()=>pad?.visible(bar.style.display!=="none"&&!document.querySelector(".oc-range")));
   const keys = new Set<string>();
   const down = (e: KeyboardEvent) => {
-    if (e.key === "Escape") leave();
+    if (e.key === "Escape") { if (editor?.active) editor.close(); else leave(); }
     else keys.add(e.key.toLowerCase());
   };
   const up = (e: KeyboardEvent) => keys.delete(e.key.toLowerCase());
@@ -422,6 +471,7 @@ export function tour(
     ["→", "d"],
     [tr("Retour en orbite"), ""],
   ]) {
+    if(pad&&key&&key!=="e")continue;
     const b = document.createElement("button");
     b.textContent = text;
     if (key) {
@@ -464,7 +514,12 @@ export function tour(
   scene.onBeforeRenderObservable.add(() => {
     if (document.hidden) return;
     const dt = Math.min(0.05, engine.getDeltaTime() / 1000);
+    bar.classList.toggle("orbiting", orbit);
+    if (editor) editor.trigger.hidden = orbit || elapsed < 3 || !!options?.life.disaster;
+    daylight(dt);
     transit(dt);
+    events(dt, p.position, orbit || elapsed < 3 || !!editor?.active, cam);
+    if (editor?.active) { editor.frame(); return; }
     if (orbit) {
       cam.target.set(0, -85, 0);
       cam.lowerRadiusLimit = 135;
@@ -491,9 +546,10 @@ export function tour(
       title.textContent = world.getName();
       return;
     }
+    scene.clearColor = Color4.FromColor3(scene.fogColor, 1);
     const held = (...k: string[]) => Number(k.some((x) => keys.has(x)));
-    const f = held("z", "w", "arrowup") - held("s", "arrowdown"),
-      r = held("d", "arrowright") - held("a", "q", "arrowleft");
+    const f = held("z", "w", "arrowup") - held("s", "arrowdown")+(pad?.stick.y??0),
+      r = held("d", "arrowright") - held("a", "q", "arrowleft")+(pad?.stick.x??0);
     const move = new Vector3(
       -Math.cos(cam.alpha) * f - Math.sin(cam.alpha) * r,
       0,
@@ -505,7 +561,7 @@ export function tour(
       const next = p.position.add(move);
       if (
         next.length() < 26 &&
-        !plots.some((v) => Math.hypot(v.x - next.x, v.z - next.z) < 4.3)
+        !plots.some((v) => Math.hypot(v.x - next.x, v.z - next.z) < v.radius + 0.4)
       ) {
         p.position.copyFrom(next);
         wheels(step);
@@ -519,8 +575,9 @@ export function tour(
       (v) => Math.hypot(v.x - p.position.x, v.z - p.position.z) < 8,
     );
     title.textContent = near
-      ? tr(near.b.name) + " · " + near.b.level
-      : world.getName() + " · ZQSD / WASD";
+      ? tr(near.b.name) + " · " + (near.b.level || label("Chantier", "Queued"))
+      : world.getName() + (pad?"":" · ZQSD / WASD");
+    title.textContent += day < 0.25 ? label(" · Nuit", " · Night") : "";
   });
   return scene;
 }

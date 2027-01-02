@@ -122,6 +122,11 @@ export function createEmpire(saved?: EmpireSave) {
     return STATION_KINDS.some((kind) => project(colony, kind)?.complete === 1);
   }
 
+  function researchTimeFactor(colonies: readonly EmpireColony[]) {
+    const labs = colonies.filter(colony => project(colony.key,"observatory")?.complete === 1).length;
+    return 1 - .05 * Math.min(4,labs);
+  }
+
   function canBuild(colony: EmpireColony, kind: ProjectKind, era: number) {
     const spec = PROJECTS[kind];
     const current = project(colony.key, kind);
@@ -279,7 +284,7 @@ export function createEmpire(saved?: EmpireSave) {
   }
 
   return {
-    state, project, build, canBuild, hasStation, borders, update, contact, signPact, portalArrival,
+    state, project, build, canBuild, hasStation, borders, update, contact, signPact, portalArrival, researchTimeFactor,
     surveillanceRange: (key: string) => project(key, "observatory")?.complete ? 10 : 0,
     defensePower: (key: string) => project(key, "defense")?.complete ? 16 : 0,
     shipTimeFactor: (key: string) => 1 - 0.12 * (project(key, "foundry")?.complete ?? 0),

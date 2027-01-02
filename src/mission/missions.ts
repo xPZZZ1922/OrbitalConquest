@@ -24,6 +24,8 @@ export interface MissionContext {
   goal?: SpaceGoal;
   /** The pilot's hull for a space sortie (balanced by default). */
   hull?: PlayerHull;
+  /** Available if a carrier is in the strategic fleet. */
+  carrierSupport?: boolean;
   /** Which enemy leader commands the assaulted base (index in diplomacy's LEADERS). */
   leader?: number;
 }

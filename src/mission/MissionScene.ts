@@ -46,6 +46,8 @@ import { createWeather } from "./weather";
 import { createBiomeTerrain } from "./biomeTerrain";
 import { createBiomeParticles } from "./biomeParticles";
 import { createWardrobe, SUITS } from "./astronaut";
+import { flightSuit } from "./flightSuit";
+import { fieldDrone } from "./fieldDrone";
 import { createExplosions } from "./effects";
 import { createPauseMenu } from "./pauseMenu";
 import { createBonuses } from "./bonus";
@@ -319,6 +321,8 @@ export function createMissionScene(
   const loadout = savedLoadout(level);
   let slot: "primary" | "secondary" = "primary";
   dress?.(playerBody, SUITS.player, true, () => loadout[slot]);
+  flightSuit(player);
+  const drone = fieldDrone(player);
 
   const roll=machine(scene,player,vehicle);
   let playerHealth = commander.maxHealth;
@@ -558,6 +562,23 @@ export function createMissionScene(
   objectiveText.fontSize = 15;
   objectiveText.widthInPixels = 360;
   statusRow.addControl(objectiveText);
+  if(touch)scene.onBeforeRenderObservable.add(()=>{
+    const width=Math.min(640,Math.max(180,innerWidth-220));
+    const narrow=innerWidth<540;
+    statusBar.widthInPixels=narrow?innerWidth-16:width;
+    statusBar.topInPixels=narrow?62:10;
+    statusRow.scaleX=statusRow.scaleY=1;
+    statusRow.widthInPixels=statusBar.widthInPixels-12;
+    healthTrack.widthInPixels=width<470?48:150;
+    objectiveText.widthInPixels=statusRow.widthInPixels-healthTrack.widthInPixels-86;
+    objectiveText.textWrapping=true;
+    objectiveText.fontSize=13;
+    statusRow.heightInPixels=42;
+    weaponCard.topInPixels=narrow?116:68;
+    alertCard.topInPixels=weaponCard.topInPixels+35;
+    alertCard.widthInPixels=Math.min(460,innerWidth-16);
+    for(const child of alertCard.children)child.scaleX=child.scaleY=1;
+  });
 
   const dashCard = createCard("dashCard", 220, 32, 16);
   dashCard.verticalAlignment = Control.VERTICAL_ALIGNMENT_BOTTOM;
@@ -1186,6 +1207,7 @@ export function createMissionScene(
     const dtMs = scene.getEngine().getDeltaTime();
     const dt = dtMs / 1000;
     const still = paused || missionEnded;
+    pad?.tick(!still && !document.hidden,dashCooldownMs,slot==="primary"||loadout.secondary!=="grenade");
     const climate = weather?.(still ? 0 : Math.min(dt, 0.1));
     if (climate) {
       scene.fogDensity = climate.fog;
@@ -1415,7 +1437,10 @@ export function createMissionScene(
           if (plan.waves === 1) dropBonus("heal", 0);
         }
       });
-      for (const kind of bonuses.update(dtMs, player.position, 1.7)) {
+      const healed=drone.update(dt,bonuses.items.map(item=>item.mesh),pickups,
+        enemies.filter(enemy=>enemy.health>0).map(enemy=>enemy.mesh),playerHealth>0&&playerHealth<commander.maxHealth);
+      playerHealth=Math.min(commander.maxHealth,playerHealth+healed);
+      for (const kind of bonuses.update(dtMs, player.position, 1.7,drone.position)) {
         if (kind === "heal") playerHealth = Math.min(commander.maxHealth, playerHealth + HEAL_AMOUNT);
       }
       bossDeathMs -= dtMs;
@@ -1438,7 +1463,7 @@ export function createMissionScene(
     const loading = cooldowns[slot] > 0 && held.cooldownMs > 1000;
     weaponText.text = loading ? `${held.name} : recharge…` : touch ? held.name : `${held.name} · E : ${other.name}`;
     weaponText.color = loading ? THEME.muted : THEME.text;
-    boostText.text = bonuses.status();
+    boostText.text = [bonuses.status(),drone.status()].filter(Boolean).join(" · ");
     boostCard.isVisible = boostText.text !== "";
     const aliveCount = enemies.filter((en) => en.health > 0).length;
     const collected = pickups.filter((c) => c.isDisposed()).length;

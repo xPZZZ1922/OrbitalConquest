@@ -1,0 +1,28 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="-100 -100 200 200">
+ <defs>
+  <radialGradient id="g">
+   <stop offset=".18" stop-color="#09040e"/>
+   <stop offset=".22" stop-color="#ffd79d"/>
+   <stop offset=".29" stop-color="#ff7876" stop-opacity=".6"/>
+   <stop offset=".54" stop-color="#c83a82" stop-opacity=".23"/>
+   <stop offset="1" stop-color="#942ee6" stop-opacity="0"/>
+  </radialGradient>
+  <linearGradient id="d">
+   <stop stop-color="#ff6074" stop-opacity="0"/>
+   <stop offset=".32" stop-color="#ff8e52"/>
+   <stop offset=".57" stop-color="#fff9ce"/>
+   <stop offset=".85" stop-color="#ff8099"/>
+   <stop offset="1" stop-color="#e53665" stop-opacity="0"/>
+  </linearGradient>
+ </defs>
+ <circle r="100" fill="url(#g)"/>
+ <g fill="none" transform="rotate(-24)">
+  <circle r="97" stroke="#ffbe8d" stroke-opacity=".45" stroke-dasharray="2 5"/>
+  <ellipse rx="84" ry="15" stroke="url(#d)" stroke-width="5"/>
+  <ellipse rx="72" ry="11" stroke="url(#d)"/>
+  <path d="M-62 0C-32 -2 -37 -30 0 -30S36 -2 62 0" stroke="url(#d)" stroke-width="3"/>
+  <circle r="21" fill="#04030a" stroke="#ffeac7"/>
+  <path d="M-90 0Q-2 21 90 0" stroke="url(#d)" stroke-width="6"/>
+  <path d="M-90 2Q-2 35 90 2" stroke="url(#d)"/>
+ </g>
+</svg>

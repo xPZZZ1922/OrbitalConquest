@@ -35,6 +35,9 @@ import { createBonuses } from "./bonus";
 import { recapLines } from "./recap";
 import { isLowQuality, mouseSensitivity } from "../core/settings";
 import { createExplosions } from "./effects";
+import { escortWing } from "./escortWing";
+import { damageStage } from "./flightDeck";
+import { readLivery } from "./livery";
 import { createShipyard } from "./spaceEffects";
 import { commanderStats, MissionContext, MissionResult, planMission, waveBonuses, waveSizes, HEAL_AMOUNT, missionStars, parSeconds, spaceWaves, SpaceFoe, withStarBonus } from "./missions";
 import { bounceOff, clearFor, createField, FIELD_RADIUS, heading, segmentHits, turnTowards } from "./spaceRules";
@@ -148,6 +151,7 @@ interface Enemy extends Ship {
   nextShotMs: number;
   marker: Rectangle;
   smoke?: { stop(): void };
+  fire?: { stop(): void };
   burstLeft: number;
   warned: boolean;
   /** Which way it circles its prey. */
@@ -296,9 +300,11 @@ export function createSpaceMissionScene(
   }
   const glass = metal("canopy", new Color3(0.9, 0.7, 0.25));
   glass.roughness = 0.08;
-  const playerHull = metal("playerHull", new Color3(0.82, 0.85, 0.9));
+  const livery = readLivery();
+  const tint = Color3.FromHexString(livery.color);
+  const playerHull = metal("playerHull", tint);
   const enemyHull = metal("enemyHull", new Color3(0.4, 0.1, 0.09));
-  const blueFlame = glowing("blueFlame", new Color3(0.25, 0.75, 1));
+  const blueFlame = glowing("blueFlame",Color3.FromHexString(livery.jet));
   const redFlame = glowing("redFlame", new Color3(1, 0.35, 0.1));
   const friendlyLaser = glowing("friendlyLaser", new Color3(0.3, 1, 0.9));
   const jamField = glowing("jamField", new Color3(0.6, 0.25, 1));
@@ -310,7 +316,14 @@ export function createSpaceMissionScene(
   const dress = createShipyard(scene, touch || isLowQuality());
   const explosions = createExplosions(scene);
   const player: Ship = { node: createShip("playerShip", playerHull, blueFlame), yaw: 0, pitch: 0 };
-  const drive = dress(player.node, blueFlame, null, "player");
+  const drive = dress(player.node, blueFlame, tint, "player");
+  const support = context.carrierSupport || (import.meta.env.DEV && new URLSearchParams(location.search).get("carrier")==="1");
+  const wing = support ? escortWing<Enemy>(player.node,tint,touch,(from,target)=>{
+    const nose = heading(target.yaw,target.pitch);
+    const lead = FOES[target.kind].speed * Vector3.Distance(target.node.position,from) / LASER_SPEED;
+    const aim = target.node.position.subtract(from).addInPlace(new Vector3(nose.x,nose.y,nose.z).scale(lead));
+    addShot(from,aim.normalize(),true);
+  }) : undefined;
   player.node.scaling.setAll(hullStats.scale);
 
   const camera = new FreeCamera("spaceCamera", new Vector3(0, 2.4, -9), scene);
@@ -353,6 +366,19 @@ export function createSpaceMissionScene(
   alertCard.rect.color = THEME.danger;
   alertCard.rect.isVisible = false;
   if (touch) {
+    scene.onBeforeRenderObservable.add(()=>{
+      const width=Math.min(760,innerWidth-132);
+      status.text.scaleX=status.text.scaleY=alertCard.text.scaleX=alertCard.text.scaleY=1;
+      status.rect.widthInPixels=width;
+      status.text.widthInPixels=width-12;
+      status.text.textWrapping=true;
+      status.rect.heightInPixels=innerWidth<620?66:40;
+      dodgeCard.rect.topInPixels=status.rect.heightInPixels+16;
+      alertCard.rect.topInPixels=dodgeCard.rect.topInPixels+40;
+      alertCard.rect.widthInPixels=Math.min(560,innerWidth-16);
+      alertCard.text.widthInPixels=alertCard.rect.widthInPixels-14;
+      alertCard.text.textWrapping=true;
+    });
     dodgeCard.rect.verticalAlignment = Control.VERTICAL_ALIGNMENT_TOP;
     dodgeCard.rect.topInPixels = 56;
     alertCard.rect.topInPixels = 100;
@@ -502,12 +528,14 @@ export function createSpaceMissionScene(
   const resume = () => {
     if (ended) return;
     paused = false;
+    wing?.visible(true);
     menu.close();
     centerMsg.isVisible = false;
   };
   const pause = () => {
     if (paused || ended) return;
     paused = true;
+    wing?.visible(false);
     firing = false;
     centerMsg.isVisible = false;
     menu.open();
@@ -529,6 +557,7 @@ export function createSpaceMissionScene(
       dodge();
     }
     if (e.code === "Escape") pause();
+    if (e.code === "KeyF" && !e.repeat && !paused && !ended) wing?.toggle();
   };
   const onKeyUp = (e: KeyboardEvent) => (keys[e.code] = false);
   const onMouseMove = (e: MouseEvent) => {
@@ -553,12 +582,13 @@ export function createSpaceMissionScene(
   document.addEventListener("pointerlockchange", onLockChange);
   const pad = touch
     ? createTouchControls(canvas, {
+        flight:true,
         look: (dx, dy) => {
-          resume();
+          if(paused)return;
           steer(dx, dy, MOUSE_SENSITIVITY * 2.5);
         },
         fire: () => {
-          resume();
+          if(paused)return;
           shoot();
         },
         dash: dodge,
@@ -578,6 +608,9 @@ export function createSpaceMissionScene(
   glow.addExcludedMesh(shield);
   let shieldMs = 0;
   let playerSmoke: { stop(): void } | null = null;
+  let playerFire: { stop(): void } | null = null;
+  let lastStage = 0;
+  let nextSpark = 0;
 
   const goal = createGoal(goalKind, {
     scene,
@@ -675,13 +708,28 @@ export function createSpaceMissionScene(
     shieldMs = SHIELD_MS;
     hitFlash.alpha = Math.min(0.45, 0.15 + amount / (maxHealth * 0.6));
     playSfx("hurt");
-    if (health < maxHealth / 2) playerSmoke ??= explosions.smoke(player.node.position);
+  }
+
+  function updateWear() {
+    const stage = damageStage(health/maxHealth);
+    const at = player.node.position;
+    if (stage >= 1 && (elapsedMs >= nextSpark || stage > lastStage)) {
+      explosions.hit(at,.25,5);
+      nextSpark = elapsedMs + 3000/stage;
+    }
+    if (stage >= 2 && stage > lastStage) explosions.shedPlate(at,playerHull);
+    if (stage >= 2) playerSmoke ??= explosions.smoke(at);
+    else if (playerSmoke) { playerSmoke.stop(); playerSmoke = null; }
+    if (stage === 3) playerFire ??= explosions.fire(at);
+    else if (playerFire) { playerFire.stop(); playerFire = null; }
+    lastStage = stage;
   }
 
   function destroy(enemy: Enemy, scored = true) {
     if (scored) kills += 1;
     explosions.destroy(enemy.node.position, enemyHull);
     enemy.smoke?.stop();
+    enemy.fire?.stop();
     enemy.marker.dispose();
     enemy.aura?.dispose();
     enemy.node.dispose();
@@ -714,6 +762,7 @@ export function createSpaceMissionScene(
     ended = true;
     firing = false;
     pad?.dispose();
+    wing?.dispose();
     centerMsg.isVisible = false;
     crosshair.isVisible = compass.isVisible = false;
     if (document.pointerLockElement === canvas) document.exitPointerLock();
@@ -795,6 +844,12 @@ export function createSpaceMissionScene(
     const dtMs = Math.min(50, engine.getDeltaTime());
     const dt = dtMs / 1000;
     const running = !paused && !ended;
+    if (touch && centerMsg.isVisible) {
+      centerMsg.fontSize = 14;
+      centerMsg.widthInPixels = Math.min(680, innerWidth - 20);
+      centerMsg.topInPixels = Math.max(136 - innerHeight / 2, -155);
+    }
+    pad?.tick(running && !document.hidden,dodgeCooldownMs,true);
     let thrust = 0;
     shieldMs = Math.max(0, shieldMs - dtMs);
     shield.isVisible = shieldMs > 0;
@@ -821,6 +876,8 @@ export function createSpaceMissionScene(
         damage(ROCK_DAMAGE);
       }
       if (firing) shoot();
+      wing?.update(dt,player.yaw,player.pitch,graceMs > 0 ? [] : enemies);
+      updateWear();
 
       if (graceMs <= 0 && wave < plan.waves - 1 && enemies.filter((e) => e.health > 0).length <= 1) nextWave();
       for (const kind of bonuses.update(dtMs, player.node.position, 4.5)) {
@@ -1031,7 +1088,14 @@ export function createSpaceMissionScene(
             playSfx("hit");
             explosions.hit(shot.mesh.position);
             if (target.health <= 0) destroy(target);
-            else if (target.health < plan.enemyHealth * FOES[target.kind].health * 0.6) target.smoke ??= explosions.smoke(target.node.position);
+            else {
+              const stage = damageStage(target.health / (plan.enemyHealth*FOES[target.kind].health));
+              if (stage >= 2 && !target.smoke) {
+                explosions.shedPlate(target.node.position,enemyHull);
+                target.smoke = explosions.smoke(target.node.position);
+              }
+              if (stage === 3) target.fire ??= explosions.fire(target.node.position);
+            }
           }
         } else if (!spent && segmentHits(from, shot.mesh.position, player.node.position, SHIP_RADIUS)) {
           spent = true;
@@ -1078,8 +1142,8 @@ export function createSpaceMissionScene(
       const nearest = wanted.reduce((a, b) => (Vector3.DistanceSquared(a, player.node.position) < Vector3.DistanceSquared(b, player.node.position) ? a : b));
       const local = Vector3.TransformCoordinates(nearest, camera.getViewMatrix());
       const angle = Math.atan2(local.x, local.y);
-      compass.leftInPixels = Math.sin(angle) * 220;
-      compass.topInPixels = -Math.cos(angle) * 220;
+      compass.leftInPixels = Math.sin(angle) * (touch?Math.min(220,innerWidth*.39):220);
+      compass.topInPixels = -Math.cos(angle) * (touch?Math.min(220,innerHeight*.30):220);
       compass.rotation = angle;
     }
 
@@ -1115,6 +1179,7 @@ export function createSpaceMissionScene(
       canvas.removeEventListener("pointerdown", onPointerDown);
       document.removeEventListener("pointerlockchange", onLockChange);
       pad?.dispose();
+      wing?.dispose();
       if (document.pointerLockElement === canvas) document.exitPointerLock();
       ui.dispose();
       pipeline?.dispose();

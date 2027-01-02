@@ -1,5 +1,7 @@
 /// <reference types="vite/client" />
 import { startMusic } from "./core/music";
+import { offerInstall } from "./core/install";
+import { installSaver } from "./core/eco";
 import { installLanguage } from "./core/language";
 import { installFrameStats } from "./core/frameStats";
 import { Engine } from "@babylonjs/core/Engines/engine";
@@ -18,6 +20,7 @@ import type { showLoadingScreen } from "./mission/loading";
 
 const canvas = document.getElementById("renderCanvas") as HTMLCanvasElement;
 const engine = new Engine(canvas, true);
+installSaver(engine);
 installLanguage();
 
 // Local development grant, consumed once before the campaign is loaded.
@@ -39,6 +42,7 @@ if (import.meta.env.DEV && [99999, 999999].includes(resourceGrant)) {
 }
 
 const strategic = createStrategicScene(engine, launchMission);
+if (!new URLSearchParams(location.search).has("mission")) offerInstall();
 let mission: (IGameScene & { showAlert(message: string): void }) | null = null;
 /** Set while the mission's models arrive: it is not played until they are in. */
 let loading: ReturnType<typeof showLoadingScreen> | null = null;

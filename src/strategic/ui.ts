@@ -1,5 +1,6 @@
+import { editLivery, liveryLabel } from "../mission/livery";
 import { hasVoice, toggleVoice, voiceOn } from "./commanderVoice";
-import { isEnglish, toggleLanguage } from "../core/language";
+import { tr, isEnglish, toggleLanguage } from "../core/language";
 import { isMusicOn, setMusicOn } from "../core/music";
 import type { Engine } from "@babylonjs/core/Engines/engine";
 import type { Scene } from "@babylonjs/core/scene";
@@ -253,9 +254,44 @@ export function showSortieChoice(
   onChoose: (id: string, hull: PlayerHull) => void,
   onCancel?: () => void
 ) {
-  const { backdrop, stack, addText } = createModal(ui, "sortieChoice", 440, 490, THEME.border);
-  addText("Choisissez votre sortie", "white", 20, 1);
+  const { backdrop, stack, addText } = createModal(ui, "sortieChoice", 440, 550, THEME.border);
   let hull = chosenHull();
+  if(matchMedia("(pointer: coarse)").matches){
+    stack.isVisible=false;
+    const root=document.createElement("section");
+    root.className="oc-mobile";
+    root.style.zIndex="105";
+    root.innerHTML='<div class="oc-veil"><article><header></header><main><div class="oc-row"></div><p></p></main><footer></footer></article></div>';
+    root.querySelector("header")!.textContent=tr("Choisissez votre sortie");
+    const main=root.querySelector("main")!;
+    const add=(parent:Element,text:string,action:()=>void)=>{
+      const button=document.createElement("button");
+      button.textContent=text;
+      button.onclick=action;
+      parent.append(button);
+      return button;
+    };
+    const buttons=PLAYER_HULLS.map(id=>add(root.querySelector(".oc-row")!,tr(HULL_STATS[id].label),()=>{
+      hull=id;
+      localStorage.setItem(HULL_KEY,id);
+      refresh();
+    }));
+    function refresh(){
+      buttons.forEach((b,i)=>b.classList.toggle("active",PLAYER_HULLS[i]===hull));
+      root.querySelector("p")!.textContent=tr(HULL_STATS[hull].blurb);
+    }
+    refresh();
+    add(main,liveryLabel(),editLivery);
+    for(const sortie of sorties)add(main,tr(sortie.title)+" · "+tr(sortie.reward),()=>{
+      backdrop.dispose();
+      onChoose(sortie.id,hull);
+    });
+    add(root.querySelector("footer")!,tr("Annuler"),()=>{backdrop.dispose();onCancel?.()});
+    document.body.append(root);
+    backdrop.onDisposeObservable.add(()=>root.remove());
+    return;
+  }
+  addText("Choisissez votre sortie", "white", 20, 1);
   addText("Votre coque", THEME.muted, 12, 1);
   const row = new StackPanel("hullRow");
   row.isVertical = false;
@@ -278,6 +314,7 @@ export function showSortieChoice(
   const paint = () => hullButtons.forEach(({ id, button }) => (button.background = id === hull ? "#2e6a9a" : THEME.panel));
   paint();
   stack.addControl(blurb);
+  stack.addControl(createButton("customPaint",liveryLabel(),{width:380,height:36},editLivery));
   for (const sortie of sorties) {
     stack.addControl(
       createButton(`sortie-${sortie.id}`, sortie.title, { width: 380, height: 34 }, () => {

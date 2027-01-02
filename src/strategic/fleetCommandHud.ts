@@ -47,6 +47,7 @@ export function createFleetCommandHud(ui: AdvancedDynamicTexture, fleet: Fleet) 
   const command = (name: string, text: string, perform: () => void) =>
     place(panel, createButton(name, text, { width: 78, height: 30, fontSize: 11 }, perform), 0, 0, 78, 30);
   const stop = command("fleetStop", "Arrêter", fleet.stopSelected);
+  const zone = command("surveyZone", "Zone · 24 u", fleet.surveyArea);
   const explore = command("fleetExplore", "Auto-explorer", fleet.toggleExploration);
   const formations = FORMATIONS.map((id) => ({ id, button: command(`formation-${id}`, FORMATION_LABELS[id], () => fleet.setFormation(id)) }));
   const stances = STANCES.map((id) => ({ id, button: command(`stance-${id}`, STANCE_LABELS[id], () => fleet.setStance(id)) }));
@@ -64,7 +65,12 @@ export function createFleetCommandHud(ui: AdvancedDynamicTexture, fleet: Fleet) 
       patrolHint.widthInPixels = width - 20;
       panel.heightInPixels = hasFleet ? (patrolHint.isVisible ? 175 : 150) : 85;
       heading.text = state.total === 1 ? "1 vaisseau sélectionné" : `${state.total} vaisseaux sélectionnés`;
-      heading.widthInPixels = width - 169;
+      zone.isVisible=state.scouts>0;
+      zone.leftInPixels=width-256;
+      zone.topInPixels=4;
+      zone.widthInPixels=84;
+      zone.heightInPixels=24;
+      heading.widthInPixels = width - (state.scouts>0?258:169);
       heading.fontSize = width < 400 ? 11 : 13;
       for (const line of [shipTypes, stats, orders]) line.widthInPixels = width - 20;
       shipTypes.text = state.shipTypes.map(tr).join(" · ");

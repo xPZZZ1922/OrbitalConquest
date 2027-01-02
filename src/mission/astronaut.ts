@@ -12,6 +12,7 @@ import { MeshBuilder } from "@babylonjs/core/Meshes/meshBuilder";
 import { TransformNode } from "@babylonjs/core/Meshes/transformNode";
 import type { Scene } from "@babylonjs/core/scene";
 import { loadModel } from "./loading";
+import { flightSuitTint } from "./flightSuit";
 import { blend, swingPose } from "./blade";
 import "@babylonjs/core/Animations/animatable";
 import "@babylonjs/core/Engines/Extensions/engine.rawTexture";
@@ -51,7 +52,7 @@ export const SUITS = {
   boss: { tint: new Color3(0.22, 0.15, 0.03), ring: new Color3(1, 0.75, 0.1) },
 } satisfies Record<string, Suit>;
 
-export function createWardrobe(scene: Scene, shadows: ShadowGenerator) {
+export function createWardrobe(scene: Scene, shadows: ShadowGenerator, prefilter = true) {
   let model: Promise<AssetContainer> | null = null;
   let weapons: Promise<AssetContainer> | null = null;
   let reflections: HDRCubeTexture | null = null;
@@ -59,7 +60,7 @@ export function createWardrobe(scene: Scene, shadows: ShadowGenerator) {
   /** Without a photographic sky around them, the suits and weapons need something of their own to reflect. */
   function light(material: PBRMaterial) {
     if (scene.environmentTexture) return;
-    reflections ??= new HDRCubeTexture("assets/realistic/sky_night_2k.hdr", scene, 128, false, true, false, true);
+    reflections ??= new HDRCubeTexture("assets/realistic/sky_night_2k.hdr", scene, 128, false, true, false, prefilter);
     material.reflectionTexture = reflections;
     material.environmentIntensity = 0.6;
   }
@@ -87,7 +88,7 @@ export function createWardrobe(scene: Scene, shadows: ShadowGenerator) {
         const material = (meshes.find((m) => m.material)?.material as PBRMaterial | undefined)?.clone(`${name}-suit`);
         if (material) {
           light(material);
-          material.albedoColor = suit.tint;
+          material.albedoColor = suit === SUITS.player ? flightSuitTint() : suit.tint;
           // A faint glow of the uniform colour, so that dark suits stay visible at night.
           if (suit !== SUITS.player) material.emissiveColor = suit.tint.scale(0.12);
         }

@@ -70,6 +70,7 @@ export function createTopBar(ui: AdvancedDynamicTexture) {
   }
 
   return {
+    stats,
     set(id: StatId, value: string, detail: string, detailColor = THEME.muted) {
       const stat = stats.get(id)!;
       stat.value.text = value;
