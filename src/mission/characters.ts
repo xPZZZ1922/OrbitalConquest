@@ -39,6 +39,10 @@ export interface Character {
   muzzle?(): Vector3;
   /** Time into the current blade swing; negative or absent while at rest. */
   swingMs?: number;
+  /** Held while the figure sits or lies down. */
+  pose?: "sit" | "lie";
+  /** Puts the legs back in the standing pose. */
+  rest?(): void;
   /** Where the hand holds the blade, relative to the hitbox. */
   grip?(): Vector3;
 }

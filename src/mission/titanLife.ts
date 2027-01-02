@@ -167,18 +167,19 @@ export function furnish(scene:Scene, bridge:TitanBridge, box:Box,
     face.disableLighting=true;
     panel.material=face;
   }
-  sign(engines(),5,3.51,-16.31);
+  sign(engines(),5,3.51,-13.91);
   sign(quarters(),5,3.35,-3.91);
   sign(data.commander,5,2.82,-3.91);
   // Coolant rods, pipes, rear pylons. Their output follows the saved energy split.
-  block(5,-15.4,5.6,1.75);
+  // Flush against the forward bulkhead, behind the hangar console.
+  block(5,-13,5.6,1.75);
   const rods = names().map((name,i)=>{
     const x=3.05+i*1.3;
-    box(x,2.1,-15.4,1.24,4.2,.32,graphite);
-    box(x,1.6,-15.66,.6,2.54,.6,steel);
-    for(const y of [.29,2.9])box(x,y,-15.64,.94,.25,.9,ivory);
-    for(const dx of [-.45,.45])box(x+dx,1.6,-15.7,.08,2.52,.12,gold);
-    const core=box(x,.45,-16.09,.41,1,.1,light);
+    box(x,2.1,-13,1.24,4.2,.32,graphite);
+    box(x,1.6,-13.26,.6,2.54,.6,steel);
+    for(const y of [.29,2.9])box(x,y,-13.24,.94,.25,.9,ivory);
+    for(const dx of [-.45,.45])box(x+dx,1.6,-13.3,.08,2.52,.12,gold);
+    const core=box(x,.45,-13.69,.41,1,.1,light);
     core.name=name;
     return core;
   });
@@ -315,7 +316,7 @@ export function titanLife(scene:Scene, bridge:TitanBridge, planet:string, player
   });
   const station=()=>{
     const {x,z}=player.position;
-    if(x>1.55 && z<-13.5) return engines();
+    if(x>1.55 && z<-13 && z>-18.5) return engines();
     if(x>2.3 && z>-11 && z<-2) return quarters();
     return "";
   };

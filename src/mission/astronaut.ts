@@ -141,6 +141,8 @@ export function createWardrobe(scene: Scene, shadows: ShadowGenerator, prefilter
         }
         gait?.start(true);
         stand();
+        character.rest = stand;
+        settle(scene, character, holder, name);
         let moving = false;
         character.animate = (_dt, walking) => {
           if (!gait || walking === moving) return;
@@ -154,6 +156,34 @@ export function createWardrobe(scene: Scene, shadows: ShadowGenerator, prefilter
       })
       .catch((error: unknown) => console.warn("[astronaut] model failed to load", error));
   };
+}
+
+/** Arms and legs of a figure sitting or lying down, over whatever the weapon pose asked for. */
+function settle(scene: Scene, character: Character, body: TransformNode, name: string) {
+  const { hitbox } = character;
+  const bones = bonesOf(body, name);
+  const right = bones.get("RightArm"), left = bones.get("LeftArm");
+  if (!right || !left) return;
+  const side = rightSideOf(hitbox, right, left);
+  const observer = scene.onAfterAnimationsObservable.add(() => {
+    const ring = scene.getMeshByName(`${name}-ring`);
+    if (ring) ring.isVisible = !character.pose;
+    if (!character.pose) return;
+    const frame = hitbox.getWorldMatrix();
+    const sitting = character.pose === "sit";
+    for (const [prefix, sign] of [["Right", side], ["Left", -side]] as const) {
+      const point = (from: string, to: string, x: number, y: number, z: number) => {
+        const bone = bones.get(prefix + from), child = bones.get(prefix + to);
+        if (bone && child) pointBone(bone, child, new Vector3(x * sign, y, z), frame);
+      };
+      point("Arm", "ForeArm", 0.22, -1, 0.05);
+      point("ForeArm", "Hand", 0, sitting ? -0.45 : -1, sitting ? 0.9 : 0.02);
+      if (!sitting) continue;
+      point("UpLeg", "Leg", 0.14, -0.08, 1);
+      point("Leg", "Foot", 0.04, -1, 0.05);
+    }
+  });
+  hitbox.onDisposeObservable.add(() => scene.onAfterAnimationsObservable.remove(observer));
 }
 
 /** Points a bone at `direction` (in the body's frame), on top of whatever its animation did. */
@@ -329,6 +359,9 @@ function equip(scene: Scene, character: Character, body: TransformNode, name: st
       muzzle.position.set(0, .134, barrel[id]);
       current = id;
     }
+    // The weapon is put away while sitting or lying.
+    gun.setEnabled(!character.pose);
+    if (character.pose) return;
     const frame = hitbox.getWorldMatrix();
     for (const [boneName, childName, [x, y, z]] of AIM_POSE) {
       const bone = bones.get(boneName);

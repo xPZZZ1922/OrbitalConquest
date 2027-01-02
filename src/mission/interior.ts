@@ -1,5 +1,5 @@
 import {walkingPad} from "./touchControls";
-import { titanDecks } from "./titanDecks";
+import { liftX, liftZ, titanDecks } from "./titanDecks";
 import { flightSuit } from "./flightSuit";
 import type { TitanBridge } from "./titanBridge";
 import { furnish, titanLife, crewRoutine } from "./titanLife";
@@ -275,10 +275,10 @@ export function interior(
   }
   // Cut a shaft directly above the hangar lift.
   const ceilings=wreck?[plate(0,6,0,18,.2,46,graphite)]:[
-    plate(0,6,2.25,18,.2,41.5,graphite),
-    plate(0,6,-22.25,18,.2,1.5,graphite),
-    plate(-4.25,6,-20,9.5,.2,3,graphite),
-    plate(6.25,6,-20,5.5,.2,3,graphite),
+    plate(0,6,(liftZ+1.5+23)/2,18,.2,23-liftZ-1.5,graphite),
+    plate(0,6,(liftZ-1.5-23)/2,18,.2,liftZ-1.5+23,graphite),
+    plate((liftX-1.5-9)/2,6,liftZ,liftX-1.5+9,.2,3,graphite),
+    plate((liftX+1.5+9)/2,6,liftZ,9-liftX-1.5,.2,3,graphite),
   ];
   for(let z=-21;z<23;z+=3){
     if(!wreck&&Math.abs(z+20)<1.5)continue;
@@ -413,7 +413,8 @@ export function interior(
     text("Cockpit", "Cockpit"),
   ];
   for (let i = 0; i < 4; i++) {
-    const z = -18 + i * 12;
+    // Aboard the Titan, the hangar console stands against the forward bulkhead, clear of the lift.
+    const z = i===0 && !wreck ? -14.75 : -18 + i * 12;
     if(i===2 && !wreck)continue;
     block(5,z,3.1,1.88);
     box(5,.52,z,2.9,1.03,1.65,graphite);
@@ -452,7 +453,7 @@ export function interior(
   dress(body,SUITS.player,!wreck,()=>loadout.primary);
   const editSuit=flightSuit(p);
   let locker:HTMLDialogElement|undefined;
-  const decks=wreck?undefined:titanDecks(p,bridge,leave);
+  const decks=wreck?undefined:titanDecks(body,bridge,leave);
   if(mode==="armory"){
     p.position.set(-3,1,6);
     p.rotation.y=-Math.PI/2;
@@ -764,6 +765,7 @@ export function interior(
       b.onlostpointercapture = () => keys.delete(key);
     }
   }
+  let before:{alpha:number;beta:number}|undefined;
   const marker = MeshBuilder.CreateTorus(
     "objective",
     { diameter: 2, thickness: 0.1 },
@@ -786,13 +788,26 @@ export function interior(
       0,
       -Math.sin(cam.alpha) * f + Math.cos(cam.alpha) * r,
     );
+    // Some seats turn the camera; it goes back once the figure is up.
+    const view=decks?.view();
+    if(view!==undefined&&!before){
+      before={alpha:cam.alpha,beta:cam.beta};cam.alpha=view;cam.beta=Math.min(cam.beta,.95);
+    }else if(view===undefined&&before){
+      cam.alpha=before.alpha;cam.beta=before.beta;before=undefined;
+    }
+    // Seated or lying: any move gets up first.
+    if(decks?.seated()){
+      if(f||r)decks.standUp();
+      else{cam.target.copyFrom(p.position);cam.target.y+=.48;status.textContent=pad?decks.station():"[E] "+decks.station();return;}
+    }
     const {x: oldX, z: oldZ} = p.position;
     if (f || r) {
       move.normalize().scaleInPlace(5 * dt);
       const n = p.position.add(move);
       const walk=decks?.upper()?decks.canWalk:canWalk;
-      if(walk(n.x,p.position.z))p.position.x=n.x;
-      if(walk(p.position.x,n.z))p.position.z=n.z;
+      const clear=(x:number,z:number)=>walk(x,z)&&(decks?.passable(x,z)??true);
+      if(clear(n.x,p.position.z))p.position.x=n.x;
+      if(clear(p.position.x,n.z))p.position.z=n.z;
       p.rotation.y = Math.atan2(move.x, move.z);
     }
     body.animate(dt, p.position.x !== oldX || p.position.z !== oldZ);
