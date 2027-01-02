@@ -1,4 +1,4 @@
-import { LinearGradient } from "@babylonjs/gui/2D/controls/gradient/linearGradient";
+import { LinearGradient } from "@babylonjs/gui/2D/controls/gradient/LinearGradient";
 import { Control } from "@babylonjs/gui/2D/controls/control";
 import { Image } from "@babylonjs/gui/2D/controls/image";
 import { TextBlock } from "@babylonjs/gui/2D/controls/textBlock";
